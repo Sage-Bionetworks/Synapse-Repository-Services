@@ -6,9 +6,11 @@ import java.util.Map;
 
 import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.LoggerProvider;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.docusign.DocuSignClient;
 import org.sagebionetworks.docusign.EnvelopeStatusChanges;
 import org.sagebionetworks.repo.manager.docusign.EDucSignatureNotificationManager;
+import org.sagebionetworks.repo.manager.stack.ProdDetector;
 import org.sagebionetworks.repo.manager.stack.StackStatusManager;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.EDucPendingNotification;
 import org.sagebionetworks.repo.model.educ.EDucStatusEnum;
@@ -25,6 +27,9 @@ import com.docusign.esign.model.Envelope;
  * terminal state since the last time, and those belonging to this stack's requests are recorded. The
  * requesters of recorded envelopes are then dealt with in bounded batches, so a backlog is worked through
  * over successive passes rather than in one long run.
+ * <p>
+ * Nothing is done on a production staging stack: it receives the live stack's records through migration
+ * and takes over once it becomes the live stack.
  */
 public class EDucSignatureNotificationWorker implements ProgressingRunner {
 
@@ -33,13 +38,18 @@ public class EDucSignatureNotificationWorker implements ProgressingRunner {
 	private final EDucSignatureNotificationManager notificationManager;
 	private final DocuSignClient docuSignClient;
 	private final StackStatusManager stackStatusManager;
+	private final StackConfiguration stackConfiguration;
+	private final ProdDetector prodDetector;
 	private Logger logger;
 
 	public EDucSignatureNotificationWorker(EDucSignatureNotificationManager notificationManager,
-			DocuSignClient docuSignClient, StackStatusManager stackStatusManager) {
+			DocuSignClient docuSignClient, StackStatusManager stackStatusManager,
+			StackConfiguration stackConfiguration, ProdDetector prodDetector) {
 		this.notificationManager = notificationManager;
 		this.docuSignClient = docuSignClient;
 		this.stackStatusManager = stackStatusManager;
+		this.stackConfiguration = stackConfiguration;
+		this.prodDetector = prodDetector;
 	}
 
 	public void configureLogger(LoggerProvider loggerProvider) {
@@ -48,6 +58,9 @@ public class EDucSignatureNotificationWorker implements ProgressingRunner {
 
 	@Override
 	public void run(ProgressCallback progressCallback) throws Exception {
+		if (isProductionStaging()) {
+			return;
+		}
 		try {
 			recordTerminalStatuses();
 		} catch (Throwable e) {
@@ -56,6 +69,16 @@ public class EDucSignatureNotificationWorker implements ProgressingRunner {
 			logger.warn("Failed to record eDUC envelope status changes.", e);
 		}
 		processPendingNotifications();
+	}
+
+	/*
+	 * Staging sees the same envelopes and the same migrated requests as the live stack, so recording them
+	 * there would create rows that collide with the live stack's when they are migrated. A stack that cannot
+	 * tell whether it is live is treated as staging, and the next pass tries again. Dev stacks are never
+	 * staging, so they do not depend on reaching the live stack to find out.
+	 */
+	private boolean isProductionStaging() {
+		return stackConfiguration.isProductionStack() && !prodDetector.isProductionStack().orElse(false);
 	}
 
 	private void recordTerminalStatuses() {

@@ -27,7 +27,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.message.MessageTemplate;
-import org.sagebionetworks.repo.manager.message.NotificationDeliveryPolicy;
 import org.sagebionetworks.repo.manager.message.TemplatedMessageSender;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.UserInfo;
@@ -38,7 +37,6 @@ import org.sagebionetworks.repo.model.dbo.dao.dataaccess.EDucPendingNotification
 import org.sagebionetworks.repo.model.educ.EDucStatusEnum;
 import org.sagebionetworks.repo.model.message.MessageToUser;
 import org.sagebionetworks.util.Clock;
-import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 
 @ExtendWith(MockitoExtension.class)
 public class EDucSignatureNotificationManagerImplTest {
@@ -49,8 +47,6 @@ public class EDucSignatureNotificationManagerImplTest {
 	private TemplatedMessageSender mockTemplatedMessageSender;
 	@Mock
 	private UserManager mockUserManager;
-	@Mock
-	private NotificationDeliveryPolicy mockDeliveryPolicy;
 	@Mock
 	private StackConfiguration mockStackConfiguration;
 	@Mock
@@ -63,15 +59,13 @@ public class EDucSignatureNotificationManagerImplTest {
 	private static final Long CREATED_BY = 100L;
 	private static final Instant QUERIED_ON = Instant.parse("2026-11-20T10:05:00Z");
 
-	private UserInfo requester;
 	private UserInfo sender;
 
 	@BeforeEach
 	public void before() {
 		manager = new EDucSignatureNotificationManagerImpl(mockNotificationDao, mockTemplatedMessageSender,
-				mockUserManager, mockDeliveryPolicy, mockStackConfiguration, mockClock);
+				mockUserManager, mockStackConfiguration, mockClock);
 
-		requester = new UserInfo(false, CREATED_BY, DEFAULT_REALM_ID);
 		sender = new UserInfo(false, BOOTSTRAP_PRINCIPAL.DATA_ACCESS_NOTFICATIONS_SENDER.getPrincipalId(),
 				DEFAULT_REALM_ID);
 	}
@@ -95,8 +89,6 @@ public class EDucSignatureNotificationManagerImplTest {
 	// Stubs everything needed for a message to actually be sent.
 	private void stubDeliverableSend(String messageId) {
 		stubPendingRow();
-		when(mockUserManager.getUserInfo(CREATED_BY)).thenReturn(requester);
-		when(mockDeliveryPolicy.shouldDeliver(requester)).thenReturn(true);
 		when(mockUserManager.getUserInfo(BOOTSTRAP_PRINCIPAL.DATA_ACCESS_NOTFICATIONS_SENDER.getPrincipalId()))
 				.thenReturn(sender);
 		when(mockStackConfiguration.getSynapseBaseUrl()).thenReturn("https://www.synapse.org/");
@@ -239,37 +231,6 @@ public class EDucSignatureNotificationManagerImplTest {
 
 		// call under test — the request, and so its record, was deleted since the batch was listed
 		manager.processPendingNotification(pending(EDucStatusEnum.completed));
-
-		verifyNoInteractions(mockTemplatedMessageSender);
-		verify(mockNotificationDao, never()).updateNotificationState(anyString(), any(), any());
-	}
-
-	// When delivery is suppressed on this stack the requester is still marked dealt with, so the envelope does
-	// not stay pending.
-	@Test
-	public void testProcessPendingNotificationWithDeliverySuppressed() {
-		stubPendingRow();
-		when(mockUserManager.getUserInfo(CREATED_BY)).thenReturn(requester);
-		when(mockDeliveryPolicy.shouldDeliver(requester)).thenReturn(false);
-
-		// call under test
-		manager.processPendingNotification(pending(EDucStatusEnum.completed));
-
-		verifyNoInteractions(mockTemplatedMessageSender);
-		verify(mockNotificationDao).updateNotificationState(ENVELOPE_ID, EDucNotificationState.NOT_SENT, null);
-	}
-
-	@Test
-	public void testProcessPendingNotificationWithDeliveryUndetermined() {
-		stubPendingRow();
-		when(mockUserManager.getUserInfo(CREATED_BY)).thenReturn(requester);
-		when(mockDeliveryPolicy.shouldDeliver(requester))
-				.thenThrow(new RecoverableMessageException("Could not detect current stack version."));
-
-		assertThrows(RecoverableMessageException.class, () -> {
-			// call under test — left pending and retried, so the notification is not lost
-			manager.processPendingNotification(pending(EDucStatusEnum.completed));
-		});
 
 		verifyNoInteractions(mockTemplatedMessageSender);
 		verify(mockNotificationDao, never()).updateNotificationState(anyString(), any(), any());

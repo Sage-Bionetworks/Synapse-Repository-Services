@@ -17,7 +17,6 @@ import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.EmailUtils;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.message.MessageTemplate;
-import org.sagebionetworks.repo.manager.message.NotificationDeliveryPolicy;
 import org.sagebionetworks.repo.manager.message.TemplatedMessageSender;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.UserInfo;
@@ -67,17 +66,15 @@ public class EDucSignatureNotificationManagerImpl implements EDucSignatureNotifi
 	private final EDucEnvelopeNotificationDao notificationDao;
 	private final TemplatedMessageSender templatedMessageSender;
 	private final UserManager userManager;
-	private final NotificationDeliveryPolicy deliveryPolicy;
 	private final StackConfiguration stackConfiguration;
 	private final Clock clock;
 
 	public EDucSignatureNotificationManagerImpl(EDucEnvelopeNotificationDao notificationDao,
 			TemplatedMessageSender templatedMessageSender, UserManager userManager,
-			NotificationDeliveryPolicy deliveryPolicy, StackConfiguration stackConfiguration, Clock clock) {
+			StackConfiguration stackConfiguration, Clock clock) {
 		this.notificationDao = notificationDao;
 		this.templatedMessageSender = templatedMessageSender;
 		this.userManager = userManager;
-		this.deliveryPolicy = deliveryPolicy;
 		this.stackConfiguration = stackConfiguration;
 		this.clock = clock;
 	}
@@ -129,7 +126,7 @@ public class EDucSignatureNotificationManagerImpl implements EDucSignatureNotifi
 		}
 
 		NotificationContent content = NOTIFIED_STATUSES.get(pending.terminalStatus());
-		if (content != null && deliveryPolicy.shouldDeliver(userManager.getUserInfo(pending.createdBy()))) {
+		if (content != null) {
 			long messageId = Long.parseLong(sendNotification(pending, content));
 			notificationDao.updateNotificationState(pending.envelopeId(), EDucNotificationState.SENT, messageId);
 		} else {

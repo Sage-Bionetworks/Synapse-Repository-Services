@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,9 +22,11 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.LoggerProvider;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.docusign.DocuSignClient;
 import org.sagebionetworks.docusign.EnvelopeStatusChanges;
 import org.sagebionetworks.repo.manager.docusign.EDucSignatureNotificationManager;
+import org.sagebionetworks.repo.manager.stack.ProdDetector;
 import org.sagebionetworks.repo.manager.stack.StackStatusManager;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.EDucPendingNotification;
 import org.sagebionetworks.repo.model.educ.EDucStatusEnum;
@@ -42,6 +45,10 @@ public class EDucSignatureNotificationWorkerTest {
 	private DocuSignClient mockDocuSignClient;
 	@Mock
 	private StackStatusManager mockStackStatusManager;
+	@Mock
+	private StackConfiguration mockStackConfiguration;
+	@Mock
+	private ProdDetector mockProdDetector;
 	@Mock
 	private LoggerProvider mockLoggerProvider;
 	@Mock
@@ -62,7 +69,7 @@ public class EDucSignatureNotificationWorkerTest {
 	public void before() {
 		when(mockLoggerProvider.getLogger(any())).thenReturn(mockLogger);
 		worker = new EDucSignatureNotificationWorker(mockNotificationManager, mockDocuSignClient,
-				mockStackStatusManager);
+				mockStackStatusManager, mockStackConfiguration, mockProdDetector);
 		worker.configureLogger(mockLoggerProvider);
 	}
 
@@ -87,6 +94,7 @@ public class EDucSignatureNotificationWorkerTest {
 
 	@Test
 	public void testRun() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(false);
 		stubStatusChanges(List.of(envelope("env-1", "completed"), envelope("env-2", "declined")));
 		when(mockNotificationManager.listPendingNotifications(anyLong())).thenReturn(List.of(PENDING_ONE, PENDING_TWO));
 		stubStackStatus(StatusEnum.READ_WRITE);
@@ -101,10 +109,52 @@ public class EDucSignatureNotificationWorkerTest {
 		inOrder.verify(mockNotificationManager).listPendingNotifications(EDucSignatureNotificationWorker.BATCH_SIZE);
 		inOrder.verify(mockNotificationManager).processPendingNotification(PENDING_ONE);
 		inOrder.verify(mockNotificationManager).processPendingNotification(PENDING_TWO);
+		// A dev stack is never staging, so it does not ask the live stack
+		verifyNoInteractions(mockProdDetector);
+	}
+
+	@Test
+	public void testRunWithProductionLiveStack() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(true);
+		when(mockProdDetector.isProductionStack()).thenReturn(Optional.of(true));
+		stubStatusChanges(List.of(envelope("env-1", "completed")));
+		when(mockNotificationManager.listPendingNotifications(anyLong())).thenReturn(List.of(PENDING_ONE));
+		stubStackStatus(StatusEnum.READ_WRITE);
+
+		// call under test
+		worker.run(mockProgressCallback);
+
+		verify(mockNotificationManager).recordTerminalStatuses(Map.of("env-1", EDucStatusEnum.completed),
+				QUERIED_ON);
+		verify(mockNotificationManager).processPendingNotification(PENDING_ONE);
+	}
+
+	// Staging recording the same envelopes would create rows that collide with the live stack's on migration
+	@Test
+	public void testRunWithProductionStagingStack() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(true);
+		when(mockProdDetector.isProductionStack()).thenReturn(Optional.of(false));
+
+		// call under test
+		worker.run(mockProgressCallback);
+
+		verifyNoInteractions(mockDocuSignClient, mockNotificationManager, mockStackStatusManager);
+	}
+
+	@Test
+	public void testRunWithProductionStackUndetectable() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(true);
+		when(mockProdDetector.isProductionStack()).thenReturn(Optional.empty());
+
+		// call under test
+		worker.run(mockProgressCallback);
+
+		verifyNoInteractions(mockDocuSignClient, mockNotificationManager, mockStackStatusManager);
 	}
 
 	@Test
 	public void testRunWithUnrecognizedStatus() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(false);
 		stubStatusChanges(List.of(envelope("env-1", "completed"), envelope("env-2", "not-a-status")));
 		when(mockNotificationManager.listPendingNotifications(anyLong())).thenReturn(List.of());
 
@@ -119,6 +169,7 @@ public class EDucSignatureNotificationWorkerTest {
 	// An outage of the signing service must not hold up requesters whose envelopes are already recorded
 	@Test
 	public void testRunWithSigningServiceFailing() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(false);
 		when(mockNotificationManager.getStatusCheckpoint()).thenReturn(CHECKPOINT);
 		when(mockDocuSignClient.listEnvelopesReachingTerminalStatus(CHECKPOINT))
 				.thenThrow(new IllegalStateException("DocuSign is down"));
@@ -135,6 +186,7 @@ public class EDucSignatureNotificationWorkerTest {
 	// One requester who cannot be dealt with must not cost the rest of the batch, nor kill the timer
 	@Test
 	public void testRunWithOneNotificationFailing() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(false);
 		stubStatusChanges(List.of());
 		when(mockNotificationManager.listPendingNotifications(anyLong())).thenReturn(List.of(PENDING_ONE, PENDING_TWO));
 		stubStackStatus(StatusEnum.READ_WRITE);
@@ -149,6 +201,7 @@ public class EDucSignatureNotificationWorkerTest {
 
 	@Test
 	public void testRunWithNothingPending() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(false);
 		stubStatusChanges(List.of());
 		when(mockNotificationManager.listPendingNotifications(anyLong())).thenReturn(List.of());
 
@@ -162,6 +215,7 @@ public class EDucSignatureNotificationWorkerTest {
 
 	@Test
 	public void testRunWithStackNotReadWrite() throws Exception {
+		when(mockStackConfiguration.isProductionStack()).thenReturn(false);
 		stubStatusChanges(List.of());
 		when(mockNotificationManager.listPendingNotifications(anyLong())).thenReturn(List.of(PENDING_ONE));
 		stubStackStatus(StatusEnum.READ_ONLY);

@@ -1,6 +1,7 @@
 package org.sagebionetworks.worker.config;
 
 import org.sagebionetworks.LoggerProvider;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.auth.workers.ExpiredAccessTokenWorker;
 import org.sagebionetworks.dataaccess.workers.EDucSignatureNotificationWorker;
 import org.sagebionetworks.database.semaphore.CountingSemaphore;
@@ -9,6 +10,7 @@ import org.sagebionetworks.file.worker.FileHandleAssociationScanDispatcherWorker
 import org.sagebionetworks.principal.worker.InactiveUsersWorker;
 import org.sagebionetworks.repo.manager.docusign.EDucSignatureNotificationManager;
 import org.sagebionetworks.repo.manager.search.SemanticEmbeddingBootstrapper;
+import org.sagebionetworks.repo.manager.stack.ProdDetector;
 import org.sagebionetworks.repo.manager.stack.StackStatusManager;
 import org.sagebionetworks.table.worker.ReplicatedToViewConsumerWorker;
 import org.sagebionetworks.tos.workers.TermsOfServiceLatestVersionRefreshWorker;
@@ -43,9 +45,10 @@ public class TimerWorkersConfig {
 	@Bean
 	public EDucSignatureNotificationWorker eDucSignatureNotificationWorker(
 			EDucSignatureNotificationManager notificationManager, DocuSignClient docuSignClient,
-			StackStatusManager stackStatusManager, LoggerProvider loggerProvider) {
+			StackStatusManager stackStatusManager, StackConfiguration stackConfiguration, ProdDetector prodDetector,
+			LoggerProvider loggerProvider) {
 		EDucSignatureNotificationWorker worker = new EDucSignatureNotificationWorker(notificationManager,
-				docuSignClient, stackStatusManager);
+				docuSignClient, stackStatusManager, stackConfiguration, prodDetector);
 		worker.configureLogger(loggerProvider);
 		return worker;
 	}
