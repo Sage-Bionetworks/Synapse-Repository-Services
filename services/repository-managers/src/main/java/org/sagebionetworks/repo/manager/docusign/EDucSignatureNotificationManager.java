@@ -10,9 +10,7 @@ import org.sagebionetworks.repo.model.educ.EDucStatusEnum;
 /**
  * Tells the creator of a data access request when its eDUC signature envelope reaches a terminal state.
  * <p>
- * Terminal states are first recorded, from the signing service's status changes since a checkpoint, and the
- * requesters are then dealt with from the recorded envelopes, so that an envelope still in flight never holds
- * up one that has finished.
+ * Recording completed envelopes (which involves interacting with DocuSign) is separate from sending notifications
  */
 public interface EDucSignatureNotificationManager {
 

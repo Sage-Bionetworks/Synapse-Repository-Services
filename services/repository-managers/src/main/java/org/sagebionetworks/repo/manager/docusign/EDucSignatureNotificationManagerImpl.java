@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.StackConfiguration;
@@ -42,10 +42,9 @@ public class EDucSignatureNotificationManagerImpl implements EDucSignatureNotifi
 			EnumSet.of(EDucStatusEnum.completed, EDucStatusEnum.declined, EDucStatusEnum.voided));
 
 	/*
-	 * The states the requester is told about: their request is either ready to submit, or stuck until they
-	 * act. 'voided' is deliberately absent: an envelope the requester cancelled themselves is no longer
-	 * referenced by the request and so is never recorded, leaving only expiry and administrative voids,
-	 * which are recorded silently.
+	 * The states the requester is told about, along with the message template for the state.
+	 * Note, 'voided' is also a terminal state but since the DAR creator triggers that 
+	 * event themselves, no notification is sent.
 	 */
 	private static final Map<EDucStatusEnum, NotificationContent> NOTIFIED_STATUSES = Map.of(
 			EDucStatusEnum.completed, new NotificationContent(
@@ -95,7 +94,7 @@ public class EDucSignatureNotificationManagerImpl implements EDucSignatureNotifi
 				.filter(entry -> entry.getValue() != null && TERMINAL_STATUSES.contains(entry.getValue()))
 				.collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
 
-		// The signing account is shared with other stacks, whose envelopes no request here holds
+		// The signing account is shared with other stacks, so we filter by known envelope ids
 		Map<String, Long> requestIdsByEnvelopeId = notificationDao.findRequestIdsByEnvelopeId(terminal.keySet());
 
 		requestIdsByEnvelopeId.forEach((envelopeId, requestId) -> {
@@ -130,6 +129,7 @@ public class EDucSignatureNotificationManagerImpl implements EDucSignatureNotifi
 			long messageId = Long.parseLong(sendNotification(pending, content));
 			notificationDao.updateNotificationState(pending.envelopeId(), EDucNotificationState.SENT, messageId);
 		} else {
+			// e g. if the 'terminal state' is 'voided'
 			notificationDao.updateNotificationState(pending.envelopeId(), EDucNotificationState.NOT_SENT, null);
 		}
 	}
@@ -161,7 +161,7 @@ public class EDucSignatureNotificationManagerImpl implements EDucSignatureNotifi
 	String signatureUrl(Long requestId) {
 		// The base URL carries a trailing slash, which is not relied on so that a stack configured without one
 		// still produces a well formed link
-		String baseUrl = StringUtils.removeEnd(stackConfiguration.getSynapseBaseUrl(), "/");
+		String baseUrl = Strings.CS.removeEnd(stackConfiguration.getSynapseBaseUrl(), "/");
 		String url = baseUrl + "/RequestHistory:request/" + requestId + "/signature";
 		// Guards against a misconfigured base sending requesters somewhere outside Synapse.
 		EmailUtils.validateSynapsePortalHost(url);
