@@ -134,7 +134,7 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 			List<OAuthScope> scopes,
 			Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims,
 			boolean persistToken,
-			Long originalUserId) {
+			Long impersonatingUserId) {
 		
 		ClaimsWithAuthTime claims = ClaimsWithAuthTime.newClaims();
 		
@@ -157,8 +157,8 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 			claims.put(OIDCClaimName.refresh_token_id.name(), refreshTokenId);
 		}
 		
-		if (originalUserId != null) {
-			claims.put(OIDCClaimName.original_user_id.name(), originalUserId.toString());
+		if (impersonatingUserId != null) {
+			claims.put(OIDCClaimName.impersonating_user_id.name(), impersonatingUserId.toString());
 		}
 		
 		if (persistToken) {
@@ -246,9 +246,9 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 	
 	@Override
 	@WriteTransaction
-	public String createReadOnlyImpersonationToken(final Long targetUserId, final Long originalUserId, final String issuer) {
+	public String createReadOnlyImpersonationToken(final Long targetUserId, final Long impersonatingUserId, final String issuer) {
 		ValidateArgument.required(targetUserId, "targetUserId");
-		ValidateArgument.required(originalUserId, "originalUserId");
+		ValidateArgument.required(impersonatingUserId, "impersonatingUserId");
 		String subject = targetUserId.toString(); // we don't encrypt the subject
 		String oauthClientId = ""+AuthorizationConstants.SYNAPSE_OAUTH_CLIENT_ID;
 		String tokenId = UUID.randomUUID().toString();
@@ -257,7 +257,7 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 		long expirationInSeconds = AuthorizationConstants.READ_ONLY_IMPERSONATION_TOKEN_EXPIRATION_TIME_SECONDS;
 		// No identity provider authenticated the target user, and no refresh token is issued
 		return createOIDCaccessToken(targetUserId, issuer, subject, oauthClientId, clock.currentTimeMillis(), expirationInSeconds, null,
-				null, tokenId, null, readOnlyScopes, Collections.emptyMap(), true, originalUserId);
+				null, tokenId, null, readOnlyScopes, Collections.emptyMap(), true, impersonatingUserId);
 	}
 	
 	/**

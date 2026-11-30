@@ -64,7 +64,7 @@ public class AuthorizationConstants {
 	public static final String SYNAPSE_AUTHENTICATION_METHOD_HEADER_NAME = "authenticationMethod";
 
 	// A header carrying the ID of the user acting as the authenticated user (read-only impersonation), injected by the Authentication filter
-	public static final String SYNAPSE_ORIGINAL_USER_ID_HEADER_NAME = "originalUserId";
+	public static final String SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME = "impersonatingUserId";
 	
 	public static final String TERMS_OF_USE_URI = "/termsOfUse";
 

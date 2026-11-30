@@ -113,24 +113,24 @@ public class AccessInterceptorTest {
 	
 	
 	@Test
-	public void testWithOriginalUserId() throws Exception {
-		when(mockRequest.getHeader(AuthorizationConstants.SYNAPSE_ORIGINAL_USER_ID_HEADER_NAME)).thenReturn("999");
+	public void testWithImpersonatingUserId() throws Exception {
+		when(mockRequest.getHeader(AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME)).thenReturn("999");
 		// Start
 		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
 		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
 		verify(mockRecorder).save(recordCaptor.capture());
 		
-		assertEquals(999L, recordCaptor.getValue().getOriginalUserId());
+		assertEquals(999L, recordCaptor.getValue().getImpersonatingUserId());
 	}
 	
 	@Test
-	public void testWithoutOriginalUserId() throws Exception {
+	public void testWithoutImpersonatingUserId() throws Exception {
 		// Start
 		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
 		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
 		verify(mockRecorder).save(recordCaptor.capture());
 		
-		assertNull(recordCaptor.getValue().getOriginalUserId());
+		assertNull(recordCaptor.getValue().getImpersonatingUserId());
 	}
 
 	@Test

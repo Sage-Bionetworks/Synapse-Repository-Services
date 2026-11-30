@@ -119,7 +119,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 		ValidateArgument.required(signRequest.getAccessToken(), "Access token contents");
 		
 		ValidatedAccessToken validatedToken = oidcManager.validateAccessToken(signRequest.getAccessToken());
-		if (validatedToken.originalUserId() != null) {
+		if (validatedToken.impersonatingUserId() != null) {
 			throw new UnauthorizedException("A read-only impersonation token cannot be used to sign the terms of service.");
 		}
 		Long principalId = Long.parseLong(validatedToken.userId());

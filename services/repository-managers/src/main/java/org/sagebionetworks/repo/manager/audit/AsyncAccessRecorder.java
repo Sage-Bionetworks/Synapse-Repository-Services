@@ -109,7 +109,7 @@ public class AsyncAccessRecorder implements AccessRecorder {
 		
 		List<Long> lastSeenOnUpdateBatch = currentBatch.stream()
 			// A user acting as someone else must not change the target user's 'last seen' time
-			.filter(record -> record.getOriginalUserId() == null)
+			.filter(record -> record.getImpersonatingUserId() == null)
 			.map(AccessRecord::getUserId)
 			.filter(Objects::nonNull)
 			.distinct()

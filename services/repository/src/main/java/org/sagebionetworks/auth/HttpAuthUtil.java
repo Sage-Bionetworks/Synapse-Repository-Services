@@ -113,9 +113,9 @@ public class HttpAuthUtil {
 	}
 
 
-	public static void setOriginalUserId(Map<String, String[]> headers, String originalUserId) {
-		if (originalUserId != null) {
-			headers.put(AuthorizationConstants.SYNAPSE_ORIGINAL_USER_ID_HEADER_NAME, new String[] {originalUserId});
+	public static void setImpersonatingUserId(Map<String, String[]> headers, String impersonatingUserId) {
+		if (impersonatingUserId != null) {
+			headers.put(AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME, new String[] {impersonatingUserId});
 		}
 	}
 
@@ -140,7 +140,7 @@ public class HttpAuthUtil {
 			AuthorizationConstants.OAUTH_VERIFIED_CLIENT_ID_HEADER.toLowerCase(),
 			AuthorizationConstants.SYNAPSE_HEADER_SERVICE_NAME.toLowerCase(),
 			AuthorizationConstants.SYNAPSE_AUTHENTICATION_METHOD_HEADER_NAME.toLowerCase(),
-			AuthorizationConstants.SYNAPSE_ORIGINAL_USER_ID_HEADER_NAME.toLowerCase());
+			AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME.toLowerCase());
 	
 	/*
 	 * Get all the request headers *except* the authorization headers used by Synapse

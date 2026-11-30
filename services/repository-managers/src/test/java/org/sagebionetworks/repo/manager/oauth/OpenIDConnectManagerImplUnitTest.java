@@ -1576,9 +1576,9 @@ public class OpenIDConnectManagerImplUnitTest {
 	}
 
 	@Test
-	public void testValidateAccessTokenWithOriginalUserIdClaimReturnsOriginalUserIdAlongsideTargetUser() {
+	public void testValidateAccessTokenWithImpersonatingUserIdClaimReturnsImpersonatingUserIdAlongsideTargetUser() {
 
-		// An impersonation token carries an 'original_user_id' claim identifying the real caller.
+		// An impersonation token carries an 'impersonating_user_id' claim identifying the real caller.
 		// validateAccessToken must return it alongside the target (acting-as) user id, since the
 		// AuthenticationFilter forwards it so the AccessRecord can attribute the request to the impersonator.
 		String token = "access token";
@@ -1586,7 +1586,7 @@ public class OpenIDConnectManagerImplUnitTest {
 		Claims claims = ClaimsWithAuthTime.newClaims();
 		claims.setId("tokenId");
 		claims.put(OIDCClaimName.token_type.name(), TokenType.OIDC_ACCESS_TOKEN.name());
-		claims.put(OIDCClaimName.original_user_id.name(), "999");
+		claims.put(OIDCClaimName.impersonating_user_id.name(), "999");
 		ClaimsJsonUtil.addAccessClaims(Collections.emptyList(), Collections.emptyMap(), claims);
 		when(mockJWT.getBody()).thenReturn(claims);
 		claims.setAudience(OAUTH_CLIENT_ID);

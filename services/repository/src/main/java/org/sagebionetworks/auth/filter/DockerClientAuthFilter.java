@@ -84,7 +84,7 @@ public class DockerClientAuthFilter extends BasicAuthenticationFilter {
 		try {
 			// is the password actually an access token?
 			var validatedToken = oidcManager.validateAccessToken(credentials.getPassword());
-			if (validatedToken.originalUserId() != null) {
+			if (validatedToken.impersonatingUserId() != null) {
 				// A read-only impersonation token is not accepted for Docker registry access
 				return Optional.empty();
 			}

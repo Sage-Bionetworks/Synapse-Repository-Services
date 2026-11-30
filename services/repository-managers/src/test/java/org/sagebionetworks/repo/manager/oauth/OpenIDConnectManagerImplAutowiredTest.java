@@ -267,7 +267,7 @@ public class OpenIDConnectManagerImplAutowiredTest {
 		// the token is accepted and identifies the target user and the impersonator
 		ValidatedAccessToken validated = openIDConnectManager.validateAccessToken(token);
 		assertEquals(userInfo.getId().toString(), validated.userId());
-		assertEquals(impersonatorId.toString(), validated.originalUserId());
+		assertEquals(impersonatorId.toString(), validated.impersonatingUserId());
 		
 		// method under test
 		oidcTokenManager.revokeOIDCAccessToken(token);

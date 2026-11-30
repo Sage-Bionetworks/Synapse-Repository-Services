@@ -118,7 +118,7 @@ public interface AuthenticationManager {
 	 * The caller must be a member of the read-only impersonators team. The target must be an
 	 * enabled, non-anonymous individual who is neither an administrator nor a member of the ACT.
 	 * 
-	 * @param caller       the user requesting the token (the original user)
+	 * @param caller       the user requesting the token (the impersonating user)
 	 * @param targetUserId the user to act as
 	 * @param tokenIssuer
 	 * @return the access token

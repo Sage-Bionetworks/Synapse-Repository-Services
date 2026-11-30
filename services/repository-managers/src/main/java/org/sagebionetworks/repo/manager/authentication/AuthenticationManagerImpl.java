@@ -296,7 +296,7 @@ public class AuthenticationManagerImpl implements AuthenticationManager {
 		}
 		UserInfo target = userManager.getUserInfo(targetUserId);
 		if (target.isUserAnonymous()) {
-			throw new UnauthorizedException("You cannot act as the requested user.");
+			throw new UnauthorizedException("You cannot act as the anonymous user.");
 		}
 		if (AuthorizationUtils.isACTTeamMemberOrAdmin(target)) {
 			throw new UnauthorizedException("You cannot act as an administrator or a member of the Synapse Access and Compliance Team.");

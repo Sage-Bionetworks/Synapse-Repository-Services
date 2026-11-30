@@ -482,15 +482,15 @@ public class OIDCTokenManagerImplTest {
 		when(mockJwtBuilder.createSignedJWT(any())).thenAnswer(invocation ->
 			jwtBuilder.createSignedJWT((Claims) invocation.getArgument(0)));
 		Long targetUserId = 101L;
-		Long originalUserId = 202L;
+		Long impersonatingUserId = 202L;
 		
 		// method under test
-		String accessToken = oidcTokenManager.createReadOnlyImpersonationToken(targetUserId, originalUserId, ISSUER);
+		String accessToken = oidcTokenManager.createReadOnlyImpersonationToken(targetUserId, impersonatingUserId, ISSUER);
 		
 		Claims claims = jwtParser.parseClaimsJws(accessToken).getBody();
 		assertEquals(targetUserId.toString(), claims.getSubject());
 		assertEquals(""+AuthorizationConstants.SYNAPSE_OAUTH_CLIENT_ID, claims.getAudience());
-		assertEquals(originalUserId.toString(), claims.get(OIDCClaimName.original_user_id.name(), String.class));
+		assertEquals(impersonatingUserId.toString(), claims.get(OIDCClaimName.impersonating_user_id.name(), String.class));
 		// an impersonation token lasts 24 hours, shorter than a normal (72 hour) access token
 		assertEquals(now/1000L+24*3600, claims.getExpiration().getTime()/1000L);
 		// read-only: no 'modify' and no 'authorize'
@@ -508,7 +508,7 @@ public class OIDCTokenManagerImplTest {
 	}
 	
 	@Test
-	public void testCreateReadOnlyImpersonationTokenWithNullOriginalUser() {
+	public void testCreateReadOnlyImpersonationTokenWithNullImpersonatingUser() {
 		assertThrows(IllegalArgumentException.class, () -> {
 			// method under test
 			oidcTokenManager.createReadOnlyImpersonationToken(101L, null, ISSUER);
@@ -516,14 +516,14 @@ public class OIDCTokenManagerImplTest {
 	}
 	
 	@Test
-	public void testCreateClientTotalAccessTokenDoesNotHaveOriginalUserClaim() {
+	public void testCreateClientTotalAccessTokenDoesNotHaveImpersonatingUserClaim() {
 		when(mockClock.currentTimeMillis()).thenReturn(System.currentTimeMillis());
 		when(mockJwtBuilder.createSignedJWT(any())).thenAnswer(invocation ->
 			jwtBuilder.createSignedJWT((Claims) invocation.getArgument(0)));
 		
 		String accessToken = oidcTokenManager.createClientTotalAccessToken(101L, ISSUER, null);
 		
-		assertFalse(jwtParser.parseClaimsJws(accessToken).getBody().containsKey(OIDCClaimName.original_user_id.name()));
+		assertFalse(jwtParser.parseClaimsJws(accessToken).getBody().containsKey(OIDCClaimName.impersonating_user_id.name()));
 	}
 
 	@Test

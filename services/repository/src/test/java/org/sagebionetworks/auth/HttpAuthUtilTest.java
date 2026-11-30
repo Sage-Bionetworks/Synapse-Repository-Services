@@ -213,21 +213,21 @@ class HttpAuthUtilTest {
 	}
 
 	@Test
-	void testSetOriginalUserId() {
+	void testSetImpersonatingUserId() {
 		Map<String, String[]> headers = new HashMap<String, String[]>();
 		
 		// Call under test
-		HttpAuthUtil.setOriginalUserId(headers, "999");
+		HttpAuthUtil.setImpersonatingUserId(headers, "999");
 		
-		assertEquals("999", headers.get(AuthorizationConstants.SYNAPSE_ORIGINAL_USER_ID_HEADER_NAME)[0]);
+		assertEquals("999", headers.get(AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME)[0]);
 	}
 	
 	@Test
-	void testSetOriginalUserIdWithNull() {
+	void testSetImpersonatingUserIdWithNull() {
 		Map<String, String[]> headers = new HashMap<String, String[]>();
 		
 		// Call under test
-		HttpAuthUtil.setOriginalUserId(headers, null);
+		HttpAuthUtil.setImpersonatingUserId(headers, null);
 		
 		assertTrue(headers.isEmpty());
 	}
@@ -238,7 +238,7 @@ class HttpAuthUtilTest {
 		String nonAuthHeaderValue = "application/json";
 
 		when(httpRequest.getHeaderNames()).thenReturn(Collections.enumeration(ImmutableList.of(
-				"Synapse-Authorization", "sessionToken", "verifiedOAuthClientId", "authenticationMethod", "originalUserId", nonAuthHeader)));
+				"Synapse-Authorization", "sessionToken", "verifiedOAuthClientId", "authenticationMethod", "impersonatingUserId", nonAuthHeader)));
 		when(httpRequest.getHeaders(nonAuthHeader)).thenReturn(Collections.enumeration(Collections.singleton(nonAuthHeaderValue)));
 		
 		// method under test
