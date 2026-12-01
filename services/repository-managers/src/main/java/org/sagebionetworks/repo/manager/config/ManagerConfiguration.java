@@ -38,6 +38,7 @@ import org.sagebionetworks.avro.pfb.model.Metadata;
 import org.sagebionetworks.aws.v2.AwsCredentialsProviderV2;
 import org.sagebionetworks.database.semaphore.CountingSemaphore;
 import org.sagebionetworks.evaluation.dbo.SubmissionFileHandleDBO;
+import org.sagebionetworks.kinesis.KinesisConfig;
 import org.sagebionetworks.markdown.MarkdownClientConfiguration;
 import org.sagebionetworks.repo.manager.agent.AgentClientProvider;
 import org.sagebionetworks.repo.manager.authentication.TotpManager;
@@ -142,7 +143,7 @@ import software.amazon.awssdk.services.sts.auth.StsAssumeRoleCredentialsProvider
 import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;
 
 @Configuration
-@Import(MarkdownClientConfiguration.class)
+@Import({ MarkdownClientConfiguration.class, KinesisConfig.class })
 public class ManagerConfiguration {
 
 	private static final String VELOCITY_RESOURCE_LOADERS = "classpath,file";

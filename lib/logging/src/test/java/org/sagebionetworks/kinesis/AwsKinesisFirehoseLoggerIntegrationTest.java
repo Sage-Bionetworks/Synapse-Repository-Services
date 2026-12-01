@@ -11,6 +11,9 @@ import org.sagebionetworks.aws.SynapseS3Client;
 import org.sagebionetworks.util.Pair;
 import org.sagebionetworks.util.TimeUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.ImportResource;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
@@ -28,8 +31,14 @@ import com.amazonaws.services.s3.model.DeleteObjectsRequest;
 import com.amazonaws.services.s3.model.ObjectListing;
 
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(locations = { "classpath:test-context.spb.xml" })
+@ContextConfiguration(classes = { AwsKinesisFirehoseLoggerIntegrationTest.Config.class })
 public class AwsKinesisFirehoseLoggerIntegrationTest {
+
+	@Configuration
+	@Import(KinesisConfig.class)
+	@ImportResource("classpath:test-context.spb.xml")
+	static class Config {
+	}
 	
 	private static final int TIMEOUT = 60 * 3 * 1000;
 	private static final String STREAM_NAME = "testStream";

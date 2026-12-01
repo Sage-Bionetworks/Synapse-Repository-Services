@@ -15,8 +15,6 @@
   <import resource="classpath:table-cluster-spb.xml" />
   <!-- Load the authFilter -->
   <import resource="classpath:stack-configuration.spb.xml" />
-  <!-- Load the single cloudwatch consumer -->
-  <import resource="classpath:cloudwatch-spb.xml" />
   <!-- Load the loggers -->
   <import resource="classpath:log-sweeper.spb.xml" />
   <!-- Load the managers -->
