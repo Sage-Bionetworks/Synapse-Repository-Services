@@ -570,6 +570,8 @@ public class AuthenticationController {
 	 * <br/>
 	 * The caller must be a member of the 'Synapse Read-Only Impersonators' team, must have two-factor
 	 * authentication enabled and must authenticate with a token that has the authorize, view, and download scopes.
+	 * The request cannot be made by an OAuth client acting on behalf of the user.
+	 * An impersonator can impersonate any eligible user regardless of realm.
 	 * The target user cannot be an administrator or a member of the Synapse Access and Compliance Team.
 	 * 
 	 * @param userId
@@ -582,9 +584,11 @@ public class AuthenticationController {
 	@RequestMapping(value = UrlHelpers.AUTH_USER_READ_ONLY_ACCESS_TOKEN, method = RequestMethod.POST)
 	public @ResponseBody AccessTokenGenerationResponse createReadOnlyAccessToken(
 			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+			@RequestHeader(value = AuthorizationConstants.SYNAPSE_AUTHORIZATION_HEADER_NAME, required=false) String authorizationHeader,
 			@PathVariable(value = "targetUserId") Long targetUserId,
 			UriComponentsBuilder uriComponentsBuilder) {
-		return authenticationService.createReadOnlyAccessToken(userId, targetUserId,
+		String accessToken = HttpAuthUtil.getBearerTokenFromAuthorizationHeader(authorizationHeader);
+		return authenticationService.createReadOnlyAccessToken(userId, accessToken, targetUserId,
 				EndpointHelper.getEndpoint(uriComponentsBuilder));
 	}
 

@@ -18,6 +18,10 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import io.jsonwebtoken.JwsHeader;
+import io.jsonwebtoken.Jwt;
+import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -161,16 +165,48 @@ public class AuthenticationServiceImplTest {
 		verify(mockTosManager, never()).signTermsOfService(anyLong(), any());
 	}
 	
+	@SuppressWarnings("unchecked")
+	private void mockAudience(String accessToken, String audience) {
+		Jwt<JwsHeader, Claims> mockJwt = Mockito.mock(Jwt.class);
+		Claims mockClaims = Mockito.mock(Claims.class);
+		when(mockOidcTokenManger.parseJWT(accessToken)).thenReturn(mockJwt);
+		when(mockJwt.getBody()).thenReturn(mockClaims);
+		when(mockClaims.getAudience()).thenReturn(audience);
+	}
+	
 	@Test
 	public void testCreateReadOnlyAccessToken() {
+		mockAudience(ACCESS_TOKEN, AuthorizationConstants.SYNAPSE_OAUTH_CLIENT_ID);
 		when(mockUserManager.getUserInfo(userId)).thenReturn(userInfo);
 		when(mockAuthenticationManager.createReadOnlyImpersonationToken(userInfo, 456L, "endpoint")).thenReturn("token");
 		
 		// method under test
-		AccessTokenGenerationResponse response = service.createReadOnlyAccessToken(userId, 456L, "endpoint");
+		AccessTokenGenerationResponse response = service.createReadOnlyAccessToken(userId, ACCESS_TOKEN, 456L, "endpoint");
 		
 		assertEquals(new AccessTokenGenerationResponse().setToken("token"), response);
 		verify(mockAuthenticationManager).createReadOnlyImpersonationToken(userInfo, 456L, "endpoint");
+	}
+	
+	@Test
+	public void testCreateReadOnlyAccessTokenWithOAuthClientToken() {
+		mockAudience(ACCESS_TOKEN, "12345");
+		
+		assertThrows(UnauthorizedException.class, () -> {
+			// method under test
+			service.createReadOnlyAccessToken(userId, ACCESS_TOKEN, 456L, "endpoint");
+		});
+		
+		verify(mockAuthenticationManager, never()).createReadOnlyImpersonationToken(any(), any(), any());
+	}
+	
+	@Test
+	public void testCreateReadOnlyAccessTokenWithoutBearerToken() {
+		assertThrows(UnauthorizedException.class, () -> {
+			// method under test
+			service.createReadOnlyAccessToken(userId, null, 456L, "endpoint");
+		});
+		
+		verify(mockAuthenticationManager, never()).createReadOnlyImpersonationToken(any(), any(), any());
 	}
 	
 	@Test

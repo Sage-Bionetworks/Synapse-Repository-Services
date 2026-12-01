@@ -30,6 +30,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
@@ -195,6 +196,28 @@ public class DockerClientAuthFilterTest {
 		assertNotNull(request);
 		assertEquals(request.getParameter(AuthorizationConstants.USER_ID_PARAM), USERID.toString());
 		assertEquals("Bearer "+PASSWORD, request.getHeader(AuthorizationConstants.SYNAPSE_AUTHORIZATION_HEADER_NAME));
+		assertNull(request.getHeader(AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME));
+	}
+	
+	@Test
+	public void testDoFilterWithReadOnlyImpersonationToken() throws Exception {
+		when(mockRequest.getHeader(AUTHORIZATION_HEADER_NAME)).thenReturn(header);
+		when(mockRequest.getHeaderNames()).thenReturn(Collections.enumeration(HEADER_NAMES));
+		when(mockRequest.getHeaders(AUTHORIZATION_HEADER_NAME)).thenReturn(Collections.enumeration(Collections.singleton(header)));
+		when(mockOidcManager.validateAccessToken(PASSWORD)).thenReturn(new ValidatedAccessToken(USERID.toString(), null, "456"));
+
+		// method under test
+		filter.doFilter(mockRequest, mockResponse, mockFilterChain);
+		
+		verify(mockAuthenticationService, never()).login(any(), eq(null));
+		
+		ArgumentCaptor<HttpServletRequest> requestCaptor = ArgumentCaptor.forClass(HttpServletRequest.class);
+		verify(mockFilterChain).doFilter(requestCaptor.capture(), eq(mockResponse));
+		HttpServletRequest request = requestCaptor.getValue();
+		// the request is made as the target user, with the token unchanged, and the impersonator is passed on for the audit record
+		assertEquals(USERID.toString(), request.getParameter(AuthorizationConstants.USER_ID_PARAM));
+		assertEquals("Bearer "+PASSWORD, request.getHeader(AuthorizationConstants.SYNAPSE_AUTHORIZATION_HEADER_NAME));
+		assertEquals("456", request.getHeader(AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME));
 	}
 
 

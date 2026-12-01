@@ -406,7 +406,11 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 	}
 
 	@Override
-	public AccessTokenGenerationResponse createReadOnlyAccessToken(Long userId, Long targetUserId, String oauthEndpoint) {
+	public AccessTokenGenerationResponse createReadOnlyAccessToken(Long userId, String accessToken, Long targetUserId, String oauthEndpoint) {
+		// An OAuth client acting for a user must not be able to obtain a token to act as someone else
+		if (accessToken == null || !AuthorizationConstants.SYNAPSE_OAUTH_CLIENT_ID.equals(oidcTokenManager.parseJWT(accessToken).getBody().getAudience())) {
+			throw new UnauthorizedException("This operation cannot be performed by an OAuth client.");
+		}
 		UserInfo caller = userManager.getUserInfo(userId);
 		String token = authManager.createReadOnlyImpersonationToken(caller, targetUserId, oauthEndpoint);
 		AccessTokenGenerationResponse response = new AccessTokenGenerationResponse();

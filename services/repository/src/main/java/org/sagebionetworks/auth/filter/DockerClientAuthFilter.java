@@ -84,11 +84,9 @@ public class DockerClientAuthFilter extends BasicAuthenticationFilter {
 		try {
 			// is the password actually an access token?
 			var validatedToken = oidcManager.validateAccessToken(credentials.getPassword());
-			if (validatedToken.impersonatingUserId() != null) {
-				// A read-only impersonation token is not accepted for Docker registry access
-				return Optional.empty();
-			}
-			return Optional.of(new UserIdAndAccessToken(validatedToken.userId(), credentials.getPassword()));
+			// A read-only impersonation token is accepted. Its scopes (view, download) are enforced when the registry
+			// asks for permissions, so it can pull but not push, and the impersonator is recorded for the audit trail.
+			return Optional.of(new UserIdAndAccessToken(validatedToken.userId(), credentials.getPassword(), validatedToken.impersonatingUserId()));
 		} catch (IllegalArgumentException iae) {
 			// the password is NOT a (valid) access token,
 			// but maybe it's a password
@@ -129,6 +127,7 @@ public class DockerClientAuthFilter extends BasicAuthenticationFilter {
 			userId = userIdAndAccessToken.get().getUserId();
 			String accessToken = userIdAndAccessToken.get().getAccessToken();
 			HttpAuthUtil.setBearerTokenHeader(modHeaders, accessToken);
+			HttpAuthUtil.setImpersonatingUserId(modHeaders, userIdAndAccessToken.get().getImpersonatingUserId());
 		}
 		
 		Map<String, String[]> modParams = new HashMap<String, String[]>(request.getParameterMap());

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -20,9 +21,11 @@ import org.sagebionetworks.client.exceptions.SynapseForbiddenException;
 import org.sagebionetworks.client.exceptions.SynapseUnauthorizedException;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.Project;
+import org.sagebionetworks.repo.model.auth.AccessTokenGenerationRequest;
 import org.sagebionetworks.repo.model.auth.TotpSecret;
 import org.sagebionetworks.repo.model.auth.TotpSecretActivationRequest;
 import org.sagebionetworks.repo.model.auth.TwoFactorState;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
 
 import dev.samstevens.totp.code.CodeGenerator;
 import dev.samstevens.totp.code.DefaultCodeGenerator;
@@ -162,6 +165,15 @@ public class ITReadOnlyImpersonationTest {
 	@Test
 	public void testTokenCannotBeUsedToGetAnotherToken() throws Exception {
 		assertThrows(SynapseForbiddenException.class, () -> readOnlySynapse.getReadOnlyAccessToken(outsiderUserId));
+	}
+
+	@Test
+	public void testTokenCannotBeUsedToCreateAPersonalAccessToken() throws Exception {
+		// even a PAT limited to the scopes the read-only token has must be refused, since creating a PAT requires the authorize scope
+		AccessTokenGenerationRequest request = new AccessTokenGenerationRequest()
+				.setName("impersonation " + UUID.randomUUID())
+				.setScope(Arrays.asList(OAuthScope.view, OAuthScope.download));
+		assertThrows(SynapseForbiddenException.class, () -> readOnlySynapse.createPersonalAccessToken(request));
 	}
 
 	@Test
