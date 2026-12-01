@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.manager.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -72,6 +73,7 @@ import org.sagebionetworks.repo.manager.table.query.QueryExecutor;
 import org.sagebionetworks.repo.manager.table.query.QueryTranslations;
 import org.sagebionetworks.repo.manager.table.query.StreamingQueryExecutor;
 import org.sagebionetworks.repo.manager.table.query.SumFileSizesQuery;
+import org.sagebionetworks.repo.model.AggregateCountSuppressionStrategy;
 import org.sagebionetworks.repo.model.AggregateDataConfiguration;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.FacetPostProcessingAlgorithm;
@@ -88,6 +90,7 @@ import org.sagebionetworks.repo.model.dbo.file.download.v2.ActionsRequiredDao;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.EntityActionRequiredCallback;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.FilesBatchProvider;
 import org.sagebionetworks.repo.model.entity.IdAndVersion;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.BenefactorColumn;
 import org.sagebionetworks.repo.model.table.BooleanOperator;
 import org.sagebionetworks.repo.model.table.CohortDefinition;
@@ -2013,8 +2016,8 @@ public class TableQueryManagerImplTest {
 		assertEquals(null, results.getSelectColumns());
 		assertEquals(count, results.getQueryCount());
 		assertNull(results.getQueryResult());
-		// a full-access read has no suppression threshold
-		assertNull(results.getSuppressionThreshold());
+		// a full-access read is not aggregate-only
+		assertNull(results.getAggregateResultSummary());
 	}
 
 	@Test
@@ -2107,7 +2110,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results.getQueryResult());
 		assertNotNull(results.getQueryResult().getQueryResults());
 		// a full-access read returns its counts exact
-		assertFalse(results.getQueryResultPostProcessingApplied());
+		assertNull(results.getAggregateResultSummary());
 	}
 
 	private final FacetRoundingParameters roundToFive = new FacetRoundingParameters().setRoundTo(5L);
@@ -2119,6 +2122,13 @@ public class TableQueryManagerImplTest {
 		return new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(suppressionThreshold)
 				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
 						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING).setParameters(roundToFive));
+	}
+
+	/**
+	 * @return the summary of an aggregate-only read held to the given configuration.
+	 */
+	private static AggregateResultSummary postProcessedSummary(AggregateDataConfiguration config) {
+		return new AggregateResultSummary().setAggregateDataConfiguration(config).setPostProcessingApplied(true);
 	}
 
 	/**
@@ -2189,7 +2199,7 @@ public class TableQueryManagerImplTest {
 		QueryResultBundle results = manager.executeQuery(user, query, queryOptions, mockQueryExecutor);
 		// a full-access count is exact
 		assertEquals(count, results.getQueryCount());
-		assertFalse(results.getQueryCountPostProcessingApplied());
+		assertNull(results.getAggregateResultSummary());
 		verifyNoInteractions(mockFacetPostProcessorProvider);
 	}
 
@@ -2249,18 +2259,21 @@ public class TableQueryManagerImplTest {
 		setupProcessCount(count, 200L);
 
 		queryOptions = new QueryOptions().withRunCount(true);
+		AggregateDataConfiguration config = roundingAggregateConfig(count).setQuasiIdentifierColumnNames(List.of("i1"))
+				.setApprovedVirtualTableIds(List.of("syn456")).setCountSuppressionStrategy(AggregateCountSuppressionStrategy.EXCLUDE_ROW);
 		QueryTranslations query = new QueryTranslations(queriesBuilder.setStartingSql("select * from " + tableId)
-				.setAggregateDataConfiguration(roundingAggregateConfig(count)).build(), queryOptions);
+				.setAggregateDataConfiguration(config).build(), queryOptions);
 
 		// call under test
 		QueryResultBundle results = manager.executeQuery(user, query, queryOptions, mockQueryExecutor);
 		assertNotNull(results);
 		// a count at the threshold is allowed; rows are suppressed but the obscured count is returned
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
 		assertNull(results.getQueryResult());
-		// the caller is told the threshold so it can show a masked count as below it
-		assertEquals(count, results.getSuppressionThreshold());
+		// the caller is told the whole configuration, including the threshold so it can show a masked count as below it
+		assertEquals(postProcessedSummary(config), results.getAggregateResultSummary());
+		// the bundle holds a copy, so the query's configuration cannot be changed through the response
+		assertNotSame(config, results.getAggregateResultSummary().getAggregateDataConfiguration());
 		verify(mockQueryExecutor, never()).executeQuery(any(), any());
 	}
 
@@ -2282,7 +2295,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results);
 		// the exact count of 201 must never reach an aggregate-only caller
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(roundingAggregateConfig(100L)), results.getAggregateResultSummary());
 		assertNull(results.getQueryResult());
 		verify(mockQueryExecutor, never()).executeQuery(any(), any());
 	}
@@ -2306,7 +2319,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results);
 		// a zero-row result is not suppressed even when below the threshold, but is still post-processed
 		assertEquals(0L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(roundingAggregateConfig(500L)), results.getAggregateResultSummary());
 		assertNull(results.getQueryResult());
 		verify(mockQueryExecutor, never()).executeQuery(any(), any());
 	}
@@ -2350,7 +2363,7 @@ public class TableQueryManagerImplTest {
 		// A source that defines quasi-identifier columns turns an aggregate-only read into a
 		// row-returning aggregate: rows are returned once each protected count has been suppressed.
 		AggregateDataConfiguration config = roundingAggregateConfig(5L).setQuasiIdentifierColumnNames(List.of("i1"));
-		queryOptions = new QueryOptions().withRunQuery(true);
+		queryOptions = new QueryOptions().withRunQuery(true).withReturnSelectColumns(true);
 		QueryTranslations query = new QueryTranslations(queriesBuilder
 				.setStartingSql("select i0, count(i1) from " + tableId + " group by i0")
 				.setAggregateDataConfiguration(config).setQidColumns(new QidColumns(Set.of("1"), Set.of()))
@@ -2363,9 +2376,10 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results.getQueryResult());
 		assertEquals(rowSet, results.getQueryResult().getQueryResults());
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
-		// the counts in the rows were post-processed in the SQL
-		assertTrue(results.getQueryResultPostProcessingApplied());
+		assertEquals(postProcessedSummary(config), results.getAggregateResultSummary());
+		// the count in the rows was post-processed in the SQL, and its column says so
+		assertEquals(Arrays.asList(null, true),
+				results.getSelectColumns().stream().map(SelectColumn::getIsPostProcessed).toList());
 		verify(mockQueryExecutor).executeQuery(any(), any());
 	}
 
@@ -2418,8 +2432,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results);
 		assertNotNull(results.getQueryResult());
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
-		assertTrue(results.getQueryResultPostProcessingApplied());
+		assertEquals(postProcessedSummary(config), results.getAggregateResultSummary());
 		// every row is streamed to the handler
 		verify(mockTableIndexDAO).queryAsStream(any(QueryTranslator.class), any(RowHandler.class));
 	}
@@ -2455,7 +2468,7 @@ public class TableQueryManagerImplTest {
 		// rows are suppressed, so there is no query result to stamp the etag onto
 		assertNull(result.getQueryResult());
 		assertEquals(200L, result.getQueryCount());
-		assertTrue(result.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(roundingAggregateConfig(100L)), result.getAggregateResultSummary());
 	}
 
 	@Test
@@ -4295,8 +4308,8 @@ public class TableQueryManagerImplTest {
 		// call under test
 		manager.applyFacets(bundle, mockQueryTranslations, mockTableIndexDAO);
 
-		assertEquals(processed, bundle.getFacets());
-		assertTrue(bundle.getFacetPostProcessingApplied());
+		// the summary of the read, set by executeQuery, reports the post-processing
+		assertEquals(new QueryResultBundle().setFacets(processed), bundle);
 		// the range facet is dropped, so only the enumeration facet reaches the processor
 		assertEquals(List.of(enumeration), facetsCaptor.getValue());
 	}
@@ -4334,9 +4347,8 @@ public class TableQueryManagerImplTest {
 		// call under test
 		manager.applyFacets(bundle, mockQueryTranslations, mockTableIndexDAO);
 
-		// full access returns the raw facets unchanged (range facet retained) and flags no post-processing
-		assertEquals(raw, bundle.getFacets());
-		assertFalse(bundle.getFacetPostProcessingApplied());
+		// full access returns the raw facets unchanged (range facet retained)
+		assertEquals(new QueryResultBundle().setFacets(raw), bundle);
 		verifyNoInteractions(mockFacetPostProcessorProvider);
 	}
 

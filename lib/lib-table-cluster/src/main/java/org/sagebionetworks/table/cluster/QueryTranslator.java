@@ -14,10 +14,12 @@ import org.apache.commons.lang3.BooleanUtils;
 import org.sagebionetworks.repo.model.dao.table.TableType;
 import org.sagebionetworks.repo.model.entity.IdAndVersion;
 import org.sagebionetworks.repo.model.table.ColumnModel;
+import org.sagebionetworks.repo.model.table.DerivationKind;
 import org.sagebionetworks.repo.model.table.SelectColumn;
 import org.sagebionetworks.repo.model.table.TableConstants;
 import org.sagebionetworks.table.cluster.description.ColumnToAdd;
 import org.sagebionetworks.table.cluster.description.QueryIndexDescription;
+import org.sagebionetworks.table.cluster.resolution.ColumnSource;
 import org.sagebionetworks.table.cluster.resolution.ColumnSourceResolver;
 import org.sagebionetworks.table.cluster.resolution.ResolvedColumn;
 import org.sagebionetworks.table.cluster.utils.TableModelUtils;
@@ -206,6 +208,9 @@ public class QueryTranslator implements TranslatedQuery {
 			// query.
 			this.selectColumns = SQLTranslatorUtils.getSelectColumns(firstPart.getQuerySpecification().getSelectList(), firstPart.getMapper(),
 					this.isAggregatedResult);
+			if (protectedCounts != null) {
+				protectedCounts.markPostProcessed(this.selectColumns);
+			}
 			// Maximum row size is a function of both the select clause and schema.
 			this.maxRowSizeBytes = TableModelUtils.calculateMaxRowSize(selectColumns, TableModelUtils.createColumnNameToModelMap(unionOfSchemas));
 
@@ -254,14 +259,17 @@ public class QueryTranslator implements TranslatedQuery {
 		private final List<DerivedColumn> outerCounts;
 		private final QuerySpecification inlinedQuery;
 		private final List<DerivedColumn> inlinedCounts;
+		private final Set<Integer> postProcessedPositions;
 
 		private ProtectedCountColumns(CountSuppressionSpec spec, QuerySpecification outerQuery,
-				List<DerivedColumn> outerCounts, QuerySpecification inlinedQuery, List<DerivedColumn> inlinedCounts) {
+				List<DerivedColumn> outerCounts, QuerySpecification inlinedQuery, List<DerivedColumn> inlinedCounts,
+				Set<Integer> postProcessedPositions) {
 			this.spec = spec;
 			this.outerQuery = outerQuery;
 			this.outerCounts = outerCounts;
 			this.inlinedQuery = inlinedQuery;
 			this.inlinedCounts = inlinedCounts;
+			this.postProcessedPositions = postProcessedPositions;
 		}
 
 		/**
@@ -272,17 +280,27 @@ public class QueryTranslator implements TranslatedQuery {
 		 */
 		static ProtectedCountColumns resolve(ColumnSourceResolver resolver, CountSuppressionSpec spec) {
 			List<DerivedColumn> outerCounts = new ArrayList<>();
-			for (DerivedColumn column : resolver.getOuterQuery().getSelectList().getColumns()) {
+			Set<Integer> postProcessedPositions = new HashSet<>();
+			List<DerivedColumn> outerColumns = resolver.getOuterQuery().getSelectList().getColumns();
+			for (int position = 0; position < outerColumns.size(); position++) {
+				DerivedColumn column = outerColumns.get(position);
 				if (column.stream(SetFunctionSpecification.class)
 						.anyMatch(function -> SetFunctionType.COUNT.equals(function.getSetFunctionType()))) {
 					if (!SQLTranslatorUtils.isWholeCount(column)) {
 						throw new IllegalStateException("A protected count must be the whole value of its column: " + column.toSql());
 					}
 					outerCounts.add(column);
+					if (isPostProcessing(spec.outerCountPostProcessing())) {
+						postProcessedPositions.add(position);
+					}
+				} else if (isPostProcessing(spec.definingCountPostProcessing())
+						&& isProtectedDefiningCount(resolver, column, spec.definingCountColumnIds())) {
+					postProcessedPositions.add(position);
 				}
 			}
 			if (spec.definingCountColumnIds().isEmpty()) {
-				return new ProtectedCountColumns(spec, resolver.getOuterQuery(), outerCounts, null, List.of());
+				return new ProtectedCountColumns(spec, resolver.getOuterQuery(), outerCounts, null, List.of(),
+						postProcessedPositions);
 			}
 			IdAndVersion inlinedObjectId = resolver.getInlinedObjectId().orElseThrow(
 					() -> new IllegalStateException("Defining SQL counts can only be protected for an inlined defining SQL"));
@@ -305,7 +323,43 @@ public class QueryTranslator implements TranslatedQuery {
 						+ " does not produce each of the protected count columns " + spec.definingCountColumnIds());
 			}
 			return new ProtectedCountColumns(spec, resolver.getOuterQuery(), outerCounts,
-					resolver.getInlinedQuery().get(), inlinedCounts);
+					resolver.getInlinedQuery().get(), inlinedCounts, postProcessedPositions);
+		}
+
+		private static boolean isPostProcessing(CountPostProcessing postProcessing) {
+			return !(postProcessing instanceof CountPostProcessing.None);
+		}
+
+		/**
+		 * The outer query releases a defining-SQL count unchanged only when its column is the count itself,
+		 * whether or not it is renamed. Any expression over the count releases a value derived from it, which
+		 * is no longer the count that was post-processed.
+		 */
+		private static boolean isProtectedDefiningCount(ColumnSourceResolver resolver, DerivedColumn column,
+				Set<String> definingCountColumnIds) {
+			if (definingCountColumnIds.isEmpty()) {
+				return false;
+			}
+			ResolvedColumn resolved = resolver.resolve(column);
+			if (!DerivationKind.IDENTITY.equals(resolved.getKind()) || resolved.getInputs().size() != 1) {
+				return false;
+			}
+			ColumnSource input = resolved.getInputs().get(0);
+			return input.getDefinition().map(ResolvedColumn::isWholeCount).orElse(false)
+					&& input.getColumnId().filter(definingCountColumnIds::contains).isPresent();
+		}
+
+		/**
+		 * Flag each select column of the outer query whose released value is a protected count that has been
+		 * post-processed.
+		 *
+		 * @param selectColumns the select columns of the outer query, one for each of its select-list columns
+		 *                      in select-list order.
+		 */
+		void markPostProcessed(List<SelectColumn> selectColumns) {
+			for (Integer position : postProcessedPositions) {
+				selectColumns.get(position).setIsPostProcessed(true);
+			}
 		}
 
 		/**

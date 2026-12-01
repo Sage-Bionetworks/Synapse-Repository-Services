@@ -1,7 +1,6 @@
 package org.sagebionetworks.repo.manager.table.query;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -9,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +30,7 @@ import org.sagebionetworks.repo.model.table.ColumnType;
 import org.sagebionetworks.repo.model.table.FacetColumnValuesRequest;
 import org.sagebionetworks.repo.model.table.FacetType;
 import org.sagebionetworks.repo.model.table.RowSuppressionReasonCode;
+import org.sagebionetworks.repo.model.table.SelectColumn;
 import org.sagebionetworks.repo.model.table.SortDirection;
 import org.sagebionetworks.repo.model.table.SortItem;
 import org.sagebionetworks.repo.web.RowSuppressionException;
@@ -280,7 +281,12 @@ public class MainQueryTest {
 		MainQuery main = new MainQuery(builder.build());
 		// the protected count is suppressed in the SQL
 		assertEquals(MASKED_COUNT_BY_THREE + " GROUP BY _C3_ LIMIT :b0 OFFSET :b1", main.getTranslator().getOutputSQL());
-		assertTrue(main.isCountPostProcessingApplied());
+		// only the count is reported as post-processed
+		assertEquals(Arrays.asList(null, true), postProcessedFlags(main));
+	}
+
+	private static List<Boolean> postProcessedFlags(MainQuery main) {
+		return main.getTranslator().getSelectColumns().stream().map(SelectColumn::getIsPostProcessed).toList();
 	}
 
 	@Test
@@ -321,7 +327,7 @@ public class MainQueryTest {
 		MainQuery main = new MainQuery(builder.build());
 		assertEquals("SELECT _C3_, COUNT(*) FROM T123_4 GROUP BY _C3_ LIMIT :b0 OFFSET :b1",
 				main.getTranslator().getOutputSQL());
-		assertFalse(main.isCountPostProcessingApplied());
+		assertEquals(Arrays.asList(null, null), postProcessedFlags(main));
 	}
 
 	@Test

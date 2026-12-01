@@ -17,7 +17,6 @@ import org.sagebionetworks.util.ValidateArgument;
 public class MainQuery {
 
 	private final QueryTranslator sqlQuery;
-	private final boolean countsPostProcessed;
 
 	/**
 	 * @throws RowSuppressionException if this is an aggregate read that returns rows and the query,
@@ -49,7 +48,6 @@ public class MainQuery {
 					return createCountSuppressionSpec(configuration, definingCountColumnIds, postProcessing,
 							postProcessing);
 				}).orElse(null);
-		countsPostProcessed = countSuppressionSpec != null;
 
 		sqlQuery = QueryTranslator.builder(combined.getCombinedSql(), expansion.getUserId())
 				.schemaProvider(expansion.getSchemaProvider()).indexDescription(expansion.getIndexDescription())
@@ -97,14 +95,6 @@ public class MainQuery {
 
 	public QueryTranslator getTranslator() {
 		return sqlQuery;
-	}
-
-	/**
-	 * @return true when every count the query returns in its rows, of the query and of an inlined defining
-	 *         SQL, is suppressed below the threshold and otherwise post-processed, so the counts are approximate.
-	 */
-	public boolean isCountPostProcessingApplied() {
-		return countsPostProcessed;
 	}
 
 }

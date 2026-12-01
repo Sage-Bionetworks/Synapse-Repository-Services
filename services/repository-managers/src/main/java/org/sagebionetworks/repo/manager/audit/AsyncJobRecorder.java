@@ -44,14 +44,10 @@ public class AsyncJobRecorder {
 	static final int MAX_RECORD_BYTES = AwsKinesisFirehoseConstants.RECORD_SIZE_LIMIT - AwsKinesisFirehoseConstants.ONE_KiB;
 
 	/**
-	 * The fields recorded from a query's response: what identifies an aggregate-only read, and whether its
-	 * counts were post-processed.
+	 * The fields recorded from a query's response: the summary of an aggregate-only read or an aggregate data
+	 * preview, which holds the configuration the read was held to and whether its counts were post-processed.
 	 */
-	static final List<String> RECORDED_QUERY_RESPONSE_FIELDS = List.of(
-			"suppressionThreshold",
-			"facetPostProcessingApplied",
-			"queryCountPostProcessingApplied",
-			"queryResultPostProcessingApplied");
+	static final List<String> RECORDED_QUERY_RESPONSE_FIELDS = List.of("aggregateResultSummary");
 
 	private final AwsKinesisFirehoseLogger firehoseLogger;
 	private final AwsKinesisLogRecordSerializer recordSerializer;

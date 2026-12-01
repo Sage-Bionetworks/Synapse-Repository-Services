@@ -47,7 +47,7 @@
 		},
 		"responseBody": {
 			"type": "string",
-			"description": "The JSON of the fields recorded from the job's response. For a query, these are the fields that identify an aggregate-only read and whether its counts were post-processed. Absent for other job types and for a failed job."
+			"description": "The JSON of the fields recorded from the job's response. For a query, this is the aggregateResultSummary of an aggregate-only read or an aggregate data preview: the configuration the read was held to and whether its counts were post-processed. It is empty for any other query. Absent for other job types and for a failed job."
 		}
 	}
 }
