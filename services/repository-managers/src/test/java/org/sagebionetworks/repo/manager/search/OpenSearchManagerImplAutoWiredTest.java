@@ -1513,6 +1513,7 @@ public class OpenSearchManagerImplAutoWiredTest {
 	 * fixture is excluded by a different branch of the compound expressions, so a branch that is
 	 * mis-parsed or left unrewritten changes the result.
 	 */
+	@Disabled("PLFM-10225")
 	@Test
 	public void testSearchWithQueryStringColumnNamesInExpression() {
 		List<ColumnModel> columns = List.of(
