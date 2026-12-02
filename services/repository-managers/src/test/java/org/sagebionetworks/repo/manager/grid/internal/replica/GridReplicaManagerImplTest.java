@@ -9,6 +9,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -21,6 +22,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -151,9 +153,6 @@ public class GridReplicaManagerImplTest {
 		Map<IndexType, Set<LogicalTimestamp>> changes2 = Map.of(IndexType.arr, Set.of(new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(77L)));
 		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(changes);
 		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch2)).thenReturn(changes2);
-		Map<IndexType, Set<LogicalTimestamp>> expectedCumulativeChanges = Map.of(IndexType.arr, Set.of(
-				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(55L),
-				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(77L)));
 
 		// Mock the gridIndexManager calls
 		when(mockGridIndexManager.getClock(sessionId, replicaId)).thenReturn(clock);
@@ -162,15 +161,84 @@ public class GridReplicaManagerImplTest {
 		// call under test
 		manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1, patch2));
 
-		// verify patches are applied in sequence
+		Map<IndexType, Set<LogicalTimestamp>> expectedCumulativeChanges = Map.of(IndexType.arr, Set.of(
+				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(55L),
+				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(77L)));
 		InOrder inOrder = inOrder(mockGridIndexManager, manager, mockGridReplicaConnectionManager);
 		inOrder.verify(mockGridIndexManager).refreshMessageChain(sessionId, replicaId, methodId);
 		inOrder.verify(mockGridIndexManager).applyPatch(sessionId, replicaId, patch1);
 		inOrder.verify(mockGridIndexManager).applyPatch(sessionId, replicaId, patch2);
-		inOrder.verify(mockGridReplicaConnectionManager)
-				.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, expectedCumulativeChanges));
+		// one publish for the batch
+		inOrder.verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, expectedCumulativeChanges));
 		inOrder.verify(mockGridIndexManager).getClock(sessionId, replicaId);
 		inOrder.verify(manager).sendClockMessage(methodId, connectionId, clock);
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+	}
+
+	@Test
+	public void testOnApplyPatchesWithLaterPatchFailure() {
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(changes);
+		IllegalStateException failure = new IllegalStateException("apply failed");
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch2)).thenThrow(failure);
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1, patch2));
+		});
+		assertEquals(failure, thrown);
+
+		// the first patch committed, so validation must still hear about its changes
+		verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes));
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+		verify(mockGridIndexManager, never()).getClock(any(), any());
+		verify(manager, never()).sendClockMessage(any(), any(), any());
+	}
+
+	@Test
+	public void testOnApplyPatchesWithLaterPatchFailureAndPublishFailure() {
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(changes);
+		IllegalStateException failure = new IllegalStateException("apply failed");
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch2)).thenThrow(failure);
+		IllegalStateException publishFailure = new IllegalStateException("publish failed");
+		doThrow(publishFailure).when(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes));
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1, patch2));
+		});
+		// the apply failure is reported, with the publish failure attached
+		assertEquals(failure, thrown);
+		assertEquals(List.of(publishFailure), List.of(thrown.getSuppressed()));
+		verify(manager, never()).sendClockMessage(any(), any(), any());
+	}
+
+	@Test
+	public void testOnApplyPatchesWithNoChanges() {
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(Collections.emptyMap());
+		when(mockGridIndexManager.getClock(sessionId, replicaId)).thenReturn(clock);
+		doNothing().when(manager).sendClockMessage(methodId, connectionId, clock);
+
+		// call under test
+		manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1));
+
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+		verify(manager).sendClockMessage(methodId, connectionId, clock);
+	}
+
+	@Test
+	public void testOnApplyPatchesWithAlreadyAppliedPatch() {
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(Collections.emptyMap());
+		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch2)).thenReturn(changes);
+		when(mockGridIndexManager.getClock(sessionId, replicaId)).thenReturn(clock);
+		doNothing().when(manager).sendClockMessage(methodId, connectionId, clock);
+
+		// call under test
+		manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1, patch2));
+
+		// an already-applied patch adds nothing to the published changes
+		verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes));
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+		verify(manager).sendClockMessage(methodId, connectionId, clock);
 	}
 
 	@Test

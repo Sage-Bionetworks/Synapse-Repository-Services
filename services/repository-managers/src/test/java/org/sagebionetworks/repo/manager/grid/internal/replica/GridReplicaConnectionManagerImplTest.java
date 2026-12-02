@@ -1,14 +1,21 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,10 +31,13 @@ import org.sagebionetworks.repo.model.dbo.grid.GridDao;
 import org.sagebionetworks.repo.model.grid.EventContext;
 import org.sagebionetworks.repo.model.grid.EventSource;
 import org.sagebionetworks.repo.model.grid.EventType;
+import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
 import org.sagebionetworks.repo.model.grid.GridReplica;
 import org.sagebionetworks.repo.model.grid.GridUtils;
 import org.sagebionetworks.repo.model.grid.internal.Connection;
 import org.sagebionetworks.repo.model.grid.message.JsonRxMessageType;
+import org.sagebionetworks.repo.model.grid.node.IndexType;
+import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -165,5 +175,29 @@ public class GridReplicaConnectionManagerImplTest {
 		manager.sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
 		verify(mockSnsClient).publish(PublishRequest.builder().targetArn(topicArn)
 				.message(ReplicaChangeSet.fromSchemaChange(sessionId).toJson()).build());
+	}
+
+	@Test
+	public void testSendChangesToTopicWithChangeSetLargerThanOneMessage() {
+		GridConnectionInfo connection = new GridConnectionInfo().setConnectionId("con1").setReplicaId(2L).setSessionId(sessionId);
+		Set<LogicalTimestamp> vecs = new LinkedHashSet<>();
+		// ~20 bytes per ID, so 30,000 IDs need more than one 200 KiB message
+		for (long i = 0; i < 30_000; i++) {
+			vecs.add(new LogicalTimestamp().setReplicaId(65536L).setSequenceNumber(1_000_000L + i));
+		}
+		ReplicaChangeSet changeSet = ReplicaChangeSet.fromPatch(connection, Map.of(IndexType.vec, vecs));
+
+		// call under test
+		manager.sendChangesToTopic(changeSet);
+
+		ArgumentCaptor<PublishRequest> captor = ArgumentCaptor.forClass(PublishRequest.class);
+		verify(mockSnsClient, atLeast(2)).publish(captor.capture());
+		Set<LogicalTimestamp> published = new LinkedHashSet<>();
+		for (PublishRequest request : captor.getAllValues()) {
+			assertEquals(topicArn, request.targetArn());
+			assertTrue(request.message().getBytes(StandardCharsets.UTF_8).length <= GridReplicaConnectionManagerImpl.MAX_REPLICA_CHANGE_SET_MESSAGE_BYTES);
+			published.addAll(new ReplicaChangeSet(request.message()).getChanges().get(IndexType.vec));
+		}
+		assertEquals(vecs, published);
 	}
 }
