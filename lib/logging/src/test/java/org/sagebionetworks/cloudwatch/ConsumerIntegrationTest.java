@@ -23,7 +23,7 @@ import software.amazon.awssdk.services.cloudwatch.model.GetMetricStatisticsRespo
 import software.amazon.awssdk.services.cloudwatch.model.Statistic;
 
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(locations = { "classpath:cloudwatch-spb.xml" })
+@ContextConfiguration(classes = { CloudWatchConfig.class })
 public class ConsumerIntegrationTest {
 	
 	@Autowired

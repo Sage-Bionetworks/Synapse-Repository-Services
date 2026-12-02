@@ -1,16 +1,22 @@
 package org.sagebionetworks.kinesis;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.cloudwatch.Consumer;
+import org.sagebionetworks.cloudwatch.ProfileData;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import software.amazon.awssdk.services.cloudwatch.model.StandardUnit;
 import software.amazon.awssdk.services.firehose.FirehoseClient;
 import software.amazon.awssdk.services.firehose.model.PutRecordBatchRequest;
 import software.amazon.awssdk.services.firehose.model.PutRecordBatchResponse;
@@ -22,17 +28,26 @@ public class AwsKinesisFirehoseBatchClientImpl implements AwsKinesisFirehoseBatc
 
 	private static final Logger LOG = LogManager.getLogger(AwsKinesisFirehoseBatchClientImpl.class);
 
+	private static final String CLOUD_WATCH_UNIT_COUNT = StandardUnit.COUNT.toString();
+
 	private FirehoseClient kinesisFirehoseClient;
+
+	private Consumer consumer;
 
 	private long maxRetryDelay;
 
+	private String metricNamespace;
+
 	@Autowired
-	public AwsKinesisFirehoseBatchClientImpl(FirehoseClient kinesisFirehoseClient) {
+	public AwsKinesisFirehoseBatchClientImpl(FirehoseClient kinesisFirehoseClient, Consumer consumer) {
 		this.kinesisFirehoseClient = kinesisFirehoseClient;
+		this.consumer = consumer;
 	}
 
 	@Autowired
 	public void configure(StackConfiguration stackConfiguration) {
+		this.metricNamespace = String.format("%s - %s", AwsKinesisFirehoseConstants.CLOUD_WATCH_NAMESPACE_PREFIX, stackConfiguration.getStackInstance());
+
 		Long maxDelayConfig = stackConfiguration.getKinesisMaxRetryDelay();
 
 		if (maxDelayConfig == null) {
@@ -60,7 +75,39 @@ public class AwsKinesisFirehoseBatchClientImpl implements AwsKinesisFirehoseBatc
 			}
 		}
 
-		sendBatchRequest(streamName, records, 0);
+		try {
+			sendBatchRequest(streamName, records, 0);
+		} catch (RuntimeException e) {
+			// The callers might drop the batch (e.g. the access records), the metric is what allows to alarm on lost records
+			publishDeliveryFailureMetric(streamName);
+			throw e;
+		}
+	}
+
+	/**
+	 * Publishes the delivery failure metric twice: once without dimensions so that a single alarm covers every stream
+	 * and once with the stream name dimension to identify the failing stream.
+	 */
+	private void publishDeliveryFailureMetric(String streamName) {
+		try {
+			Date now = new Date();
+			ProfileData allStreams = createDeliveryFailureData(now);
+			ProfileData byStream = createDeliveryFailureData(now)
+					.setDimension(Collections.singletonMap(AwsKinesisFirehoseConstants.CLOUD_WATCH_DIMENSION_STREAM_NAME, streamName));
+			consumer.addProfileData(Arrays.asList(allStreams, byStream));
+		} catch (Exception e) {
+			// Never hide the original delivery failure
+			LOG.error("Failed to publish the {} metric for stream {}", AwsKinesisFirehoseConstants.CLOUD_WATCH_METRIC_DELIVERY_FAILURE, streamName, e);
+		}
+	}
+
+	private ProfileData createDeliveryFailureData(Date timestamp) {
+		return new ProfileData()
+				.setNamespace(metricNamespace)
+				.setName(AwsKinesisFirehoseConstants.CLOUD_WATCH_METRIC_DELIVERY_FAILURE)
+				.setValue(1.0)
+				.setUnit(CLOUD_WATCH_UNIT_COUNT)
+				.setTimestamp(timestamp);
 	}
 
 	private void sendBatchRequest(String streamName, List<Record> records, int retryNumber) {
