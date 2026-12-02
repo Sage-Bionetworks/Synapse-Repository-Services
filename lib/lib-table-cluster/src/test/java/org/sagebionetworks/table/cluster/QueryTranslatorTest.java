@@ -2358,6 +2358,127 @@ public class QueryTranslatorTest {
 	}
 
 	@Test
+	public void testGetSelectColumnsWithCountSuppression() throws ParseException {
+		when(mockSchemaProvider.getTableSchema(any())).thenReturn(tableSchema);
+		setupGetColumns(columnNameToModelMap.get("foo"));
+		CountSuppressionSpec spec = new CountSuppressionSpec(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, 5L,
+				Set.of(), new CountPostProcessing.Rounding(5L), new CountPostProcessing.Rounding(5L));
+
+		// call under test
+		QueryTranslator translator = QueryTranslator
+				.builder("select foo, count(bar), count(distinct foo) as n from syn123 group by foo", mockSchemaProvider,
+						userId)
+				.indexDescription(new TableIndexDescription(idAndVersion)).countSuppressionSpec(spec).build();
+
+		assertEquals(List.of(new SelectColumn().setName("foo").setColumnType(ColumnType.STRING),
+				new SelectColumn().setName("COUNT(bar)").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true),
+				new SelectColumn().setName("n").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true)),
+				translator.getSelectColumns());
+	}
+
+	@Test
+	public void testGetSelectColumnsWithCountSuppressionAndNoPostProcessing() throws ParseException {
+		when(mockSchemaProvider.getTableSchema(any())).thenReturn(tableSchema);
+		setupGetColumns(columnNameToModelMap.get("foo"));
+		CountSuppressionSpec spec = new CountSuppressionSpec(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, 5L,
+				Set.of(), new CountPostProcessing.None(), new CountPostProcessing.None());
+
+		// call under test
+		QueryTranslator translator = QueryTranslator
+				.builder("select foo, count(bar) from syn123 group by foo", mockSchemaProvider, userId)
+				.indexDescription(new TableIndexDescription(idAndVersion)).countSuppressionSpec(spec).build();
+
+		// The count is masked below the threshold but released exact otherwise, so it is not post-processed.
+		assertEquals(List.of(new SelectColumn().setName("foo").setColumnType(ColumnType.STRING),
+				new SelectColumn().setName("COUNT(bar)").setColumnType(ColumnType.INTEGER)),
+				translator.getSelectColumns());
+	}
+
+	@Test
+	public void testGetSelectColumnsWithoutCountSuppressionSpec() throws ParseException {
+		when(mockSchemaProvider.getTableSchema(any())).thenReturn(tableSchema);
+		setupGetColumns(columnNameToModelMap.get("foo"));
+
+		// call under test
+		QueryTranslator translator = QueryTranslator
+				.builder("select foo, count(bar) from syn123 group by foo", mockSchemaProvider, userId)
+				.indexDescription(new TableIndexDescription(idAndVersion)).build();
+
+		assertEquals(List.of(new SelectColumn().setName("foo").setColumnType(ColumnType.STRING),
+				new SelectColumn().setName("COUNT(bar)").setColumnType(ColumnType.INTEGER)),
+				translator.getSelectColumns());
+	}
+
+	/**
+	 * A VirtualTable whose defining SQL computes the count 'inttype' (888) per 'foo'.
+	 */
+	private IndexDescription setupVirtualTableWithDefiningCount() {
+		IdAndVersion tableId = IdAndVersion.parse("syn1");
+		IdAndVersion cte = IdAndVersion.parse("syn2");
+		when(mockSchemaProvider.getTableSchema(tableId))
+				.thenReturn(List.of(columnNameToModelMap.get("foo"), columnNameToModelMap.get("bar")));
+		when(mockSchemaProvider.getTableSchema(cte))
+				.thenReturn(List.of(columnNameToModelMap.get("foo"), columnNameToModelMap.get("inttype")));
+		when(mockSchemaProvider.getColumnModel("888")).thenReturn(columnNameToModelMap.get("inttype"));
+		when(mockIndexDescriptionLookup.getIndexDescription(any())).thenReturn(new TableIndexDescription(tableId));
+		return new VirtualTableIndexDescription(cte, "select foo, count(bar) as inttype from syn1 group by foo",
+				mockIndexDescriptionLookup);
+	}
+
+	@Test
+	public void testGetSelectColumnsWithDefiningCountSuppressionAndSelectAll() {
+		IndexDescription indexDescription = setupVirtualTableWithDefiningCount();
+		when(mockSchemaProvider.getColumnModel("111")).thenReturn(columnNameToModelMap.get("foo"));
+		sql = indexDescription.preprocessQuery("select * from syn2");
+		CountSuppressionSpec spec = new CountSuppressionSpec(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, 5L,
+				Set.of("888"), new CountPostProcessing.Rounding(5L), new CountPostProcessing.Rounding(5L));
+
+		// call under test
+		QueryTranslator query = QueryTranslator.builder(sql, userId).schemaProvider(mockSchemaProvider)
+				.sqlContext(SqlContext.query).indexDescription(indexDescription).countSuppressionSpec(spec).build();
+
+		assertEquals(List.of(new SelectColumn().setName("foo").setColumnType(ColumnType.STRING),
+				new SelectColumn().setName("inttype").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true)),
+				query.getSelectColumns());
+	}
+
+	@Test
+	public void testGetSelectColumnsWithDefiningCountSuppressionAndAliasAndExpression() {
+		IndexDescription indexDescription = setupVirtualTableWithDefiningCount();
+		sql = indexDescription.preprocessQuery("select foo as f, inttype as n, inttype + 1 as m, inttype from syn2");
+		CountSuppressionSpec spec = new CountSuppressionSpec(AggregateCountSuppressionStrategy.EXCLUDE_ROW, 5L,
+				Set.of("888"), new CountPostProcessing.BinnedNoise(10L, 0.5, 5L),
+				new CountPostProcessing.BinnedNoise(10L, 0.5, 5L));
+
+		// call under test
+		QueryTranslator query = QueryTranslator.builder(sql, userId).schemaProvider(mockSchemaProvider)
+				.sqlContext(SqlContext.query).indexDescription(indexDescription).countSuppressionSpec(spec).build();
+
+		// A renamed count is still the count, but an expression over it is a value derived from it.
+		assertEquals(List.of(new SelectColumn().setName("f").setColumnType(ColumnType.STRING),
+				new SelectColumn().setName("n").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true),
+				new SelectColumn().setName("m").setColumnType(ColumnType.INTEGER),
+				new SelectColumn().setName("inttype").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true)),
+				query.getSelectColumns());
+	}
+
+	@Test
+	public void testGetSelectColumnsWithDefiningCountSuppressionAndOuterCountsUnprocessed() {
+		IndexDescription indexDescription = setupVirtualTableWithDefiningCount();
+		sql = indexDescription.preprocessQuery("select inttype, count(*) from syn2 group by inttype");
+		CountSuppressionSpec spec = new CountSuppressionSpec(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, 5L,
+				Set.of("888"), new CountPostProcessing.None(), new CountPostProcessing.Rounding(5L));
+
+		// call under test
+		QueryTranslator query = QueryTranslator.builder(sql, userId).schemaProvider(mockSchemaProvider)
+				.sqlContext(SqlContext.query).indexDescription(indexDescription).countSuppressionSpec(spec).build();
+
+		assertEquals(List.of(new SelectColumn().setName("inttype").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true),
+				new SelectColumn().setName("COUNT(*)").setColumnType(ColumnType.INTEGER)),
+				query.getSelectColumns());
+	}
+
+	@Test
 	public void testBuildWithDefiningCountSuppressionAndNoCTE() throws ParseException {
 		when(mockSchemaProvider.getTableSchema(any())).thenReturn(tableSchema);
 		setupGetColumns(columnNameToModelMap.get("foo"));
@@ -2785,6 +2906,23 @@ public class QueryTranslatorTest {
 				+ " CAST(SUM(_C3_) AS DOUBLE), NULL, COUNT(_C1_) AS n1, COUNT(DISTINCT _C1_) AS n2"
 				+ " FROM T1 GROUP BY _C2_, _DBL_C2_ HAVING (COUNT(DISTINCT _C1_) = 0 OR COUNT(DISTINCT _C1_) >= 5))"
 				+ " SELECT _C6_ FROM T2", query.getOutputSQL());
+	}
+
+	@Test
+	public void testGetSelectColumnsWithDefiningCountSuppressionAfterCastToDouble() {
+		IndexDescription indexDescription = setupVirtualTableWithCastToDoubleBeforeCounts(true);
+		sql = indexDescription.preprocessQuery("select sumD2, n2 from syn2");
+		CountSuppressionSpec spec = new CountSuppressionSpec(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, 5L,
+				Set.of("6"), new CountPostProcessing.Rounding(5L), new CountPostProcessing.Rounding(5L));
+
+		// call under test
+		QueryTranslator query = QueryTranslator.builder(sql, userId).schemaProvider(mockSchemaProvider)
+				.sqlContext(SqlContext.query).indexDescription(indexDescription).countSuppressionSpec(spec).build();
+
+		// The DOUBLE column expands in the executed SQL, but each header is still one select column.
+		assertEquals(List.of(new SelectColumn().setName("sumD2").setColumnType(ColumnType.DOUBLE),
+				new SelectColumn().setName("n2").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true)),
+				query.getSelectColumns());
 	}
 
 	@Test
