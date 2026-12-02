@@ -59,6 +59,7 @@ import org.sagebionetworks.repo.model.annotation.v2.AnnotationsValueType;
 import org.sagebionetworks.repo.model.auth.NewUser;
 import org.sagebionetworks.repo.model.dbo.file.FileHandleDao;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.CohortDefinition;
 import org.sagebionetworks.repo.model.table.ColumnCohortFilter;
 import org.sagebionetworks.repo.model.table.ColumnModel;
@@ -75,6 +76,7 @@ import org.sagebionetworks.repo.model.table.FacetColumnResultRange;
 import org.sagebionetworks.repo.model.table.QueryResultBundle;
 import org.sagebionetworks.repo.model.table.Row;
 import org.sagebionetworks.repo.model.table.RowSuppressionReasonCode;
+import org.sagebionetworks.repo.model.table.SelectColumn;
 import org.sagebionetworks.repo.model.table.SortItem;
 import org.sagebionetworks.repo.model.table.ViewEntityType;
 import org.sagebionetworks.repo.model.table.ViewTypeMask;
@@ -319,8 +321,8 @@ public class CohortBuilderAggregateIntegrationTest {
 			assertNull(bundle.getQueryResult());
 			// PLFM-10103: the exact participant count of 44 is floored to its bin minimum (roundTo 5).
 			assertEquals(40L, bundle.getQueryCount());
-			assertEquals(Boolean.TRUE, bundle.getQueryCountPostProcessingApplied());
-			assertEquals(Boolean.TRUE, bundle.getFacetPostProcessingApplied());
+			assertEquals(postProcessedSummary(aggregateConfiguration(participantsId, AggregateCountSuppressionStrategy.EXCLUDE_ROW,
+					PARTICIPANT_QIDS, perspectiveId)), bundle.getAggregateResultSummary());
 			assertNotNull(bundle.getFacets());
 		});
 	}
@@ -365,7 +367,9 @@ public class CohortBuilderAggregateIntegrationTest {
 
 		// call under test
 		waitForConsistentQueryBundle(notOwner, facetsOfFilesFourAndFive(cohort, perspectiveId), options, (bundle) -> {
-			assertEquals(5L, bundle.getSuppressionThreshold());
+			assertEquals(postProcessedSummary(aggregateConfiguration(cohort.participantsId(),
+					AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, PARTICIPANT_QIDS, perspectiveId)),
+					bundle.getAggregateResultSummary());
 			assertEquals(binned("proc", "5", "raw", "-1"), binnedFacet(bundle, "FILE_TYPE").getBinnedValues());
 			assertEquals(binned("two", "5", "one", "-1"), binnedFacet(bundle, "STAGE").getBinnedValues());
 			assertTrue(bundle.getFacets().stream().noneMatch(facet -> facet instanceof FacetColumnResultRange));
@@ -385,7 +389,9 @@ public class CohortBuilderAggregateIntegrationTest {
 
 		// call under test
 		waitForConsistentQueryBundle(notOwner, facetsOfFilesFourAndFive(cohort, perspectiveId), options, (bundle) -> {
-			assertEquals(5L, bundle.getSuppressionThreshold());
+			assertEquals(postProcessedSummary(aggregateConfiguration(cohort.participantsId(),
+					AggregateCountSuppressionStrategy.EXCLUDE_ROW, PARTICIPANT_QIDS, perspectiveId)),
+					bundle.getAggregateResultSummary());
 			assertEquals(binned("proc", "5"), binnedFacet(bundle, "FILE_TYPE").getBinnedValues());
 			assertEquals(binned("two", "5"), binnedFacet(bundle, "STAGE").getBinnedValues());
 		});
@@ -532,7 +538,9 @@ public class CohortBuilderAggregateIntegrationTest {
 		// call under test
 		waitForConsistentQueryBundle(adminUserInfo, query, new QueryOptions().withRunQuery(true), (bundle) -> {
 			// A full-access read returns its rows exact.
-			assertEquals(Boolean.FALSE, bundle.getQueryResultPostProcessingApplied());
+			assertNull(bundle.getAggregateResultSummary());
+			assertTrue(bundle.getQueryResult().getQueryResults().getHeaders().stream()
+					.allMatch(header -> header.getIsPostProcessed() == null));
 			List<String> fileIds = bundle.getQueryResult().getQueryResults().getRows().stream()
 					.map(row -> row.getValues().get(0)).collect(Collectors.toList());
 			assertEquals(List.of("101", "102", "103", "104", "105", "106", "201", "202", "203", "204", "205", "206"),
@@ -989,14 +997,18 @@ public class CohortBuilderAggregateIntegrationTest {
 	public void testAggregateDataPreviewWithMaskBelowThresholdOnFilesVirtualTableOverMaterializedView()
 			throws Exception {
 		FilesVirtualTableModel model = setupFilesVirtualTableOverMaterializedView();
-		QueryOptions options = new QueryOptions().withRunQuery(true)
-				.withAggregateDataPreview(filesPreview(new FacetPostProcessingConfig()
-						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
-						.setParameters(new FacetRoundingParameters().setRoundTo(5L)), model));
+		AggregateDataConfiguration preview = filesPreview(new FacetPostProcessingConfig()
+				.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
+				.setParameters(new FacetRoundingParameters().setRoundTo(5L)), model);
+		QueryOptions options = new QueryOptions().withRunQuery(true).withReturnSelectColumns(true)
+				.withAggregateDataPreview(preview);
 
 		// call under test
 		waitForConsistentQueryBundle(adminUserInfo, selectAllFilesPage(model), options, (bundle) -> {
 			assertEquals(expectedMaskedFileRows(model.fileIds()), rowsById(bundle));
+			assertOnlyIndividualCountIsPostProcessed(bundle);
+			// A preview reports the configuration it supplied.
+			assertEquals(postProcessedSummary(preview), bundle.getAggregateResultSummary());
 		});
 	}
 
@@ -1010,14 +1022,17 @@ public class CohortBuilderAggregateIntegrationTest {
 			throws Exception {
 		FilesVirtualTableModel model = setupFilesVirtualTableOverMaterializedView();
 		long binSize = 5L;
-		QueryOptions options = new QueryOptions().withRunQuery(true)
-				.withAggregateDataPreview(filesPreview(new FacetPostProcessingConfig()
-						.setAlgorithm(FacetPostProcessingAlgorithm.NOISE)
-						.setParameters(new FacetNoiseParameters().setBinSize(binSize).setEpsilon(2.0)), model));
+		AggregateDataConfiguration preview = filesPreview(new FacetPostProcessingConfig()
+				.setAlgorithm(FacetPostProcessingAlgorithm.NOISE)
+				.setParameters(new FacetNoiseParameters().setBinSize(binSize).setEpsilon(2.0)), model);
+		QueryOptions options = new QueryOptions().withRunQuery(true).withReturnSelectColumns(true)
+				.withAggregateDataPreview(preview);
 		Map<String, List<String>> expected = expectedMaskedFileRows(model.fileIds());
 
 		// call under test
 		waitForConsistentQueryBundle(adminUserInfo, selectAllFilesPage(model), options, (bundle) -> {
+			assertOnlyIndividualCountIsPostProcessed(bundle);
+			assertEquals(postProcessedSummary(preview), bundle.getAggregateResultSummary());
 			Map<String, List<String>> rows = rowsById(bundle);
 			assertEquals(expected.keySet(), rows.keySet());
 			for (Map.Entry<String, List<String>> entry : expected.entrySet()) {
@@ -1049,6 +1064,24 @@ public class CohortBuilderAggregateIntegrationTest {
 			FilesVirtualTableModel model) {
 		return aggregateConfiguration(model.participantsId(), AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD,
 				List.of("PART_ID"), model.filesVtId()).setFacetPostProcessingConfig(postProcessing);
+	}
+
+	private static AggregateResultSummary postProcessedSummary(AggregateDataConfiguration configuration) {
+		return new AggregateResultSummary().setAggregateDataConfiguration(configuration).setPostProcessingApplied(true);
+	}
+
+	/**
+	 * Of the file perspective's columns only individualCount, the count its defining SQL computes, is released
+	 * post-processed. Both the row headers and, when requested, the bundle's select columns say so.
+	 */
+	private static void assertOnlyIndividualCountIsPostProcessed(QueryResultBundle bundle) {
+		List<String> postProcessed = bundle.getQueryResult().getQueryResults().getHeaders().stream()
+				.filter(header -> Boolean.TRUE.equals(header.getIsPostProcessed())).map(SelectColumn::getName)
+				.collect(Collectors.toList());
+		assertEquals(List.of("individualCount"), postProcessed);
+		if (bundle.getSelectColumns() != null) {
+			assertEquals(bundle.getQueryResult().getQueryResults().getHeaders(), bundle.getSelectColumns());
+		}
 	}
 
 	/**
@@ -1102,9 +1135,14 @@ public class CohortBuilderAggregateIntegrationTest {
 		UserInfo notOwner = createAggregateOnlyUser(model.participantsId());
 
 		// call under test
-		waitForConsistentQueryBundle(notOwner, selectAllFilesPage(model), new QueryOptions().withRunQuery(true),
-				(bundle) -> {
+		waitForConsistentQueryBundle(notOwner, selectAllFilesPage(model),
+				new QueryOptions().withRunQuery(true).withReturnSelectColumns(true), (bundle) -> {
 					assertEquals(expectedMaskedFileRows(model.fileIds()), rowsById(bundle));
+					assertOnlyIndividualCountIsPostProcessed(bundle);
+					// The caller is told the bound configuration the read was held to.
+					assertEquals(postProcessedSummary(aggregateConfiguration(model.participantsId(),
+							AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD, PARTICIPANT_QIDS, model.filesVtId())),
+							bundle.getAggregateResultSummary());
 				});
 	}
 
@@ -1124,6 +1162,10 @@ public class CohortBuilderAggregateIntegrationTest {
 		waitForConsistentQueryBundle(notOwner, selectAllFilesPage(model), new QueryOptions().withRunQuery(true),
 				(bundle) -> {
 					assertEquals(expected, rowsById(bundle));
+					assertOnlyIndividualCountIsPostProcessed(bundle);
+					assertEquals(postProcessedSummary(aggregateConfiguration(model.participantsId(),
+							AggregateCountSuppressionStrategy.EXCLUDE_ROW, PARTICIPANT_QIDS, model.filesVtId())),
+							bundle.getAggregateResultSummary());
 				});
 	}
 

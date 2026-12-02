@@ -49,6 +49,7 @@ import org.sagebionetworks.repo.model.entity.IdAndVersion;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.semaphore.LockContext;
 import org.sagebionetworks.repo.model.semaphore.LockContext.ContextType;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.CohortDefinition;
 import org.sagebionetworks.repo.model.table.ColumnCohortFilter;
 import org.sagebionetworks.repo.model.table.ColumnModel;
@@ -102,6 +103,7 @@ import org.sagebionetworks.table.query.model.QueryExpression;
 import org.sagebionetworks.table.query.model.QuerySpecification;
 import org.sagebionetworks.table.query.model.TextMatchesPredicate;
 import org.sagebionetworks.table.query.model.WhereClause;
+import org.sagebionetworks.util.SerializationUtils;
 import org.sagebionetworks.util.ValidateArgument;
 import org.sagebionetworks.util.csv.CSVWriterStream;
 import org.sagebionetworks.util.progress.ProgressCallback;
@@ -767,9 +769,14 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			throws TableUnavailableException, TableFailedException, LockUnavilableException {
 		// build up the response.
 		QueryResultBundle bundle = new QueryResultBundle();
-		// The caller needs the threshold to show a masked count as below it.
+		// The caller needs the configuration to read the counts: a masked count is below its threshold, and every
+		// other count is post-processed as its facet post-processing describes. An aggregate-only read always
+		// post-processes the count, and fails rather than release an exact count, so post-processing is applied.
 		if (query.isAggregateOnly()) {
-			bundle.setSuppressionThreshold(query.getSuppressionThreshold());
+			bundle.setAggregateResultSummary(new AggregateResultSummary()
+					.setAggregateDataConfiguration(SerializationUtils.cloneJSONEntity(query.getAggregateDataConfiguration()
+							.orElseThrow(() -> new IllegalStateException("An aggregate-only query requires an aggregate data configuration"))))
+					.setPostProcessingApplied(true));
 		}
 		if(options.returnColumnModels()) {
 			bundle.setColumnModels(query.getMainQuery().getTranslator().getTableSchema());
@@ -808,9 +815,6 @@ public class TableQueryManagerImpl implements TableQueryManager {
 				FacetPostProcessingConfig config = requireFacetPostProcessingConfig(query);
 				count = facetPostProcessorProvider.getProcessor(config.getAlgorithm()).processCount(count,
 						facetPostProcessingContext(query));
-				bundle.setQueryCountPostProcessingApplied(true);
-			} else {
-				bundle.setQueryCountPostProcessingApplied(false);
 			}
 			bundle.setQueryCount(count);
 		}
@@ -833,7 +837,6 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			QueryResult queryResult = new QueryResult();
 			queryResult.setQueryResults(rowSet);
 			bundle.setQueryResult(queryResult);
-			bundle.setQueryResultPostProcessingApplied(query.getMainQuery().isCountPostProcessingApplied());
 		}
 
 		if (options.returnFacets()) {
@@ -882,9 +885,6 @@ public class TableQueryManagerImpl implements TableQueryManager {
 					.collect(Collectors.toList());
 			facetResults = facetPostProcessorProvider.getProcessor(config.getAlgorithm())
 					.process(facetResults, facetPostProcessingContext(query));
-			bundle.setFacetPostProcessingApplied(true);
-		} else {
-			bundle.setFacetPostProcessingApplied(false);
 		}
 
 		bundle.setFacets(facetResults);

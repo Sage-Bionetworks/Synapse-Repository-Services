@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +31,11 @@ import org.sagebionetworks.kinesis.AwsKinesisDeliveryException;
 import org.sagebionetworks.kinesis.AwsKinesisFirehoseLogger;
 import org.sagebionetworks.kinesis.AwsKinesisLogRecordSerializer;
 import org.sagebionetworks.kinesis.AwsKinesisLogRecordSerializerImpl;
+import org.sagebionetworks.repo.model.AggregateCountSuppressionStrategy;
+import org.sagebionetworks.repo.model.AggregateDataConfiguration;
+import org.sagebionetworks.repo.model.FacetNoiseParameters;
+import org.sagebionetworks.repo.model.FacetPostProcessingAlgorithm;
+import org.sagebionetworks.repo.model.FacetPostProcessingConfig;
 import org.sagebionetworks.repo.model.asynch.AsynchJobState;
 import org.sagebionetworks.repo.model.asynch.AsynchronousJobStatus;
 import org.sagebionetworks.repo.model.asynch.AsynchronousRequestBody;
@@ -39,11 +45,17 @@ import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.dao.asynch.AsynchronousJobStatusDAO;
 import org.sagebionetworks.repo.model.dbo.asynch.AsynchJobType;
 import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.ColumnSingleValueFilterOperator;
 import org.sagebionetworks.repo.model.table.ColumnSingleValueQueryFilter;
+import org.sagebionetworks.repo.model.table.ColumnType;
 import org.sagebionetworks.repo.model.table.Query;
 import org.sagebionetworks.repo.model.table.QueryBundleRequest;
+import org.sagebionetworks.repo.model.table.QueryResult;
 import org.sagebionetworks.repo.model.table.QueryResultBundle;
+import org.sagebionetworks.repo.model.table.Row;
+import org.sagebionetworks.repo.model.table.RowSet;
+import org.sagebionetworks.repo.model.table.SelectColumn;
 import org.sagebionetworks.repo.model.table.TableUpdateTransactionRequest;
 import org.sagebionetworks.repo.model.table.TableUpdateTransactionResponse;
 import org.sagebionetworks.repo.model.table.UploadToTableResult;
@@ -72,6 +84,7 @@ public class AsyncJobRecorderTest {
 	private AsyncJobRecorder recorder;
 
 	private QueryBundleRequest request;
+	private AggregateResultSummary summary;
 	private QueryResultBundle response;
 
 	@BeforeEach
@@ -81,8 +94,19 @@ public class AsyncJobRecorderTest {
 		request = new QueryBundleRequest().setEntityId("syn123").setPartMask(2L)
 				.setQuery(new Query().setSql("select * from syn123").setAdditionalFilters(List.of(new ColumnSingleValueQueryFilter()
 						.setColumnName("a").setOperator(ColumnSingleValueFilterOperator.EQUAL).setValues(List.of("x")))));
-		response = new QueryResultBundle().setQueryCount(25L).setCombinedSql("select * from syn123").setSuppressionThreshold(10L)
-				.setFacetPostProcessingApplied(true).setQueryCountPostProcessingApplied(true).setQueryResultPostProcessingApplied(false);
+		summary = new AggregateResultSummary().setPostProcessingApplied(true)
+				.setAggregateDataConfiguration(new AggregateDataConfiguration().setSourceTableId("syn456").setSuppressionThreshold(10L)
+						.setQuasiIdentifierColumnNames(List.of("individualId"))
+						.setCountSuppressionStrategy(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD)
+						.setApprovedVirtualTableIds(List.of("syn123"))
+						.setFacetPostProcessingConfig(new FacetPostProcessingConfig().setAlgorithm(FacetPostProcessingAlgorithm.NOISE)
+								.setParameters(new FacetNoiseParameters().setBinSize(5L).setEpsilon(0.5))));
+		List<SelectColumn> headers = List.of(new SelectColumn().setName("fileId").setColumnType(ColumnType.INTEGER),
+				new SelectColumn().setName("individualCount").setColumnType(ColumnType.INTEGER).setIsPostProcessed(true));
+		response = new QueryResultBundle().setQueryCount(25L).setCombinedSql("select * from syn123").setSelectColumns(headers)
+				.setQueryResult(new QueryResult().setQueryResults(new RowSet().setTableId("syn123").setHeaders(headers)
+						.setRows(List.of(new Row().setValues(List.of("101", "5"))))))
+				.setAggregateResultSummary(summary);
 	}
 
 	@Test
@@ -97,11 +121,14 @@ public class AsyncJobRecorderTest {
 				.setJobState(AsynchJobState.COMPLETE.name()).setStartedBy(7L).setStartedOn(1_000L).setChangedOn(1_567L)
 				.setRuntimeMs(567L).setSessionId("session-1").setRequestBody(EntityFactory.createJSONStringForEntity(request));
 		List<AsyncJobRecord> sent = sendAndCapture();
-		// Only the listed fields of the response are recorded, so the count and the SQL are left out. Every
-		// listed field is set, which also guards against a listed name that is not a real field.
+		// Only the listed fields of the response are recorded, so the rows, the count and the SQL are left out.
+		// Every listed field is set, which also guards against a listed name that is not a real field.
 		String responseBody = sent.get(0).getResponseBody();
-		assertEquals(Map.of("suppressionThreshold", 10, "facetPostProcessingApplied", true, "queryCountPostProcessingApplied", true,
-				"queryResultPostProcessingApplied", false), new JSONObject(responseBody).toMap());
+		JSONObject recorded = new JSONObject(responseBody);
+		assertEquals(Set.of("aggregateResultSummary"), recorded.keySet());
+		// The summary is recorded whole.
+		assertEquals(summary, EntityFactory.createEntityFromJSONObject(recorded.getJSONObject("aggregateResultSummary"),
+				AggregateResultSummary.class));
 		// The order of the JSON keys is not fixed, so the response checked above completes the expected record.
 		assertEquals(List.of(expected.setResponseBody(responseBody)), sent);
 		// The request is recorded whole, with the concrete type of each polymorphic part.
