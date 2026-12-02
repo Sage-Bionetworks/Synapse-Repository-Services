@@ -25,5 +25,13 @@ public class AwsKinesisFirehoseConstants {
 	public static final long MAX_RETRY_DELAY = 10000;
 	
 	public static final double BACKOFF_FACTOR = 2.0;
-	
+
+	// CloudWatch metric published when a batch cannot be delivered. The names are a contract with the alarms
+	// defined in Synapse-Stack-Builder (cloudwatch-alarms-template.json.vpt), keep them in sync.
+	public static final String CLOUD_WATCH_NAMESPACE_PREFIX = "Kinesis Firehose";
+
+	public static final String CLOUD_WATCH_METRIC_DELIVERY_FAILURE = "DeliveryFailure";
+
+	public static final String CLOUD_WATCH_DIMENSION_STREAM_NAME = "streamName";
+
 }
