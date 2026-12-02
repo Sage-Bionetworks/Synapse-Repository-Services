@@ -1,9 +1,5 @@
 package org.sagebionetworks.auth.controller;
 
-import static org.sagebionetworks.repo.model.oauth.OAuthScope.authorize;
-import static org.sagebionetworks.repo.model.oauth.OAuthScope.modify;
-import static org.sagebionetworks.repo.model.oauth.OAuthScope.view;
-
 import org.sagebionetworks.auth.DeprecatedUtils;
 import org.sagebionetworks.auth.HttpAuthUtil;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
@@ -47,6 +43,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.util.UriComponentsBuilder;
+
+import static org.sagebionetworks.repo.model.oauth.OAuthScope.*;
 
 /**
  * <p>
@@ -560,6 +558,42 @@ public class AuthenticationController {
 			@PathVariable(value = "targetUserId") Long targetUserId) {
 		
 		authenticationService.revokeAllSessionAccessTokens(userId, targetUserId);
+	}
+
+	/**
+	 * Retrieve a read-only access token that authenticates as the target user. The token carries only
+	 * the `view` and `download` scopes, so it can be used to read and download what the target user can,
+	 * but it cannot be used to create or change anything. It expires after 24 hours (a session
+	 * access token lasts 3 days). Every request made with the token is recorded in the access log with both the target
+	 * user and the impersonating user.
+	 * <br/>
+	 * <br/>
+	 * The caller must be a member of the 'Synapse Read-Only Impersonators' team, must have two-factor
+	 * authentication enabled and must authenticate with a token that has the authorize, view, and download scopes.
+	 * The request cannot be made by an OAuth client acting on behalf of the user.
+	 * This feature is not constrained by realm; an impersonator can create a token for any eligible target user on any realm.
+	 * The target user cannot be an administrator or a member of the Synapse Access and Compliance Team.
+	 * When target user or impersonator logs out and deletes their own session access token, any read-only impersonation
+	 * tokens are not revoked and remain active until expiration. See https://rest-docs.synapse.org/rest/DELETE/sessionAccessToken.html
+	 * If a target user revokes all access tokens, then any read-only impersonation tokens will also be immediately revoked.
+	 * See https://rest-docs.synapse.org/rest/DELETE/user/targetUserId/sessionAccessToken/all.html
+	 * 
+	 * @param userId the impersonator
+	 * @param targetUserId The user to act as
+	 * @param uriComponentsBuilder
+	 * @return
+	 */
+	@RequiredScope({authorize, view, download})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.AUTH_USER_READ_ONLY_ACCESS_TOKEN, method = RequestMethod.POST)
+	public @ResponseBody AccessTokenGenerationResponse createReadOnlyAccessToken(
+			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+			@RequestHeader(value = AuthorizationConstants.SYNAPSE_AUTHORIZATION_HEADER_NAME, required=false) String authorizationHeader,
+			@PathVariable(value = "targetUserId") Long targetUserId,
+			UriComponentsBuilder uriComponentsBuilder) {
+		String accessToken = HttpAuthUtil.getBearerTokenFromAuthorizationHeader(authorizationHeader);
+		return authenticationService.createReadOnlyAccessToken(userId, accessToken, targetUserId,
+				EndpointHelper.getEndpoint(uriComponentsBuilder));
 	}
 
 }

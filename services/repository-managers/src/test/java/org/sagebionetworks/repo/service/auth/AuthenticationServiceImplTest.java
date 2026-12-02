@@ -19,6 +19,10 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import io.jsonwebtoken.JwsHeader;
+import io.jsonwebtoken.Jwt;
+import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -36,6 +40,7 @@ import org.sagebionetworks.repo.manager.oauth.ProvidedUserInfo;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.UnauthorizedException;
+import org.sagebionetworks.repo.model.auth.AccessTokenGenerationResponse;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithCurrentPassword;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithToken;
@@ -144,6 +149,66 @@ public class AuthenticationServiceImplTest {
 		
 		verify(mockOidcManager).validateAccessToken(ACCESS_TOKEN);
 		verify(mockTosManager).signTermsOfService(userId, "1.0.0");
+	}
+	
+	@Test
+	public void testSignTermsOfServiceWithReadOnlyImpersonationToken() {
+		TermsOfServiceSignRequest request = new TermsOfServiceSignRequest()
+			.setAccessToken(ACCESS_TOKEN)
+			.setTermsOfServiceVersion("1.0.0");
+		
+		when(mockOidcManager.validateAccessToken(ACCESS_TOKEN)).thenReturn(new ValidatedAccessToken(""+userId, null, "999"));
+		
+		assertThrows(UnauthorizedException.class, () -> {
+			// method under test
+			service.signTermsOfService(request);
+		});
+		
+		verify(mockTosManager, never()).signTermsOfService(anyLong(), any());
+	}
+	
+	@SuppressWarnings("unchecked")
+	private void mockAudience(String accessToken, String audience) {
+		Jwt<JwsHeader, Claims> mockJwt = Mockito.mock(Jwt.class);
+		Claims mockClaims = Mockito.mock(Claims.class);
+		when(mockOidcTokenManger.parseJWT(accessToken)).thenReturn(mockJwt);
+		when(mockJwt.getBody()).thenReturn(mockClaims);
+		when(mockClaims.getAudience()).thenReturn(audience);
+	}
+	
+	@Test
+	public void testCreateReadOnlyAccessToken() {
+		mockAudience(ACCESS_TOKEN, AuthorizationConstants.SYNAPSE_OAUTH_CLIENT_ID);
+		when(mockUserManager.getUserInfo(userId)).thenReturn(userInfo);
+		when(mockAuthenticationManager.createReadOnlyImpersonationToken(userInfo, 456L, "endpoint")).thenReturn("token");
+		
+		// method under test
+		AccessTokenGenerationResponse response = service.createReadOnlyAccessToken(userId, ACCESS_TOKEN, 456L, "endpoint");
+		
+		assertEquals(new AccessTokenGenerationResponse().setToken("token"), response);
+		verify(mockAuthenticationManager).createReadOnlyImpersonationToken(userInfo, 456L, "endpoint");
+	}
+	
+	@Test
+	public void testCreateReadOnlyAccessTokenWithOAuthClientToken() {
+		mockAudience(ACCESS_TOKEN, "12345");
+		
+		assertThrows(UnauthorizedException.class, () -> {
+			// method under test
+			service.createReadOnlyAccessToken(userId, ACCESS_TOKEN, 456L, "endpoint");
+		});
+		
+		verify(mockAuthenticationManager, never()).createReadOnlyImpersonationToken(any(), any(), any());
+	}
+	
+	@Test
+	public void testCreateReadOnlyAccessTokenWithoutBearerToken() {
+		assertThrows(UnauthorizedException.class, () -> {
+			// method under test
+			service.createReadOnlyAccessToken(userId, null, 456L, "endpoint");
+		});
+		
+		verify(mockAuthenticationManager, never()).createReadOnlyImpersonationToken(any(), any(), any());
 	}
 	
 	@Test
