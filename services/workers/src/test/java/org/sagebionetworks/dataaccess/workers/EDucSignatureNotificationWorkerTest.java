@@ -139,6 +139,7 @@ public class EDucSignatureNotificationWorkerTest {
 		worker.run(mockProgressCallback);
 
 		verifyNoInteractions(mockDocuSignClient, mockNotificationManager, mockStackStatusManager);
+		verifyNoInteractions(mockLogger);
 	}
 
 	@Test
@@ -150,6 +151,8 @@ public class EDucSignatureNotificationWorkerTest {
 		worker.run(mockProgressCallback);
 
 		verifyNoInteractions(mockDocuSignClient, mockNotificationManager, mockStackStatusManager);
+		verify(mockLogger).warn(
+				"Skipping eDUC envelope notifications: could not determine whether this is the live stack.");
 	}
 
 	@Test

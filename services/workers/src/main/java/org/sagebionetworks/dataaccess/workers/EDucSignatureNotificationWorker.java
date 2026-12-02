@@ -3,6 +3,7 @@ package org.sagebionetworks.dataaccess.workers;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.LoggerProvider;
@@ -78,7 +79,17 @@ public class EDucSignatureNotificationWorker implements ProgressingRunner {
 	 * staging, so they do not depend on reaching the live stack to find out.
 	 */
 	private boolean isProductionStaging() {
-		return stackConfiguration.isProductionStack() && !prodDetector.isProductionStack().orElse(false);
+		if (!stackConfiguration.isProductionStack()) {
+			return false;
+		}
+		Optional<Boolean> isLive = prodDetector.isProductionStack();
+		if (isLive.isEmpty()) {
+			// Logged here as well as by the detector so that a pass skipped on the live stack is attributable
+			// to this feature
+			logger.warn("Skipping eDUC envelope notifications: could not determine whether this is the live stack.");
+			return true;
+		}
+		return !isLive.get();
 	}
 
 	private void recordTerminalStatuses() {
