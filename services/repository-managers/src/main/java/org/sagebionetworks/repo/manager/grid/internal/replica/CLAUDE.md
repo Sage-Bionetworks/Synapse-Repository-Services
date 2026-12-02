@@ -22,10 +22,21 @@ After saving a snapshot on the production stack (`ProdDetector`), the export del
 
 A row's validation result is current when the `dataHash` stored in its `rowValidation` constant equals the `RowDataHash` of the row's whole data vector (PLFM-10230). The browser makes the same check, so the hash format in `RowDataHash` is shared with synapse-react-client. A view query reads both hashes only when it sets `QueryElement.setIncludeDataHash`, which validation does. A result without `dataHash` falls back to comparing logical timestamps, so that results written before the hash still count as current and a staging rebuild does not validate every row again.
 
+## Validation requests
+
+Validation runs on `GRID_REPLICA_VALIDATION.fifo`, grouped by session, so one worker at a time validates a session. `GridValidationRequestPublisher` queues a `GridValidationRequest` naming only the session, the replica and a reason:
+
+- `ROWS_CHANGED`: `GridReplicaManagerImpl.onApplyPatches` sends one after a reply's patches change rows, and also when a later patch fails after earlier ones committed. The rows themselves are in the replica's `GRID_REPLICA_PENDING_VALIDATION` (see `lib/lib-grid-db/CLAUDE.md`), written in each patch's transaction. The worker calls `GridReplicaValidationManager.validateNextPendingBatch` until no rows are pending. Each call validates up to `PENDING_VALIDATION_BATCH_SIZE` rows and writes their results through one `IntendedChangePublisher`, so one import's rows become a few patches, not one per incoming patch.
+- `SNAPSHOT_APPLIED`: `onApplySnapshot` sends one, and the worker runs `validateAllRows`.
+- `SCHEMA_CHANGED`: `GridReplicaConnectionManager.publishSchemaChangedEvent` sends one after the transaction commits, and the worker runs `validateAfterSchemaChange`.
+
+A request names no rows, so its size never depends on how many rows changed. If a request is lost or its validation fails, the rows stay pending until the session's next request.
+
 ## Anti-Patterns — Do NOT
 
 - **Do NOT decide whether a validation result is current by comparing logical timestamps.** A result's ID comes from the VALIDATION replica's sequence, so it can be higher than an edit the result never saw. Compare `dataHash` (see Validation freshness); timestamps are only for results that have none.
 - **Do NOT change the `RowDataHash` format without changing the browser's copy.** Every hash that doesn't match counts as stale, so a one-sided change makes every row look pending in the browser.
 - **Do NOT skip re-applying validation results when they are unchanged.** `GridReplicaValidationManagerImpl` re-applies results unconditionally so the client can detect staleness from the result, and to avoid an infinite snapshot-triggered revalidation loop (evidence: `validation/GridReplicaValidationManagerImpl.java:196`, PLFM-9342). "Optimizing" this to skip no-op writes reintroduces both bugs.
+- **Do NOT put row IDs in a `GridValidationRequest`.** Rows to validate are read from the replica's pending rows, which are written in the patch's transaction. IDs in the message would bring back the message size limit, and rows would be lost if the message were.
 - **Do NOT run long-running work while handling a message from `GRID_INTERNAL_EVENT.fifo`.** Each internal replica's messages (patches, validation, queries) are handled one at a time in its message group, so every one waits behind the slowest. Queue the work on its own queue and worker, as snapshot exports do through `GridSnapshotExportPublisher`.
 - **Do NOT delete snapshot files from a stack that is not production, or shorten the retention below the time between migrations.** Production and staging share `<stack>.grid.snapshot.sagebase.org`, so a delete on either removes a file the other may still serve as its latest snapshot.

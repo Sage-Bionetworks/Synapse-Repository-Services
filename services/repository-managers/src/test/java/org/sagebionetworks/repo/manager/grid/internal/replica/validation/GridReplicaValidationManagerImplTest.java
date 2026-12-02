@@ -5,9 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -22,10 +27,13 @@ import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.grid.db.GridIndexManager;
+import org.sagebionetworks.grid.db.PendingValidation;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSet;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
@@ -59,6 +67,8 @@ public class GridReplicaValidationManagerImplTest {
 
 	@Mock
 	private GridReplicaViewManager mockGridReplicaViewManager;
+	@Mock
+	private GridIndexManager mockGridIndexManager;
 	@Mock
 	private GridRowValidator mockGridRowValidator;
 	@Mock
@@ -108,6 +118,76 @@ public class GridReplicaValidationManagerImplTest {
 	@Spy
 	@InjectMocks
 	private GridReplicaValidationManagerImpl manager;
+
+	@Test
+	public void testValidateNextPendingBatch() {
+		LogicalTimestamp patchId = new LogicalTimestamp().setReplicaId(9L).setSequenceNumber(10L);
+		List<PendingValidation> batch = List.of(new PendingValidation(changedVectorIds.get(0), patchId),
+				new PendingValidation(changedVectorIds.get(1), patchId));
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
+		doNothing().when(manager).validateChanges(sessionId, replicaId, changedVectorIds);
+
+		// call under test
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		// rows leave the pending rows only after they are validated
+		InOrder inOrder = inOrder(manager, mockGridIndexManager);
+		inOrder.verify(manager).validateChanges(sessionId, replicaId, changedVectorIds);
+		inOrder.verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNonePending() {
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(List.of());
+
+		// call under test
+		assertFalse(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		verify(manager, never()).validateChanges(any(), any(), any());
+		verify(mockGridIndexManager, never()).removePendingValidation(any(), any(), any());
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithValidationFailure() {
+		LogicalTimestamp patchId = new LogicalTimestamp().setReplicaId(9L).setSequenceNumber(10L);
+		List<PendingValidation> batch = List.of(new PendingValidation(changedVectorIds.get(0), patchId),
+				new PendingValidation(changedVectorIds.get(1), patchId));
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
+		IllegalStateException failure = new IllegalStateException("validator unavailable");
+		doThrow(failure).when(manager).validateChanges(sessionId, replicaId, changedVectorIds);
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(sessionId, replicaId);
+		});
+
+		assertEquals(failure, thrown);
+		// the rows stay pending for the next request
+		verify(mockGridIndexManager, never()).removePendingValidation(any(), any(), any());
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNullSessionId() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(null, replicaId);
+		}).getMessage();
+		assertEquals("sessionId is required.", message);
+		verifyNoMoreInteractions(mockGridIndexManager);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNullReplicaId() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(sessionId, null);
+		}).getMessage();
+		assertEquals("replicaId is required.", message);
+		verifyNoMoreInteractions(mockGridIndexManager);
+	}
 
 	@Test
 	public void testValidateChanges() {

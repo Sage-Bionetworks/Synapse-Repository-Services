@@ -10,10 +10,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -46,16 +44,16 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	private final GridIndexManager gridIndexManager;
 	private final InternalReplicaToHubEventPublisher publisher;
 	private final HttpClient httpClient;
-	private final GridReplicaConnectionManager gridReplicaConnectionManager;
+	private final GridValidationRequestPublisher validationRequestPublisher;
 
 	public GridReplicaManagerImpl(GridIndexManager gridIndexManager,
 			InternalReplicaToHubEventPublisher publisher,
 			HttpClient httpClient,
-			GridReplicaConnectionManager gridReplicaConnectionManager) {
+			GridValidationRequestPublisher validationRequestPublisher) {
 		this.gridIndexManager = gridIndexManager;
 		this.publisher = publisher;
 		this.httpClient = httpClient;
-		this.gridReplicaConnectionManager = gridReplicaConnectionManager;
+		this.validationRequestPublisher = validationRequestPublisher;
 	}
 
 	void synchronizeClock(ProgressCallback callback, GridConnectionInfo connection) {
@@ -87,15 +85,33 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	@Override
 	public void onApplyPatches(ProgressCallback callback, GridConnectionInfo connection, Integer messageId, List<Patch> patches) {
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
-		Map<IndexType, Set<LogicalTimestamp>> cumulativeChanges = new LinkedHashMap<>();
-		patches.forEach(patch -> {
-			Map<IndexType, Set<LogicalTimestamp>> patchChanges = gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch);
-			patchChanges.forEach((indexType, timestamps) -> cumulativeChanges.computeIfAbsent(indexType, k -> new LinkedHashSet<>()).addAll(timestamps));
-		});
-
-		gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, cumulativeChanges));
+		boolean rowsChanged = false;
+		try {
+			for (Patch patch : patches) {
+				rowsChanged |= !gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch)
+						.getOrDefault(IndexType.vec, Collections.emptySet()).isEmpty();
+			}
+		} catch (RuntimeException e) {
+			// Each patch commits on its own, with its changed rows pending validation, so the rows of the patches
+			// applied before the failure are validated now rather than at the session's next change.
+			if (rowsChanged) {
+				requestValidationAfterFailure(connection, e);
+			}
+			throw e;
+		}
+		if (rowsChanged) {
+			validationRequestPublisher.publish(GridValidationRequest.rowsChanged(connection));
+		}
 		List<LogicalTimestamp> clock = gridIndexManager.getClock(connection.getSessionId(), connection.getReplicaId());
 		sendClockMessage(messageId, connection.getConnectionId(), clock);
+	}
+
+	private void requestValidationAfterFailure(GridConnectionInfo connection, RuntimeException applyFailure) {
+		try {
+			validationRequestPublisher.publish(GridValidationRequest.rowsChanged(connection));
+		} catch (RuntimeException e) {
+			applyFailure.addSuppressed(e);
+		}
 	}
 
 	@Override
@@ -117,7 +133,7 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 		}
 		List<LogicalTimestamp> clock = gridIndexManager.getClock(connection.getSessionId(), connection.getReplicaId());
 		sendClockMessage(messageId, connection.getConnectionId(), clock);
-		gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromSnapshot(connection));
+		validationRequestPublisher.publish(GridValidationRequest.snapshotApplied(connection));
 	}
 
 	Path downloadSnapshotFile(URL snapshotPresignedUrl) {

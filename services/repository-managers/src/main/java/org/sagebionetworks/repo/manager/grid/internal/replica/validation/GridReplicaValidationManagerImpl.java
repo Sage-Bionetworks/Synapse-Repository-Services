@@ -13,7 +13,9 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONObject;
+import org.sagebionetworks.grid.db.GridIndexManager;
 import org.sagebionetworks.grid.db.GridTransaction;
+import org.sagebionetworks.grid.db.PendingValidation;
 import org.sagebionetworks.repo.manager.grid.PatchUtils;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangePublisher;
@@ -51,14 +53,24 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 
 	private static final Logger log = LogManager.getLogger(GridReplicaValidationManagerImpl.class);
 
+	/**
+	 * The most pending rows validated together. Finding rows by vector ID reads
+	 * the whole grid however few rows it finds, so a large batch costs little more
+	 * than a small one (PLFM-10037).
+	 */
+	public static final int PENDING_VALIDATION_BATCH_SIZE = 5_000;
+
 	private final GridReplicaViewManager gridReplicaViewManager;
+	private final GridIndexManager gridIndexManager;
 	private final GridDao gridDao;
 	private final GridRowValidator gridRowValidator;
 	private final PatchBuilderPublisher patchBuilderPublisher;
 
-	public GridReplicaValidationManagerImpl(GridReplicaViewManager gridReplicaViewManager, GridDao gridDao,
-			GridRowValidator gridRowValidator, PatchBuilderPublisher patchBuilderPublisher) {
+	public GridReplicaValidationManagerImpl(GridReplicaViewManager gridReplicaViewManager,
+			GridIndexManager gridIndexManager, GridDao gridDao, GridRowValidator gridRowValidator,
+			PatchBuilderPublisher patchBuilderPublisher) {
 		this.gridReplicaViewManager = gridReplicaViewManager;
+		this.gridIndexManager = gridIndexManager;
 		this.gridDao = gridDao;
 		this.gridRowValidator = gridRowValidator;
 		this.patchBuilderPublisher = patchBuilderPublisher;
@@ -197,9 +209,31 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		}
 	}
 
-	@GridTransaction(readOnly = true)
+	@GridTransaction(readOnly = false)
 	@Override
-	public void validateChanges(String sessionId, Long replicaId, Collection<LogicalTimestamp> changedVectorIds) {
+	public boolean validateNextPendingBatch(String sessionId, Long replicaId) {
+		ValidateArgument.required(sessionId, "sessionId");
+		ValidateArgument.required(replicaId, "replicaId");
+		List<PendingValidation> batch = gridIndexManager.getPendingValidation(sessionId, replicaId,
+				PENDING_VALIDATION_BATCH_SIZE);
+		if (batch.isEmpty()) {
+			return false;
+		}
+		validateChanges(sessionId, replicaId, batch.stream().map(PendingValidation::vectorId).toList());
+		// Rows that validateChanges skips, because the session cannot be validated, are removed as well.
+		gridIndexManager.removePendingValidation(sessionId, replicaId, batch);
+		return true;
+	}
+
+	/**
+	 * Validate the rows with the given data vector IDs whose data is newer than
+	 * their validation result.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param changedVectorIds
+	 */
+	void validateChanges(String sessionId, Long replicaId, Collection<LogicalTimestamp> changedVectorIds) {
 		ValidateArgument.required(sessionId, "sessionId");
 		ValidateArgument.required(replicaId, "replicaId");
 

@@ -10,6 +10,7 @@ import org.sagebionetworks.file.worker.FileHandleKeysArchiveWorker;
 import org.sagebionetworks.grid.workers.GridEventBrokerWorker;
 import org.sagebionetworks.grid.workers.GridReplicaPatchBuilderWorker;
 import org.sagebionetworks.grid.workers.GridReplicaValidationWorker;
+import org.sagebionetworks.repo.manager.grid.internal.replica.GridValidationRequestPublisher;
 import org.sagebionetworks.grid.workers.GridReplicaWorker;
 import org.sagebionetworks.grid.workers.GridSnapshotExportWorker;
 import org.sagebionetworks.limits.workers.ProjectStorageDataRefreshWorker;
@@ -361,7 +362,7 @@ public class MessageDrivenWorkersConfig {
 	@Bean
 	public SimpleTriggerFactoryBean gridReplicaValidationWorkerTrigger(GridReplicaValidationWorker worker) {
 
-		String queueName = stackConfig.getQueueName("GRID_REPLICA_CHANGES_VALIDATION");
+		String queueName = stackConfig.getQueueName(GridValidationRequestPublisher.QUEUE_NAME);
 
 		return new WorkerTriggerBuilder()
 				.withStack(ConcurrentWorkerStack.builder()

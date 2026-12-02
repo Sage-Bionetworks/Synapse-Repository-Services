@@ -53,11 +53,4 @@ public interface GridReplicaConnectionManager {
 	 */
 	void publishSchemaChangedEvent(String sessionId);
 
-	/**
-	 * Publish a replica change set to the hub's SNS topic.
-	 *
-	 * @param changeSet
-	 */
-	void sendChangesToTopic(ReplicaChangeSet changeSet);
-
 }
