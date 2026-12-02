@@ -7,12 +7,13 @@ Relational database persistence layer for the JSON-Joy CRDT grid. Stores CRDT pa
 ```
 org.sagebionetworks.grid.db
 ├── GridDatabaseConfig       # Spring @Configuration: DataSource, JdbcTemplate, transaction manager
-├── GridIndexDao / Impl      # Low-level JDBC operations against the 9 grid tables
+├── GridIndexDao / Impl      # Low-level JDBC operations against the 10 grid tables
 ├── GridIndexManager / Impl  # High-level patch/snapshot application with batching
 ├── OperationDispatcher/Impl # Routes operations to type-specific handlers
 ├── OperationHandler<T>      # Interface for operation-type handlers
 ├── GridTransaction          # Custom @Transactional annotation for grid transaction manager
 ├── MessageChain             # POJO for json-rx message chain tracking
+├── PendingValidation        # A row pending validation and the patch that last changed it
 ├── SeekingNodeReaderProvider # Factory for snapshot file readers (mockable)
 └── handler/                 # 9 OperationHandler implementations
     ├── NewConstantHandler   (new_con)
@@ -26,7 +27,7 @@ org.sagebionetworks.grid.db
     └── DeleteHandler        (del)
 ```
 
-## Database Tables (9 tables)
+## Database Tables (10 tables)
 
 All tables are keyed by `(SESSION_ID, REPLICA_ID)` with cascading FK to `GRID_REPLICA`.
 
@@ -41,6 +42,7 @@ All tables are keyed by `(SESSION_ID, REPLICA_ID)` with cascading FK to `GRID_RE
 | `GRID_REPLICA_VEC` | Vector nodes — JSON array of constant references | `Grid-Vector-ddl.sql` |
 | `GRID_REPLICA_RGA` | RGA array elements — predecessor links, soft-delete tombstones | `Grid-Rga-ddl.sql` |
 | `GRID_REPLICA_MESSAGE` | Message chain tracking with TTL expiration | `Grid-Message-ddl.sql` |
+| `GRID_REPLICA_PENDING_VALIDATION` | Rows changed since they were last validated, with the patch that last changed each | `Grid-Pending-Validation-ddl.sql` |
 
 DDL files are in `src/main/resources/schema/`.
 
@@ -57,7 +59,7 @@ OperationHandler<T>     (one per OperationType, processes batch of typed operati
     ↓
 GridIndexDao            (raw JDBC: batch inserts, RGA traversal, clock management, streamed reads for snapshot export)
     ↓
-9 MySQL tables          (via JdbcTemplate / NamedParameterJdbcTemplate)
+10 MySQL tables         (via JdbcTemplate / NamedParameterJdbcTemplate)
 ```
 
 ### Patch Application Flow
@@ -67,7 +69,14 @@ GridIndexDao            (raw JDBC: batch inserts, RGA traversal, clock managemen
 3. `OperationDispatcher` routes each group to the matching `OperationHandler`
 4. Each handler persists nodes via `GridIndexDao` batch methods
 5. Replica clock is updated with the patch's logical timestamp
-6. Returns `Map<IndexType, Set<LogicalTimestamp>>` of changed nodes
+6. Each changed `vec` (row data vector) is added to `GRID_REPLICA_PENDING_VALIDATION`, in the patch's transaction
+7. Returns `Map<IndexType, Set<LogicalTimestamp>>` of changed nodes
+
+### Pending Validation
+
+`GRID_REPLICA_PENDING_VALIDATION` is how the validation worker learns which rows to validate (PLFM-10037). Rows are added in the transaction that applies the patch, so a committed change is never lost before it is validated. The validation manager takes rows with `getPendingValidation` and, once they are validated, removes them with `removePendingValidation`. The removal matches each row's `PATCH_REP`/`PATCH_SEQ`, so a row changed again while it was being validated stays pending. `clearReplicaData` empties it, because a snapshot is followed by validating every row.
+
+- **Do NOT remove pending rows without matching the patch ID.** A row edited during its validation would then never be validated again.
 
 ### Snapshot Import Flow
 

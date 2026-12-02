@@ -2,8 +2,6 @@ package org.sagebionetworks.repo.manager.grid.internal.replica;
 
 import java.util.UUID;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.repo.manager.grid.response.InternalReplicaToHubEventPublisher;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
 import org.sagebionetworks.repo.model.grid.EventContext;
@@ -16,31 +14,23 @@ import org.sagebionetworks.repo.model.grid.message.JsonRxMessageType;
 import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.util.ValidateArgument;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
-
-import software.amazon.awssdk.services.sns.SnsClient;
-import software.amazon.awssdk.services.sns.model.PublishRequest;
 
 @Component
 public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionManager {
 
-	private static final Logger log = LogManager.getLogger(GridReplicaConnectionManagerImpl.class);
-
 	private final GridDao gridDao;
 	private final InternalReplicaToHubEventPublisher publisher;
-	private final SnsClient snsClient;
-	private final String topicArn;
+	private final GridValidationRequestPublisher validationRequestPublisher;
 	private final TransactionSynchronizationProxy transactionSynchronizationProxy;
 
 	public GridReplicaConnectionManagerImpl(GridDao gridDao, InternalReplicaToHubEventPublisher publisher,
-			SnsClient snsClient, @Qualifier("gridReplicaChangeTopicArn") String gridReplicaChangeTopicArn,
+			GridValidationRequestPublisher validationRequestPublisher,
 			TransactionSynchronizationProxy transactionSynchronizationProxy) {
 		this.gridDao = gridDao;
 		this.publisher = publisher;
-		this.snsClient = snsClient;
-		this.topicArn = gridReplicaChangeTopicArn;
+		this.validationRequestPublisher = validationRequestPublisher;
 		this.transactionSynchronizationProxy = transactionSynchronizationProxy;
 	}
 
@@ -80,17 +70,11 @@ public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionMa
 			transactionSynchronizationProxy.registerSynchronization(new TransactionSynchronization() {
 				@Override
 				public void afterCommit() {
-					sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
+					validationRequestPublisher.publish(GridValidationRequest.schemaChanged(sessionId));
 				}
 			});
 		} else {
-			sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
+			validationRequestPublisher.publish(GridValidationRequest.schemaChanged(sessionId));
 		}
-	}
-
-	@Override
-	public void sendChangesToTopic(ReplicaChangeSet changeSet) {
-		log.info("Publishing replica change set to topic: {} changeSet: {}", topicArn, changeSet);
-		snsClient.publish(PublishRequest.builder().targetArn(topicArn).message(changeSet.toJson()).build());
 	}
 }

@@ -2,6 +2,7 @@ package org.sagebionetworks.grid.db;
 
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -50,7 +51,8 @@ public interface GridIndexDao {
 
 	/**
 	 * Clear all CRDT data for a replica (index, clock, constants, values, objects,
-	 * vectors, and arrays) without deleting the replica row or its message chains.
+	 * vectors, arrays, and rows pending validation) without deleting the replica
+	 * row or its message chains.
 	 * Use this during snapshot application to reset CRDT state while preserving
 	 * active message chains in GRID_REPLICA_MESSAGE.
 	 *
@@ -410,5 +412,38 @@ public interface GridIndexDao {
 	 * @return
 	 */
 	List<LogicalTimestamp> getAllArrayIds(String sessionId, Long replicaId);
+
+	/**
+	 * Record that the given rows changed and need validation. A row that is
+	 * already pending takes the given patch as its latest change.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param vectorIds the IDs of the changed rows' data vectors
+	 * @param patchId   the ID of the patch that changed them
+	 */
+	void addPendingValidation(String sessionId, Long replicaId, Collection<LogicalTimestamp> vectorIds,
+			LogicalTimestamp patchId);
+
+	/**
+	 * Get up to {@code limit} of a replica's rows pending validation, ordered by
+	 * vector ID.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param limit
+	 * @return
+	 */
+	List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit);
+
+	/**
+	 * Remove the given rows from a replica's rows pending validation. A row whose
+	 * latest change is no longer the given patch stays pending.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param validated
+	 */
+	void removePendingValidation(String sessionId, Long replicaId, List<PendingValidation> validated);
 
 }

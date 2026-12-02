@@ -18,8 +18,19 @@ Only a live save triggers a snapshot. Migration copies `GRID_PATCH` rows, and th
 
 After saving a snapshot on the production stack (`ProdDetector`), the export deletes the session's snapshots superseded more than `SUPERSEDED_SNAPSHOT_RETENTION_MS` (7 days) ago, rows first, then their S3 files. Only `getLatestSnapshot` reads snapshots, so a superseded snapshot only matters to a client still holding its presigned URL or to the staging stack, which shares the snapshot bucket and serves the latest snapshot it has migrated.
 
+## Validation requests
+
+Validation runs on `GRID_REPLICA_VALIDATION.fifo`, grouped by session, so one worker at a time validates a session. `GridValidationRequestPublisher` queues a `GridValidationRequest` naming only the session, the replica and a reason:
+
+- `ROWS_CHANGED`: `GridReplicaManagerImpl.onApplyPatches` sends one after a reply's patches change rows, and also when a later patch fails after earlier ones committed. The rows themselves are in the replica's `GRID_REPLICA_PENDING_VALIDATION` (see `lib/lib-grid-db/CLAUDE.md`), written in each patch's transaction. The worker calls `GridReplicaValidationManager.validateNextPendingBatch` until no rows are pending. Each call validates up to `PENDING_VALIDATION_BATCH_SIZE` rows and writes their results through one `IntendedChangePublisher`, so one import's rows become a few patches, not one per incoming patch.
+- `SNAPSHOT_APPLIED`: `onApplySnapshot` sends one, and the worker runs `validateAllRows`.
+- `SCHEMA_CHANGED`: `GridReplicaConnectionManager.publishSchemaChangedEvent` sends one after the transaction commits, and the worker runs `validateAfterSchemaChange`.
+
+A request names no rows, so its size never depends on how many rows changed. If a request is lost or its validation fails, the rows stay pending until the session's next request.
+
 ## Anti-Patterns — Do NOT
 
 - **Do NOT skip re-applying validation results when they are unchanged.** `GridReplicaValidationManagerImpl` re-applies results unconditionally so the client can use the timestamp to detect staleness, and to avoid an infinite snapshot-triggered revalidation loop (evidence: `validation/GridReplicaValidationManagerImpl.java:196`, PLFM-9342). "Optimizing" this to skip no-op writes reintroduces both bugs.
+- **Do NOT put row IDs in a `GridValidationRequest`.** Rows to validate are read from the replica's pending rows, which are written in the patch's transaction. IDs in the message would bring back the message size limit, and rows would be lost if the message were.
 - **Do NOT run long-running work while handling a message from `GRID_INTERNAL_EVENT.fifo`.** Each internal replica's messages (patches, validation, queries) are handled one at a time in its message group, so every one waits behind the slowest. Queue the work on its own queue and worker, as snapshot exports do through `GridSnapshotExportPublisher`.
 - **Do NOT delete snapshot files from a stack that is not production, or shorten the retention below the time between migrations.** Production and staging share `<stack>.grid.snapshot.sagebase.org`, so a delete on either removes a file the other may still serve as its latest snapshot.
