@@ -26,11 +26,11 @@ A row's validation result is current when the `dataHash` stored in its `rowValid
 
 Validation runs on `GRID_REPLICA_VALIDATION.fifo`, grouped by session, so one worker at a time validates a session. `GridValidationRequestPublisher` queues a `GridValidationRequest` naming only the session, the replica and a reason:
 
-- `ROWS_CHANGED`: `GridReplicaManagerImpl.onApplyPatches` sends one after a reply's patches change rows, and also when a later patch fails after earlier ones committed. The rows themselves are in the replica's `GRID_REPLICA_PENDING_VALIDATION` (see `lib/lib-grid-db/CLAUDE.md`), written in each patch's transaction. The worker calls `GridReplicaValidationManager.validateNextPendingBatch` until no rows are pending. Each call validates up to `PENDING_VALIDATION_BATCH_SIZE` rows and writes their results through one `IntendedChangePublisher`, so one import's rows become a few patches, not one per incoming patch.
+- `ROWS_CHANGED`: `GridReplicaManagerImpl.onApplyPatches` sends one after a reply's patches change rows, and also when a later patch fails after earlier ones committed. The rows themselves are in the replica's `GRID_REPLICA_ROW_VALIDATION` (see `lib/lib-grid-db/CLAUDE.md`), written in each patch's transaction. The worker calls `GridReplicaValidationManager.validateNextPendingBatch` until no rows are pending, up to `GridReplicaValidationWorker.MAX_BATCHES_PER_REQUEST`, and then queues another request for the rest. Each call validates up to `PENDING_VALIDATION_BATCH_SIZE` rows and writes their results through one `IntendedChangePublisher`, so one import's rows become a few patches, not one per incoming patch. It marks the rows validated before publishing, and publishes no result for a row that changed in the meantime. A failed batch is retried, because its rows stay pending; the queue's dead-letter queue caps the retries.
 - `SNAPSHOT_APPLIED`: `onApplySnapshot` sends one, and the worker runs `validateAllRows`.
 - `SCHEMA_CHANGED`: `GridReplicaConnectionManager.publishSchemaChangedEvent` sends one after the transaction commits, and the worker runs `validateAfterSchemaChange`.
 
-A request names no rows, so its size never depends on how many rows changed. If a request is lost or its validation fails, the rows stay pending until the session's next request.
+A request names no rows, so its size never depends on how many rows changed. If a request is lost, its rows stay pending until the session's next request.
 
 ## Anti-Patterns — Do NOT
 

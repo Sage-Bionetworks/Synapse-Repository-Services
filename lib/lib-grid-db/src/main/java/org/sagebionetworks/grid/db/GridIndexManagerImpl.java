@@ -388,7 +388,7 @@ public class GridIndexManagerImpl implements GridIndexManager {
 
 	@Override
 	@GridTransaction(readOnly = false)
-	public void removePendingValidation(String sessionId, Long replicaId, List<PendingValidation> validated) {
-		dao.removePendingValidation(sessionId, replicaId, validated);
+	public Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated) {
+		return dao.markValidated(sessionId, replicaId, validated);
 	}
 }

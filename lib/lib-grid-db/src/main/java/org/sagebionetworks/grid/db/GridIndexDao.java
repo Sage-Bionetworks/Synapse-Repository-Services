@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.sagebionetworks.repo.model.grid.node.ArrayNode;
@@ -414,8 +415,8 @@ public interface GridIndexDao {
 	List<LogicalTimestamp> getAllArrayIds(String sessionId, Long replicaId);
 
 	/**
-	 * Record that the given rows changed and need validation. A row that is
-	 * already pending takes the given patch as its latest change.
+	 * Record that the given rows changed and need validation: each row's latest
+	 * change becomes the given patch.
 	 *
 	 * @param sessionId
 	 * @param replicaId
@@ -426,8 +427,8 @@ public interface GridIndexDao {
 			LogicalTimestamp patchId);
 
 	/**
-	 * Get up to {@code limit} of a replica's rows pending validation, ordered by
-	 * vector ID.
+	 * Get up to {@code limit} of a replica's rows whose latest change has not been
+	 * validated, ordered by vector ID.
 	 *
 	 * @param sessionId
 	 * @param replicaId
@@ -437,13 +438,15 @@ public interface GridIndexDao {
 	List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit);
 
 	/**
-	 * Remove the given rows from a replica's rows pending validation. A row whose
-	 * latest change is no longer the given patch stays pending.
+	 * Record that the given rows were validated at the change they were read
+	 * with. The rows are locked until the caller's transaction ends.
 	 *
 	 * @param sessionId
 	 * @param replicaId
-	 * @param validated
+	 * @param validated rows as read with {@link #getPendingValidation(String, Long, int)}
+	 * @return the vector IDs of the rows that changed again since they were read;
+	 *         they stay pending
 	 */
-	void removePendingValidation(String sessionId, Long replicaId, List<PendingValidation> validated);
+	Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated);
 
 }

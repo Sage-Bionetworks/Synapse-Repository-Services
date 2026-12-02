@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -88,8 +89,10 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 		boolean rowsChanged = false;
 		try {
 			for (Patch patch : patches) {
-				rowsChanged |= !gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch)
-						.getOrDefault(IndexType.vec, Collections.emptySet()).isEmpty();
+				Map<IndexType, Set<LogicalTimestamp>> changes = gridIndexManager.applyPatch(connection.getSessionId(),
+						connection.getReplicaId(), patch);
+				boolean patchChangedRows = !changes.getOrDefault(IndexType.vec, Collections.emptySet()).isEmpty();
+				rowsChanged |= patchChangedRows;
 			}
 		} catch (RuntimeException e) {
 			// Each patch commits on its own, with its changed rows pending validation, so the rows of the patches

@@ -55,21 +55,31 @@ public class GridValidationRequestPublisherTest {
 		// call under test
 		publisher.publish(first);
 		// call under test
-		publisher.publish(first);
-		// call under test
 		publisher.publish(second);
 
-		verify(mockSqsClient, times(3)).sendMessage(messageCaptor.capture());
+		verify(mockSqsClient, times(2)).sendMessage(messageCaptor.capture());
 		List<SendMessageRequest> requests = messageCaptor.getAllValues();
 		assertEquals(queueUrl, requests.get(0).queueUrl());
 		assertEquals(first.toJson(), requests.get(0).messageBody());
-		assertEquals(first.toJson(), requests.get(1).messageBody());
-		assertEquals(second.toJson(), requests.get(2).messageBody());
+		assertEquals(second.toJson(), requests.get(1).messageBody());
 		// one group per session
 		assertEquals("123", requests.get(0).messageGroupId());
-		assertEquals("123", requests.get(1).messageGroupId());
-		assertEquals("456", requests.get(2).messageGroupId());
-		// an identical request is still delivered
+		assertEquals("456", requests.get(1).messageGroupId());
+	}
+
+	@Test
+	public void testPublishWithIdenticalRequests() {
+		GridValidationRequest request = GridValidationRequest
+				.rowsChanged(new GridConnectionInfo().setSessionId("123").setReplicaId(7L));
+
+		// call under test
+		publisher.publish(request);
+		// call under test
+		publisher.publish(request);
+
+		verify(mockSqsClient, times(2)).sendMessage(messageCaptor.capture());
+		List<SendMessageRequest> requests = messageCaptor.getAllValues();
+		// an identical request is still delivered, rather than deduplicated against the first
 		assertNotEquals(requests.get(0).messageDeduplicationId(), requests.get(1).messageDeduplicationId());
 	}
 }
