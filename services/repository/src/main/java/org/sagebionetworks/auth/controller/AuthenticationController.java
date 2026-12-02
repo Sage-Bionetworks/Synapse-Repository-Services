@@ -571,10 +571,14 @@ public class AuthenticationController {
 	 * The caller must be a member of the 'Synapse Read-Only Impersonators' team, must have two-factor
 	 * authentication enabled and must authenticate with a token that has the authorize, view, and download scopes.
 	 * The request cannot be made by an OAuth client acting on behalf of the user.
-	 * An impersonator can impersonate any eligible user regardless of realm.
+	 * This feature is not constrained by realm; an impersonator can create a token for any eligible target user on any realm.
 	 * The target user cannot be an administrator or a member of the Synapse Access and Compliance Team.
+	 * When target user or impersonator logs out and deletes their own session access token, any read-only impersonation
+	 * tokens are not revoked and remain active until expiration. See https://rest-docs.synapse.org/rest/DELETE/sessionAccessToken.html
+	 * If a target user revokes all access tokens, then any read-only impersonation tokens will also be immediately revoked.
+	 * See https://rest-docs.synapse.org/rest/DELETE/user/targetUserId/sessionAccessToken/all.html
 	 * 
-	 * @param userId
+	 * @param userId the impersonator
 	 * @param targetUserId The user to act as
 	 * @param uriComponentsBuilder
 	 * @return
