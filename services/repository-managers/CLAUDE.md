@@ -219,6 +219,15 @@ Uses **AWS API Gateway WebSocket** (NOT Spring STOMP/SockJS) with a custom messa
 - Notifications: `"new-patch"`, `"ping"`/`"pong"`
 - Connection via **pre-signed URL** (15 min expiry) from `POST /grid/{sessionId}/presigned/url`
 
+#### Sync replies
+
+The hub answers `synchronize-clock` (`GridManagerImpl.getNextSynchronizeResponse`) with `[5,id]` when the replica is up to date, or `[4,id,payload]` where the payload is one of:
+- `{"type":"snapshot","body":<url>}` for a replica with an empty clock, when a snapshot exists.
+- `{"type":"patches","body":[<compact patch>...]}` for patches of at most `PatchUtils.INLINE_PATCH_MAX_BYTES` (30,720).
+- `{"type":"patch-urls","body":[{"id":[rep,seq],"url":<presigned GET>}...]}` for larger patches and patches with no recorded size. A reply references at most `PatchUtils.MAX_PATCH_BYTES` (64 MiB) of patch data.
+
+Missing patches are sent in sequence order (`seq`, then `rep`), and a reply holds one kind: it ends where the next patch is the other kind. Every reply stays within `PATCH_BATCH_BUDGET_BYTES` (127,000), measured on the whole websocket message, and holds at least one patch. The internal replica downloads every URL before applying any; a 403 re-sends its clock for fresh URLs (at most `GridReplicaManager.MAX_EXPIRED_URL_ATTEMPTS` times in a row), while a 404, undecodable body or mismatched ID fails without retrying (PLFM-10035).
+
 ### CRDT Document Model
 
 The grid document uses JSON-Joy CRDT node types:
