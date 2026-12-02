@@ -13,7 +13,7 @@ org.sagebionetworks.grid.db
 ├── OperationHandler<T>      # Interface for operation-type handlers
 ├── GridTransaction          # Custom @Transactional annotation for grid transaction manager
 ├── MessageChain             # POJO for json-rx message chain tracking
-├── PendingValidation        # A row pending validation and the patch that last changed it
+├── PendingValidation        # A row whose latest change is not validated yet
 ├── SeekingNodeReaderProvider # Factory for snapshot file readers (mockable)
 └── handler/                 # 9 OperationHandler implementations
     ├── NewConstantHandler   (new_con)
@@ -42,7 +42,7 @@ All tables are keyed by `(SESSION_ID, REPLICA_ID)` with cascading FK to `GRID_RE
 | `GRID_REPLICA_VEC` | Vector nodes — JSON array of constant references | `Grid-Vector-ddl.sql` |
 | `GRID_REPLICA_RGA` | RGA array elements — predecessor links, soft-delete tombstones | `Grid-Rga-ddl.sql` |
 | `GRID_REPLICA_MESSAGE` | Message chain tracking with TTL expiration | `Grid-Message-ddl.sql` |
-| `GRID_REPLICA_PENDING_VALIDATION` | Rows changed since they were last validated, with the patch that last changed each | `Grid-Pending-Validation-ddl.sql` |
+| `GRID_REPLICA_ROW_VALIDATION` | Each changed row's latest change (`CHANGED_*`) and the change it was last validated at (`VALIDATED_*`) | `Grid-Row-Validation-ddl.sql` |
 
 DDL files are in `src/main/resources/schema/`.
 
@@ -69,14 +69,17 @@ GridIndexDao            (raw JDBC: batch inserts, RGA traversal, clock managemen
 3. `OperationDispatcher` routes each group to the matching `OperationHandler`
 4. Each handler persists nodes via `GridIndexDao` batch methods
 5. Replica clock is updated with the patch's logical timestamp
-6. Each changed `vec` (row data vector) is added to `GRID_REPLICA_PENDING_VALIDATION`, in the patch's transaction
+6. Each changed `vec` (row data vector) gets the patch as its latest change in `GRID_REPLICA_ROW_VALIDATION`, in the patch's transaction
 7. Returns `Map<IndexType, Set<LogicalTimestamp>>` of changed nodes
 
-### Pending Validation
+### Row Validation State
 
-`GRID_REPLICA_PENDING_VALIDATION` is how the validation worker learns which rows to validate (PLFM-10037). Rows are added in the transaction that applies the patch, so a committed change is never lost before it is validated. The validation manager takes rows with `getPendingValidation` and, once they are validated, removes them with `removePendingValidation`. The removal matches each row's `PATCH_REP`/`PATCH_SEQ`, so a row changed again while it was being validated stays pending. `clearReplicaData` empties it, because a snapshot is followed by validating every row.
+`GRID_REPLICA_ROW_VALIDATION` is how the validation worker learns which rows to validate (PLFM-10037). `applyPatch` sets a row's `CHANGED_REP`/`CHANGED_SEQ` in the patch's transaction, so a committed change is never lost before it is validated. A row is pending (`IS_PENDING`, indexed) while its latest change differs from `VALIDATED_REP`/`VALIDATED_SEQ`, the change it was last validated at.
 
-- **Do NOT remove pending rows without matching the patch ID.** A row edited during its validation would then never be validated again.
+The validation manager reads a batch with `getPendingValidation`, validates it, then calls `markValidated` in the same transaction before publishing the results. `markValidated` locks the rows, records the change each was read at, and returns the rows that changed since. Those get no result from their older data and stay pending. `PendingValidation.validatedBefore` tells the manager that a row was validated at an earlier change. Such a row is validated again whatever its current result's IDs, because those come from the VALIDATION replica's sequence and can exceed the IDs of an edit made while the result was computed. `clearReplicaData` empties the table, because a snapshot is followed by validating every row.
+
+- **Do NOT delete a validated row from this table.** Its `VALIDATED_*` is what makes a later edit revalidate it regardless of IDs.
+- **Do NOT lock or update these rows in any order other than primary key order.** `applyPatch` upserts in that order, and a different order can deadlock with it.
 
 ### Snapshot Import Flow
 
