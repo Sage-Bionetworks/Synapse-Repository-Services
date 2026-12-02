@@ -223,8 +223,10 @@ public interface GridManager extends PatchStore {
 	void evictUnauthorizedConnections(String sessionId);
 
 	/**
-	 * Given a replica's clock, find the next snapshot or patch that the replica is missing, and format a message that
-	 * can be sent to the replica to apply the snapshot/patch.
+	 * Given a replica's clock, find the next snapshot or patches that the replica is missing, and format a message
+	 * payload that can be sent to the replica to apply them: a 'snapshot' URL, a 'patches' array of inline patches,
+	 * or a 'patch-urls' array of {"id":[rep,seq],"url":...} entries for patches too large to send inline. Patches
+	 * are in sequence order, and one reply holds only one kind.
 	 *
 	 * @param context
 	 * @param clock
