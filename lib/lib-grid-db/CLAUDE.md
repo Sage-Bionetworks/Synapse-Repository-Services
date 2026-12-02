@@ -126,6 +126,13 @@ Patches are deduplicated via the replica clock. If a patch's sequence number is 
 
 RGA nodes use `IS_DELETED` boolean flag (tombstone) rather than physical deletion, preserving causal ordering for concurrent operations.
 
+### Reverse Lookup Indexes
+
+References in the CRDT point down: an RGA node to its object, a row object to its data vector. `GRID_REPLICA_OBJ.DATA_VEC_REP/SEQ` (virtual generated columns from `OBJ_VAL->'$.data'`) and the `GRID_RGA_DATA` index let a query climb from a vector to its row without walking the rows array (PLFM-10227).
+
+- **Do NOT make these indexes `UNIQUE`.** A replica must apply every patch the hub stored. A uniqueness failure would fail the same patch on every retry and stop the session's replicas.
+- **Do NOT replace the generated columns with a functional index.** MySQL does not use a functional index on the `JSON_VALUE` expression when it is joined against another column.
+
 ### Message Chains
 
 Track json-rx request/response chains with TTL-based expiration. Message IDs cycle from 0 to 65535 per the json-rx spec. Used for coordinating WebSocket message sequences.

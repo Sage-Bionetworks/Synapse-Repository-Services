@@ -2,7 +2,6 @@ package org.sagebionetworks.repo.manager.grid.internal.replica.validation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -30,7 +29,6 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidatio
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
-import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.VectorIdFilterElement;
 import org.sagebionetworks.repo.manager.schema.JsonSubject;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
 import org.sagebionetworks.repo.model.grid.EventSource;
@@ -54,12 +52,10 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	private static final Logger log = LogManager.getLogger(GridReplicaValidationManagerImpl.class);
 
 	/**
-	 * The most pending rows validated together. Finding rows by vector ID reads
-	 * the whole grid however few rows it finds, so a large batch costs little more
-	 * than a small one: 2.3 s for 5,000 rows against 1.9 s for 1,000 on a
-	 * 200,000-row grid (PLFM-10037).
+	 * The most pending rows validated together (PLFM-10037). Finding a batch's rows costs in proportion to the batch
+	 * (PLFM-10227), so a smaller batch costs no more per row and keeps each batch's transaction short.
 	 */
-	public static final int PENDING_VALIDATION_BATCH_SIZE = 5_000;
+	public static final int PENDING_VALIDATION_BATCH_SIZE = 1_000;
 
 	private final GridReplicaViewManager gridReplicaViewManager;
 	private final GridIndexManager gridIndexManager;
@@ -268,15 +264,11 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	 * Run a query to fetch the rows identified by the provided vector IDs.
 	 * 
 	 * @param header
-	 * @param changedVectorIds
+	 * @param vectorIds
 	 * @return
 	 */
-	List<RowView> getRowsToValidate(GridHeader header, Collection<LogicalTimestamp> changedVectorIds) {
-		List<LogicalTimestamp> vectorList = changedVectorIds.stream().collect(Collectors.toList());
-		Long limit = (long) (changedVectorIds.size() + 1);
-		List<RowView> rowsToValidate = gridReplicaViewManager.querySinglePage(header,
-				new QueryElement().setWhere(List.of(new VectorIdFilterElement(vectorList))).setLimit(limit)
-						.setOffset(0L).setIncludeDataHash(true));
+	List<RowView> getRowsToValidate(GridHeader header, List<LogicalTimestamp> vectorIds) {
+		List<RowView> rowsToValidate = gridReplicaViewManager.getRowsByVectorIds(header, vectorIds);
 
 		/*
 		 * Filter out rows whose validation result is up-to-date (see isDataNewerThanValidationResult).

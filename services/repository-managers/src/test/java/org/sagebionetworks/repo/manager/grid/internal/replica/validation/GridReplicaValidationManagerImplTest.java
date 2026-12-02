@@ -51,7 +51,6 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidatio
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
-import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.VectorIdFilterElement;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
 import org.sagebionetworks.repo.model.grid.EventSource;
 import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
@@ -156,10 +155,8 @@ public class GridReplicaValidationManagerImplTest {
 		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.of(gridHeader));
 		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION))
 				.thenReturn(Optional.of(validationConnection));
-		when(mockGridReplicaViewManager.querySinglePage(gridHeader,
-				new QueryElement()
-						.setWhere(List.of(new VectorIdFilterElement(batch.stream().map(PendingValidation::vectorId).toList())))
-						.setLimit((long) batch.size() + 1).setOffset(0L).setIncludeDataHash(true))).thenReturn(rowsFound);
+		when(mockGridReplicaViewManager.getRowsByVectorIds(gridHeader,
+				batch.stream().map(PendingValidation::vectorId).toList())).thenReturn(rowsFound);
 	}
 
 	private void stubValidator() {
@@ -504,9 +501,7 @@ public class GridReplicaValidationManagerImplTest {
 	public void testGetRowsToValidate() {
 		RowView stale = pendingRow(1, "{}", 30, 20L);
 		RowView upToDate = pendingRow(2, "{}", 30, 40L);
-		when(mockGridReplicaViewManager.querySinglePage(gridHeader,
-				new QueryElement().setWhere(List.of(new VectorIdFilterElement(List.of(vectorId(1), vectorId(2)))))
-						.setLimit(3L).setOffset(0L).setIncludeDataHash(true)))
+		when(mockGridReplicaViewManager.getRowsByVectorIds(gridHeader, List.of(vectorId(1), vectorId(2))))
 				.thenReturn(List.of(stale, upToDate));
 
 		// call under test
