@@ -87,15 +87,34 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	@Override
 	public void onApplyPatches(ProgressCallback callback, GridConnectionInfo connection, Integer messageId, List<Patch> patches) {
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
-		Map<IndexType, Set<LogicalTimestamp>> cumulativeChanges = new LinkedHashMap<>();
-		patches.forEach(patch -> {
-			Map<IndexType, Set<LogicalTimestamp>> patchChanges = gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch);
-			patchChanges.forEach((indexType, timestamps) -> cumulativeChanges.computeIfAbsent(indexType, k -> new LinkedHashSet<>()).addAll(timestamps));
-		});
-
-		gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, cumulativeChanges));
+		Map<IndexType, Set<LogicalTimestamp>> appliedChanges = new LinkedHashMap<>();
+		try {
+			patches.forEach(patch -> gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch)
+					.forEach((indexType, ids) -> appliedChanges.computeIfAbsent(indexType, k -> new LinkedHashSet<>()).addAll(ids)));
+		} catch (RuntimeException e) {
+			// Each patch commits in its own transaction, and re-applying a committed patch yields no changes, so the
+			// changes of the patches applied before the failure must be published now or validation never sees them.
+			publishAppliedChanges(connection, appliedChanges, e);
+			throw e;
+		}
+		publishAppliedChanges(connection, appliedChanges, null);
 		List<LogicalTimestamp> clock = gridIndexManager.getClock(connection.getSessionId(), connection.getReplicaId());
 		sendClockMessage(messageId, connection.getConnectionId(), clock);
+	}
+
+	private void publishAppliedChanges(GridConnectionInfo connection, Map<IndexType, Set<LogicalTimestamp>> appliedChanges,
+			RuntimeException applyFailure) {
+		if (appliedChanges.isEmpty()) {
+			return;
+		}
+		try {
+			gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, appliedChanges));
+		} catch (RuntimeException e) {
+			if (applyFailure == null) {
+				throw e;
+			}
+			applyFailure.addSuppressed(e);
+		}
 	}
 
 	@Override

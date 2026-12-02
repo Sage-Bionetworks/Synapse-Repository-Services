@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.manager.grid.internal.replica;
 
 import java.util.UUID;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.repo.manager.grid.response.InternalReplicaToHubEventPublisher;
@@ -27,6 +28,12 @@ import software.amazon.awssdk.services.sns.model.PublishRequest;
 public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionManager {
 
 	private static final Logger log = LogManager.getLogger(GridReplicaConnectionManagerImpl.class);
+
+	/**
+	 * The largest change set message published to SNS. SNS accepts 256 KiB per
+	 * message; the remainder leaves room for SNS's own envelope.
+	 */
+	public static final int MAX_REPLICA_CHANGE_SET_MESSAGE_BYTES = 200 * 1024;
 
 	private final GridDao gridDao;
 	private final InternalReplicaToHubEventPublisher publisher;
@@ -90,7 +97,11 @@ public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionMa
 
 	@Override
 	public void sendChangesToTopic(ReplicaChangeSet changeSet) {
-		log.info("Publishing replica change set to topic: {} changeSet: {}", topicArn, changeSet);
-		snsClient.publish(PublishRequest.builder().targetArn(topicArn).message(changeSet.toJson()).build());
+		for (ReplicaChangeSet part : changeSet.splitToMaxJsonBytes(MAX_REPLICA_CHANGE_SET_MESSAGE_BYTES)) {
+			String message = part.toJson();
+			log.info("Publishing replica change set to topic: {} changeSet: {}", topicArn,
+					StringUtils.truncate(message, 1000));
+			snsClient.publish(PublishRequest.builder().targetArn(topicArn).message(message).build());
+		}
 	}
 }
