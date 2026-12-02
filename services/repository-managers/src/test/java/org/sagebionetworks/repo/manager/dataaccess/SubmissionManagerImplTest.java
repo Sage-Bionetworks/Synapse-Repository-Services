@@ -34,6 +34,8 @@ import java.util.Set;
 
 import org.json.JSONObject;
 import org.sagebionetworks.schema.adapter.JSONObjectAdapter;
+import org.sagebionetworks.schema.adapter.JSONObjectAdapterException;
+import org.sagebionetworks.schema.adapter.org.json.EntityFactory;
 import org.sagebionetworks.schema.adapter.org.json.JSONObjectAdapterImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -95,7 +97,14 @@ import org.sagebionetworks.repo.model.dataaccess.UserSubmissionSearchRequest;
 import org.sagebionetworks.repo.model.dataaccess.UserSubmissionSearchResponse;
 import org.sagebionetworks.repo.model.dataaccess.UserSubmissionSearchResult;
 import org.sagebionetworks.repo.model.dataaccess.schema.DataAccessRequestType;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateField;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateReference;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateStep;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfo;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
+import org.sagebionetworks.repo.model.dbo.dao.dataaccess.FormTemplateDao;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.ResearchProjectDAO;
 import org.sagebionetworks.ids.IdGenerator;
 import org.sagebionetworks.repo.model.UploadContentToS3DAO;
@@ -152,6 +161,8 @@ public class SubmissionManagerImplTest {
 	private IdGenerator mockIdGenerator;
 	@Mock
 	private SchemaDataValidator mockSchemaDataValidator;
+	@Mock
+	private FormTemplateDao mockFormTemplateDao;
 	@InjectMocks
 	private SubmissionManagerImpl manager;
 	@Captor
@@ -1164,6 +1175,223 @@ public class SubmissionManagerImplTest {
 
 		verify(mockSubmissionDao).listInfoForApprovedSubmissions(accessRequirementId,
 				NextPageToken.DEFAULT_LIMIT+1, NextPageToken.DEFAULT_OFFSET, true);
+	}
+
+	@Test
+	public void testListInfoForApprovedSubmissionsWithJsonSchemaAccessRequirement() {
+		when(mockAccessRequirementDao.get(accessRequirementId)).thenReturn(new JsonSchemaAccessRequirement());
+		SubmissionInfoPageRequest request = new SubmissionInfoPageRequest().setAccessRequirementId(accessRequirementId);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listInfoForApprovedSubmissions(mockUser, request);
+		}).getMessage();
+
+		assertEquals("Cannot list research projects for a JsonSchemaAccessRequirement,"
+				+ " use POST /accessRequirement/{requirementId}/publicSubmissionInfo instead.", message);
+		verifyNoInteractions(mockSubmissionDao);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithNullRequest() {
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listPublicSubmissionInfo(null);
+		});
+		verifyNoInteractions(mockAccessRequirementDao, mockSubmissionDao);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithNullAccessRequirementId() {
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listPublicSubmissionInfo(new PublicSubmissionInfoPageRequest());
+		});
+		verifyNoInteractions(mockAccessRequirementDao, mockSubmissionDao);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithUnsupportedAccessRequirement() {
+		when(mockAccessRequirementDao.get(accessRequirementId)).thenReturn(new ACTAccessRequirement());
+
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listPublicSubmissionInfo(publicInfoRequest(null));
+		});
+		verifyNoInteractions(mockSubmissionDao);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithManagedACTAccessRequirementWithPrivateIDU() {
+		when(mockAccessRequirementDao.get(accessRequirementId))
+				.thenReturn(new ManagedACTAccessRequirement().setIsIDUPublic(false));
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listPublicSubmissionInfo(publicInfoRequest(null));
+		}).getMessage();
+
+		assertEquals("Cannot list public submission info for an access requirement whose IDUs are not public.", message);
+		verifyNoInteractions(mockSubmissionDao);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithManagedACTAccessRequirement() {
+		when(mockAccessRequirementDao.get(accessRequirementId))
+				.thenReturn(new ManagedACTAccessRequirement().setIsIDUPublic(true));
+		Submission first = approvedSubmission("11", 2L).setResearchProjectSnapshot(new ResearchProject()
+				.setInstitution("Sage").setProjectLead("Dr. Lead").setIntendedDataUseStatement("Research"));
+		Submission second = approvedSubmission("12", 1L).setResearchProjectSnapshot(new ResearchProject()
+				.setInstitution("Other").setProjectLead("Dr. Other").setIntendedDataUseStatement("More research"));
+		when(mockSubmissionDao.listLatestApprovedSubmissionPerRequest(accessRequirementId,
+				NextPageToken.DEFAULT_LIMIT + 1, NextPageToken.DEFAULT_OFFSET)).thenReturn(new ArrayList<>(List.of(first, second)));
+
+		// call under test
+		PublicSubmissionInfoPage page = manager.listPublicSubmissionInfo(publicInfoRequest(null));
+
+		// The research project is disclosed and the accessors never are
+		assertPageEquals(new PublicSubmissionInfoPage().setResults(List.of(
+				publicInfo("11", 2L, null, "{\"institution\":\"Sage\",\"projectLead\":\"Dr. Lead\",\"intendedDataUseStatement\":\"Research\"}"),
+				publicInfo("12", 1L, null, "{\"institution\":\"Other\",\"projectLead\":\"Dr. Other\",\"intendedDataUseStatement\":\"More research\"}"))),
+				page);
+		verifyNoInteractions(mockFormTemplateDao);
+		verify(mockAccessRequirementDao, never()).getVersion(anyString(), anyLong());
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithTemplateVersions() {
+		when(mockAccessRequirementDao.get(accessRequirementId)).thenReturn(new JsonSchemaAccessRequirement());
+		FormTemplateReference v1 = new FormTemplateReference().setTemplateId("123").setTemplateVersionNumber(1L);
+		FormTemplateReference v2 = new FormTemplateReference().setTemplateId("123").setTemplateVersionNumber(2L);
+		// Version 2 makes the project lead private and the institution name public
+		when(mockFormTemplateDao.getVersion(123L, 1L)).thenReturn(Optional.of(
+				template(publicField("/projectLead", true), publicField("/institution/name", false), publicField("/secret", null))));
+		when(mockFormTemplateDao.getVersion(123L, 2L)).thenReturn(Optional.of(
+				template(publicField("/projectLead", false), publicField("/institution/name", true), publicField("/a~1b", true),
+						publicField("/unanswered", true))));
+		String answers = "{\"projectLead\":\"Dr. Lead\",\"institution\":{\"name\":\"Sage\",\"city\":\"Seattle\"},"
+				+ "\"secret\":\"hidden\",\"a/b\":42}";
+		Submission onV2 = approvedSubmission("11", 3L).setFormTemplateRef(v2).setSchemaData(json(answers));
+		Submission onV1 = approvedSubmission("12", 2L).setFormTemplateRef(v1).setSchemaData(json(answers));
+		Submission alsoOnV1 = approvedSubmission("13", 1L).setFormTemplateRef(v1)
+				.setSchemaData(json("{\"projectLead\":\"Dr. Other\"}"));
+		when(mockSubmissionDao.listLatestApprovedSubmissionPerRequest(accessRequirementId,
+				NextPageToken.DEFAULT_LIMIT + 1, NextPageToken.DEFAULT_OFFSET))
+				.thenReturn(new ArrayList<>(List.of(onV2, onV1, alsoOnV1)));
+
+		// call under test
+		PublicSubmissionInfoPage page = manager.listPublicSubmissionInfo(publicInfoRequest(null));
+
+		// Each submission discloses what its own template version marked public, in the shape it was answered in
+		assertPageEquals(new PublicSubmissionInfoPage().setResults(List.of(
+				publicInfo("11", 3L, v2, "{\"institution\":{\"name\":\"Sage\"},\"a/b\":42}"),
+				publicInfo("12", 2L, v1, "{\"projectLead\":\"Dr. Lead\"}"),
+				publicInfo("13", 1L, v1, "{\"projectLead\":\"Dr. Other\"}"))), page);
+		// Each template version is read once per page
+		verify(mockFormTemplateDao).getVersion(123L, 1L);
+		verify(mockFormTemplateDao).getVersion(123L, 2L);
+		verify(mockAccessRequirementDao, never()).getVersion(anyString(), anyLong());
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithSubmissionsMadeBeforeMigration() {
+		when(mockAccessRequirementDao.get(accessRequirementId)).thenReturn(new JsonSchemaAccessRequirement());
+		// Version 1 published its IDUs, version 2 did not, and version 3 no longer exists
+		when(mockAccessRequirementDao.getVersion(accessRequirementId, 1L))
+				.thenReturn(Optional.of(new ManagedACTAccessRequirement().setIsIDUPublic(true)));
+		when(mockAccessRequirementDao.getVersion(accessRequirementId, 2L))
+				.thenReturn(Optional.of(new ManagedACTAccessRequirement().setIsIDUPublic(false)));
+		when(mockAccessRequirementDao.getVersion(accessRequirementId, 3L)).thenReturn(Optional.empty());
+		ResearchProject researchProject = new ResearchProject().setInstitution("Sage").setProjectLead("Dr. Lead")
+				.setIntendedDataUseStatement("Research");
+		Submission onPublicVersion = approvedSubmission("11", 4L).setAccessRequirementVersion(1L)
+				.setResearchProjectSnapshot(researchProject);
+		Submission alsoOnPublicVersion = approvedSubmission("12", 3L).setAccessRequirementVersion(1L)
+				.setResearchProjectSnapshot(new ResearchProject().setInstitution("Other").setProjectLead("Dr. Other"));
+		Submission onPrivateVersion = approvedSubmission("13", 2L).setAccessRequirementVersion(2L)
+				.setResearchProjectSnapshot(researchProject);
+		Submission onMissingVersion = approvedSubmission("14", 1L).setAccessRequirementVersion(3L)
+				.setResearchProjectSnapshot(researchProject);
+		when(mockSubmissionDao.listLatestApprovedSubmissionPerRequest(accessRequirementId,
+				NextPageToken.DEFAULT_LIMIT + 1, NextPageToken.DEFAULT_OFFSET)).thenReturn(new ArrayList<>(
+						List.of(onPublicVersion, alsoOnPublicVersion, onPrivateVersion, onMissingVersion)));
+
+		// call under test
+		PublicSubmissionInfoPage page = manager.listPublicSubmissionInfo(publicInfoRequest(null));
+
+		// Each submission discloses what the version it was made against made public, and is listed either way
+		assertPageEquals(new PublicSubmissionInfoPage().setResults(List.of(
+				publicInfo("11", 4L, null, "{\"institution\":\"Sage\",\"projectLead\":\"Dr. Lead\",\"intendedDataUseStatement\":\"Research\"}"),
+				publicInfo("12", 3L, null, "{\"institution\":\"Other\",\"projectLead\":\"Dr. Other\"}"),
+				publicInfo("13", 2L, null, "{}"),
+				publicInfo("14", 1L, null, "{}"))), page);
+		// Each version is read once per page
+		verify(mockAccessRequirementDao).getVersion(accessRequirementId, 1L);
+		verifyNoInteractions(mockFormTemplateDao);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithNextPage() {
+		when(mockAccessRequirementDao.get(accessRequirementId))
+				.thenReturn(new ManagedACTAccessRequirement().setIsIDUPublic(true));
+		when(mockSubmissionDao.listLatestApprovedSubmissionPerRequest(accessRequirementId, 2L, 1L)).thenReturn(
+				new ArrayList<>(List.of(approvedSubmission("11", 2L), approvedSubmission("12", 1L))));
+
+		// call under test
+		PublicSubmissionInfoPage page = manager.listPublicSubmissionInfo(
+				publicInfoRequest(new NextPageToken(1L, 1L).toToken()));
+
+		assertPageEquals(new PublicSubmissionInfoPage().setResults(List.of(publicInfo("11", 2L, null, "{}")))
+				.setNextPageToken(new NextPageToken(1L, 2L).toToken()), page);
+	}
+
+	private PublicSubmissionInfoPageRequest publicInfoRequest(String nextPageToken) {
+		return new PublicSubmissionInfoPageRequest().setAccessRequirementId(accessRequirementId)
+				.setNextPageToken(nextPageToken);
+	}
+
+	/**
+	 * An approved submission carrying the accessor changes that must never be disclosed.
+	 */
+	private static Submission approvedSubmission(String submittedBy, long modifiedOn) {
+		return new Submission().setSubmittedBy(submittedBy).setModifiedOn(new Date(modifiedOn))
+				.setState(SubmissionState.APPROVED).setAccessorChanges(
+						List.of(new AccessorChange().setUserId(submittedBy).setType(AccessType.GAIN_ACCESS)));
+	}
+
+	private static PublicSubmissionInfo publicInfo(String submittedBy, long modifiedOn,
+			FormTemplateReference templateRef, String publicValuesJson) {
+		return new PublicSubmissionInfo().setSubmittedBy(submittedBy).setModifiedOn(new Date(modifiedOn))
+				.setTemplateRef(templateRef).setPublicValues(json(publicValuesJson));
+	}
+
+	private static FormTemplate template(FormTemplateField... fields) {
+		// The fields are split across steps, since a field is found in whichever step holds it
+		return new FormTemplate().setSteps(List.of(
+				new FormTemplateStep().setFields(List.of(fields).subList(0, 1)),
+				new FormTemplateStep().setFields(List.of(fields).subList(1, fields.length))));
+	}
+
+	private static FormTemplateField publicField(String schemaPath, Boolean isPublic) {
+		return new FormTemplateField().setSchemaPath(schemaPath).setIsPublic(isPublic);
+	}
+
+	private static JSONObjectAdapter json(String json) {
+		return new JSONObjectAdapterImpl(new JSONObject(json));
+	}
+
+	/**
+	 * The public values are free-form JSON, which compares by identity, so the pages are compared as
+	 * the JSON a caller receives.
+	 */
+	private static void assertPageEquals(PublicSubmissionInfoPage expected, PublicSubmissionInfoPage actual) {
+		try {
+			JSONObject expectedJson = new JSONObject(EntityFactory.createJSONStringForEntity(expected));
+			JSONObject actualJson = new JSONObject(EntityFactory.createJSONStringForEntity(actual));
+			assertTrue(expectedJson.similar(actualJson), () -> "expected: " + expectedJson + " but was: " + actualJson);
+		} catch (JSONObjectAdapterException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	@Test

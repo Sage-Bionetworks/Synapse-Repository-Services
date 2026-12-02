@@ -4,12 +4,11 @@
 	"properties": {
 		"templateRef": {
 			"$ref": "org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateReference",
-			"description": "The FormTemplate id and version this submission was made against. Used to locate the applicable bundle in templateBundles.",
-			"required": true
+			"description": "The FormTemplate id and version this submission was made against. Not set for a submission made without a form template, such as one against a ManagedACTAccessRequirement."
 		},
 		"publicValues": {
 			"type": "object",
-			"description": "A sparse map of the submission's public answers. Keys are top-level property names (schema paths) that were marked isPublic; values are the submitter's answers for those properties. Non-public properties are omitted entirely.",
+			"description": "A sparse copy of the submission's answers holding only those marked isPublic, in the same shape as the submission's schemaData. Non-public properties are omitted entirely. For a submission made without a form template, holds the research project fields (institution, projectLead and intendedDataUseStatement) when they are public, and is otherwise empty. They are public when the ManagedACTAccessRequirement's isIDUPublic is true; for a JsonSchemaAccessRequirement that was migrated from a ManagedACTAccessRequirement, when isIDUPublic was true on the version of the access requirement the submission was made against.",
 			"required": true
 		},
 		"submittedBy": {

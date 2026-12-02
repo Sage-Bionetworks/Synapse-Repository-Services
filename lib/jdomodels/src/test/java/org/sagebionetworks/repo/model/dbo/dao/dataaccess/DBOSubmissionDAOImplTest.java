@@ -103,6 +103,7 @@ public class DBOSubmissionDAOImplTest {
 	private ResearchProject researchProject = null;
 	private ResearchProject researchProject2 = null;
 	private Request request;
+	private Request request2;
 	
 	private List<String> dtosToDelete;
 	
@@ -175,6 +176,9 @@ public class DBOSubmissionDAOImplTest {
 		submissionDao.truncateAll();
 		if (request != null) {
 			requestDao.delete(request.getId());
+		}
+		if (request2 != null) {
+			requestDao.delete(request2.getId());
 		}
 		if (researchProject != null) {
 			researchProjectDao.delete(researchProject.getId());
@@ -580,6 +584,49 @@ public class DBOSubmissionDAOImplTest {
 		// If I get the second page of size *one*, I should just get dto4
 		actual = submissionDao.listInfoForApprovedSubmissions(accessRequirement.getId().toString(), 1, 0, true);
 		assertEquals(ImmutableList.of(dto4InfoWithAccessorChanges), actual);
+	}
+
+	@Test
+	public void testListLatestApprovedSubmissionPerRequest() {
+		// A schema based request has no research project
+		Request schemaRequest = RequestTestUtils.createNewRequest();
+		schemaRequest.setAccessRequirementId(accessRequirement.getId().toString());
+		schemaRequest.setResearchProjectId(null);
+		schemaRequest.setCreatedBy(user2.getId());
+		request2 = requestDao.create(schemaRequest);
+
+		long modifiedOn = System.currentTimeMillis();
+		createApprovedSubmission(accessRequirement, request, researchProject, modifiedOn += 60000L);
+		Submission schemaBased = createSubmission(accessRequirement, null, modifiedOn += 60000L, user2.getId());
+		schemaBased.setRequestId(request2.getId());
+		schemaBased.setSchemaData(new JSONObject("{\"projectLead\":\"lead\"}"));
+		schemaBased.setFormTemplateRef(new FormTemplateReference().setTemplateId("123").setTemplateVersionNumber(1L));
+		submissionDao.createSubmission(schemaBased);
+		submissionDao.updateSubmissionStatus(schemaBased.getId(), SubmissionState.APPROVED, null, user1.getId(), modifiedOn += 60000L);
+		Submission latest = createApprovedSubmission(accessRequirement, request, researchProject, modifiedOn += 60000L);
+		// Neither a pending submission nor an approval for another requirement supersedes the latest approval
+		submissionDao.createSubmission(createSubmission(accessRequirement, researchProject, modifiedOn += 60000L));
+		createApprovedSubmission(accessRequirement2, request, researchProject, modifiedOn += 60000L);
+
+		// call under test
+		List<Submission> page = submissionDao.listLatestApprovedSubmissionPerRequest(accessRequirement.getId().toString(), 10, 0);
+
+		// Compared by id, since the schemaData read back is a JSONObjectAdapter that is never equal to another
+		assertEquals(List.of(latest.getId(), schemaBased.getId()), page.stream().map(Submission::getId).toList());
+
+		// call under test
+		page = submissionDao.listLatestApprovedSubmissionPerRequest(accessRequirement.getId().toString(), 1, 1);
+
+		assertEquals(List.of(schemaBased.getId()), page.stream().map(Submission::getId).toList());
+	}
+
+	private Submission createApprovedSubmission(AccessRequirement accessRequirement, Request request,
+			ResearchProject researchProject, long modifiedOn) {
+		Submission dto = createSubmission(accessRequirement, researchProject, modifiedOn);
+		dto.setRequestId(request.getId());
+		submissionDao.createSubmission(dto);
+		submissionDao.updateSubmissionStatus(dto.getId(), SubmissionState.APPROVED, null, user1.getId(), modifiedOn + 1);
+		return dto;
 	}
 
 	@Test

@@ -20,6 +20,8 @@ import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
 import org.sagebionetworks.repo.model.dataaccess.Submission;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPage;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPageRequest;
@@ -277,6 +279,40 @@ public class DataAccessController {
 			@RequestBody SubmissionInfoPageRequest submissionInfoPageRequest,
 			@PathVariable String requirementId) throws NotFoundException {
 		return serviceProvider.getDataAccessService().listInfoForApprovedSubmissions(userId, submissionInfoPageRequest);
+	}
+
+	/**
+	 * Return the publicly-disclosable information from the approved data access submissions to a
+	 * <a href="${org.sagebionetworks.repo.model.JsonSchemaAccessRequirement}">JsonSchemaAccessRequirement</a> or a
+	 * <a href="${org.sagebionetworks.repo.model.ManagedACTAccessRequirement}">ManagedACTAccessRequirement</a>,
+	 * one row per requester, ordered by submission modified-on date, descending. The response is identical for
+	 * every caller, including anonymous callers, and never includes accessor changes.
+	 * <p>
+	 * For a JsonSchemaAccessRequirement, a row holds only the answers to fields whose
+	 * <a href="${org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateField}">FormTemplateField</a>
+	 * isPublic was true in the FormTemplate version the submission was made against; marking a field public in a
+	 * newer template version does not affect older submissions. Render a row with the template version its
+	 * templateRef references, retrieved with
+	 * <a href="${GET.accessRequirement.formTemplate.templateId.version.versionNumber}">GET /accessRequirement/formTemplate/{templateId}/version/{versionNumber}</a>.
+	 * </p>
+	 * <p>
+	 * For a ManagedACTAccessRequirement whose IDUs are public, a row holds the institution, project lead and
+	 * intended data use statement of the research project. A ManagedACTAccessRequirement whose IDUs are not public
+	 * has no public submission info. A JsonSchemaAccessRequirement migrated from a ManagedACTAccessRequirement
+	 * discloses the research project of a submission made before the migration when its IDUs were public on the
+	 * version of the access requirement the submission was made against.
+	 * </p>
+	 * 
+	 * @param requirementId The ID of the access requirement.
+	 * @param request The ID of the access requirement and the token of the page to get.
+	 */
+	@RequiredScope({view})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.ACCESS_REQUIREMENT_ID_PUBLIC_SUBMISSION_INFO, method = RequestMethod.POST)
+	public @ResponseBody PublicSubmissionInfoPage listPublicSubmissionInfo(
+			@RequestBody PublicSubmissionInfoPageRequest request,
+			@PathVariable String requirementId) throws NotFoundException {
+		return serviceProvider.getDataAccessService().listPublicSubmissionInfo(request);
 	}
 
 	/**

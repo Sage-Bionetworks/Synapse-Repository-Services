@@ -176,6 +176,8 @@ import org.sagebionetworks.repo.model.dataaccess.Request;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionOrder;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPage;
@@ -5800,6 +5802,15 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 		String url = ACCESS_REQUIREMENT + "/" + requirementId + "/approvedSubmissionInfo";
 		return postJSONEntity(getRepoEndpoint(), url, request, SubmissionInfoPage.class);
 		
+	}
+
+	@Override
+	public PublicSubmissionInfoPage listPublicSubmissionInfo(String requirementId, String nextPageToken) throws SynapseException {
+		ValidateArgument.required(requirementId, "requirementId");
+		PublicSubmissionInfoPageRequest request = new PublicSubmissionInfoPageRequest()
+				.setAccessRequirementId(requirementId).setNextPageToken(nextPageToken);
+		String url = ACCESS_REQUIREMENT + "/" + requirementId + "/publicSubmissionInfo";
+		return postJSONEntity(getRepoEndpoint(), url, request, PublicSubmissionInfoPage.class);
 	}
 	
 	@Override

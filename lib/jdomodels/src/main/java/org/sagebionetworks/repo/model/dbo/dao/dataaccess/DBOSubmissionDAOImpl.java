@@ -384,6 +384,31 @@ public class DBOSubmissionDAOImpl implements SubmissionDAO {
 		return namedJdbcTemplate.query(query, param, (rs, rowNum) -> mapSubmissionInfo(rs, includeAccessorChanges));
 	}
 
+	@Override
+	public List<Submission> listLatestApprovedSubmissionPerRequest(String accessRequirementId, long limit, long offset) {
+		MapSqlParameterSource param = new MapSqlParameterSource()
+				.addValue("accessRequirementId", accessRequirementId)
+				.addValue("limit", limit)
+				.addValue("offset", offset);
+		// Grouped by request rather than research project, since a schema based submission has no
+		// research project. A request is unique per requirement and requester, so each requester
+		// yields at most one row.
+		String query = SQL_SELECT_SUBMISSION + """
+				 WHERE S.ACCESS_REQUIREMENT_ID = :accessRequirementId
+				 AND SS.STATE = 'APPROVED'
+				 AND SS.MODIFIED_ON = (
+					SELECT MAX(SS2.MODIFIED_ON)
+					FROM DATA_ACCESS_SUBMISSION S2 JOIN DATA_ACCESS_SUBMISSION_STATUS SS2 ON S2.ID = SS2.SUBMISSION_ID
+					WHERE S2.ACCESS_REQUIREMENT_ID = S.ACCESS_REQUIREMENT_ID
+					AND S2.DATA_ACCESS_REQUEST_ID = S.DATA_ACCESS_REQUEST_ID
+					AND SS2.STATE = 'APPROVED'
+				 )
+				 ORDER BY SS.MODIFIED_ON DESC, S.ID DESC
+				 LIMIT :limit OFFSET :offset
+				""";
+		return namedJdbcTemplate.query(query, param, SUBMISSION_MAPPER);
+	}
+
 	// The ACL id requires each search to join the ACL table aliased A
 	private static final String SQL_SELECT_SUBMISSION_DATA_AND_ACL_ID = "SELECT S.*, SS.STATE, SS.MODIFIED_ON, SS.MODIFIED_BY, SS.REASON, A.ID AS ACL_ID, "
 			+ ACCESSOR_CHANGES_COLUMN
