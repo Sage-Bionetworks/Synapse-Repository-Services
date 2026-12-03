@@ -635,8 +635,11 @@ public class EDucManager {
 		envelopeIds.add(amendmentId);
 		request.setEDucSignatureEnvelopeIds(envelopeIds);
 		requestDao.update(request);
+		// The hash is only overwritten once the amendment is sent, so this is still the completed envelope's, which
+		// no longer changes: a completed envelope cannot be corrected.
 		recordAmendment(request.getId(), envelopeIds,
 				new EDucAmendment().setEnvelopeId(amendmentId)
+						.setReplacedContentHash(requestDao.getEDucContentHash(request.getId()))
 						.setStruckCollaboratorRoles(new ArrayList<>(amendment.struckRoles())));
 
 		docuSignClient.sendAmendment(amendmentId);
@@ -828,13 +831,26 @@ public class EDucManager {
 		request.setEDucSignatureEnvelopeIds(remaining.isEmpty() ? null : remaining);
 		requestDao.update(request);
 		if (!remaining.isEmpty()) {
-			// The content hash is that of the cancelled amendment. The content the reverted-to envelope was built
-			// from is not recorded, so it is not claimed to match the request; what an amendment may change is
-			// unaffected.
-			requestDao.setEDucContentHashes(requestId, null, requestDao.getEDucNonCollaboratorHash(requestId));
+			// The content hash is that of the cancelled amendment; the envelope reverted to has the one the amendment
+			// replaced. The non-collaborator hash is unchanged, an amendment being only allowed while it is.
+			requestDao.setEDucContentHashes(requestId, replacedContentHash(requestId, envelopeId),
+					requestDao.getEDucNonCollaboratorHash(requestId));
 		}
 
 		voidQuietly(envelopeId);
+	}
+
+	/**
+	 * The content hash the given amendment replaced, or null if it has no record, in which case the reverted-to
+	 * envelope is not claimed to match the request.
+	 */
+	private String replacedContentHash(String requestId, String amendmentId) {
+		for (EDucAmendment amendment : requestDao.getEDucAmendments(requestId)) {
+			if (amendmentId.equals(amendment.getEnvelopeId())) {
+				return amendment.getReplacedContentHash();
+			}
+		}
+		return null;
 	}
 
 	/**

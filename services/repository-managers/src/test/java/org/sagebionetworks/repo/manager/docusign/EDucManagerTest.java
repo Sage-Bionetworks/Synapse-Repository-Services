@@ -1470,6 +1470,7 @@ public class EDucManagerTest {
 		stubCollaborator(302L, "c302@x.org");
 		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend");
 		stubEnvelopeStatus("env-amend", EDucStatusEnum.sent);
+		when(mockRequestDao.getEDucContentHash("req-1")).thenReturn("hash-of-completed");
 
 		// call under test
 		EDucSignatureStatus status = eDucManager.updateRoutedEnvelope(user, "req-1");
@@ -1482,7 +1483,9 @@ public class EDucManagerTest {
 		// recorded before it is sent, so that a sent amendment is never one Synapse has forgotten
 		InOrder order = inOrder(mockRequestDao, mockDocuSignClient, mockEDucQuotaDao);
 		order.verify(mockRequestDao).update(request);
-		order.verify(mockRequestDao).setEDucAmendments("req-1", List.of(amendment("env-amend")));
+		// the completed envelope's hash is kept, so that cancelling the amendment can restore it
+		order.verify(mockRequestDao).setEDucAmendments("req-1",
+				List.of(amendment("env-amend").setReplacedContentHash("hash-of-completed")));
 		order.verify(mockDocuSignClient).sendAmendment("env-amend");
 		order.verify(mockEDucQuotaDao).create(100L, 456L, "env-amend");
 		order.verify(mockRequestDao).setEDucContentHashes("req-1", EDucManager.computeEDucContentHash(request),
@@ -1892,17 +1895,38 @@ public class EDucManagerTest {
 		request.setEDucSignatureEnvelopeIds(envelopes("env-base", "env-amend"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockRequestDao.getEDucNonCollaboratorHash("req-1")).thenReturn("non-collaborator-hash");
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of(
+				amendment("env-other").setReplacedContentHash("hash-of-other"),
+				amendment("env-amend").setReplacedContentHash("hash-of-completed")));
 
 		// call under test
 		eDucManager.cancelSignature(user, "req-1");
 
 		InOrder order = inOrder(mockRequestDao, mockDocuSignClient);
 		order.verify(mockRequestDao).update(request);
-		// the content the completed eDUC was built from is not recorded, so it is not claimed to match the request
-		order.verify(mockRequestDao).setEDucContentHashes("req-1", null, "non-collaborator-hash");
+		// the completed eDUC's own hash comes back, so whether it includes the request's changes is reported truly
+		order.verify(mockRequestDao).setEDucContentHashes("req-1", "hash-of-completed", "non-collaborator-hash");
 		order.verify(mockDocuSignClient).voidEnvelope("env-amend", "Cancelled by user.");
 		assertEquals(List.of("env-base"), request.getEDucSignatureEnvelopeIds());
 		verify(mockDocuSignClient, never()).voidEnvelope(eq("env-base"), any());
+	}
+
+	// Without a record of the amendment, the completed eDUC is not claimed to match the request
+	@Test
+	public void testCancelSignatureWithUnrecordedAmendment() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes("env-base", "env-amend"));
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		when(mockRequestDao.getEDucNonCollaboratorHash("req-1")).thenReturn("non-collaborator-hash");
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+
+		// call under test
+		eDucManager.cancelSignature(user, "req-1");
+
+		verify(mockRequestDao).setEDucContentHashes("req-1", null, "non-collaborator-hash");
+		verify(mockDocuSignClient).voidEnvelope("env-amend", "Cancelled by user.");
+		assertEquals(List.of("env-base"), request.getEDucSignatureEnvelopeIds());
 	}
 
 	// An amendment left unsent is not something routing replaces: the eDUC beneath it has been routed

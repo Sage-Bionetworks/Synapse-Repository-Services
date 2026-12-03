@@ -5,6 +5,10 @@
 			"type": "string",
 			"description": "The amendment's envelope."
 		},
+		"replacedContentHash": {
+			"type": "string",
+			"description": "The request's eDUC content hash when the amendment was routed: that of the completed envelope it was built on, which cancelling the amendment restores."
+		},
 		"struckCollaboratorRoles": {
 			"type": "array",
 			"description": "The collaborator roles whose fields the amendment struck through on the signed document it was built on.",

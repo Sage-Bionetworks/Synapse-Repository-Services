@@ -405,8 +405,9 @@ public class DBORequestDAOImplTest {
 		assertEquals(List.of(), requestDao.getEDucAmendments(created.getId()));
 		String etagBefore = requestDao.get(created.getId()).getEtag();
 		List<EDucAmendment> amendments = List.of(
-				new EDucAmendment().setEnvelopeId("env-2").setStruckCollaboratorRoles(List.of("collaborator_1")),
-				new EDucAmendment().setEnvelopeId("env-3")
+				new EDucAmendment().setEnvelopeId("env-2").setReplacedContentHash("hash-of-env-1")
+						.setStruckCollaboratorRoles(List.of("collaborator_1")),
+				new EDucAmendment().setEnvelopeId("env-3").setReplacedContentHash("hash-of-env-2")
 						.setStruckCollaboratorRoles(List.of("collaborator_2", "collaborator_4")));
 
 		// call under test
