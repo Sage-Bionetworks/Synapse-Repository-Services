@@ -490,8 +490,9 @@ public class DataAccessController {
 	 * <p>
 	 * The preview reflects the request's current content. When the request's eDUC is completed and only its
 	 * collaborators have changed since, the preview is of the amendment an update would route: the signed
-	 * document, with removed collaborators struck through and added ones in free collaborator places (whose
-	 * names appear once they sign). It leaves nothing behind: the document is rendered from an envelope created
+	 * document, with removed collaborators struck through and added ones in free collaborator places. An added
+	 * collaborator's details appear in the preview if the template makes them sender fields, and otherwise only
+	 * once the collaborator signs. It leaves nothing behind: the document is rendered from an envelope created
 	 * for the purpose and discarded afterwards, so previewing neither begins the signature process, nor counts
 	 * against the signature quota, nor affects what is later routed.
 	 *
