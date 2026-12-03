@@ -1,0 +1,11 @@
+{
+	"description": "Internal, persistence only (never part of the REST API): the amendments routed for a request's eDUC, stored as DATA_ACCESS_REQUEST.EDUC_AMENDMENTS. An amendment that has since been cancelled may remain listed; only those whose envelope is still among the request's envelopes apply.",
+	"properties": {
+		"amendments": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendment"
+			}
+		}
+	}
+}

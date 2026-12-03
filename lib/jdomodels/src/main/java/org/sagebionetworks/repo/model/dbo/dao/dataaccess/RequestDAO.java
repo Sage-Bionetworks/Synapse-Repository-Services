@@ -4,8 +4,9 @@ import java.util.List;
 
 import org.sagebionetworks.repo.model.dataaccess.AccessRequestSortField;
 import org.sagebionetworks.repo.model.dataaccess.Request;
-import org.sagebionetworks.repo.model.dataaccess.SortDirection;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
+import org.sagebionetworks.repo.model.dataaccess.SortDirection;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendment;
 import org.sagebionetworks.repo.web.NotFoundException;
 
 public interface RequestDAO {
@@ -66,18 +67,19 @@ public interface RequestDAO {
 	String getAccessRequirementId(String requestId);
 
 	/**
-	 * Set the hash of the eDUC-relevant request content that was last applied to the routed
-	 * signature envelope. This is a server-managed value that is not part of the request DTO, so
-	 * it is not affected by a user editing their request. It is updated only when an envelope is
-	 * routed or corrected.
+	 * Set the hashes of the eDUC-relevant request content that was last applied to the routed
+	 * signature envelope. These are server-managed values that are not part of the request DTO, so
+	 * they are not affected by a user editing their request. They are updated only when an envelope
+	 * is routed, corrected, amended or cancelled.
 	 * <p>
 	 * The request's etag is rotated, so a client holding the previous etag must re-fetch the request
 	 * before updating it.
 	 *
-	 * @param requestId the request whose hash to set
-	 * @param hash the content hash, or null to clear it
+	 * @param requestId the request whose hashes to set
+	 * @param contentHash the hash of all the eDUC-relevant content, or null to clear it
+	 * @param nonCollaboratorHash the hash of that content apart from the collaborators, or null to clear it
 	 */
-	void setEDucContentHash(String requestId, String hash);
+	void setEDucContentHashes(String requestId, String contentHash, String nonCollaboratorHash);
 
 	/**
 	 * @param requestId
@@ -85,6 +87,26 @@ public interface RequestDAO {
 	 *         or null if none has been recorded.
 	 */
 	String getEDucContentHash(String requestId);
+
+	/**
+	 * @param requestId
+	 * @return The hash of the eDUC-relevant request content apart from its collaborators, as last
+	 *         applied to the routed envelope, or null if none has been recorded.
+	 */
+	String getEDucNonCollaboratorHash(String requestId);
+
+	/**
+	 * Record the amendments routed for the request's eDUC, which say which collaborators each one struck through. Like
+	 * the content hashes, this is server-managed, not part of the request DTO, and rotates the request's etag.
+	 *
+	 * @param amendments the amendments, or null or empty to clear them
+	 */
+	void setEDucAmendments(String requestId, List<EDucAmendment> amendments);
+
+	/**
+	 * @return The amendments recorded by {@link #setEDucAmendments(String, List)}, empty if there are none
+	 */
+	List<EDucAmendment> getEDucAmendments(String requestId);
 
 	/**
 	 * Returns requests associated with the given user (as creator, PI, or collaborator).

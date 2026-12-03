@@ -1074,6 +1074,8 @@ public class SqlConstants {
 	public static final String COL_DATA_ACCESS_REQUEST_REQUEST_JSON = 				"REQUEST_JSON";
 	public static final String COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPE_ID =		"EDUC_ENVELOPE_ID";
 	public static final String COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH =		"EDUC_CONTENT_HASH";
+	public static final String COL_DATA_ACCESS_REQUEST_EDUC_NON_COLLABORATOR_HASH =	"EDUC_NON_COLLABORATOR_HASH";
+	public static final String COL_DATA_ACCESS_REQUEST_EDUC_AMENDMENTS =		"EDUC_AMENDMENTS";
 
 	// DataAccessRequestUser
 	public static final String DDL_DATA_ACCESS_REQUEST_USER =					"schema/DataAccessRequestUser-ddl.sql";

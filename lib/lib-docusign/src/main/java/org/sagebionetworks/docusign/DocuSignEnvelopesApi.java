@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.docusign.esign.model.Envelope;
 import com.docusign.esign.model.EnvelopeDefinition;
+import com.docusign.esign.model.EnvelopeDocument;
 import com.docusign.esign.model.EnvelopeSummary;
 import com.docusign.esign.model.Recipients;
 import com.docusign.esign.model.Tabs;
@@ -45,6 +46,12 @@ interface DocuSignEnvelopesApi {
 	TemplateInformation listTemplates(String envelopeId);
 
 	byte[] getDocument(String envelopeId, String documentId);
+
+	/**
+	 * The documents of an envelope as DocuSign lists them, including any it adds itself such as the
+	 * certificate of completion; each one's type says which.
+	 */
+	List<EnvelopeDocument> listDocuments(String envelopeId);
 
 	/**
 	 * Update existing recipients (and their tabs) on an envelope.

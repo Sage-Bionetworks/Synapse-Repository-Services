@@ -44,7 +44,10 @@ import org.sagebionetworks.repo.model.dataaccess.PrincipalInvestigator;
 import org.sagebionetworks.repo.model.dataaccess.Request;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionState;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendment;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendments;
 import org.sagebionetworks.repo.model.dbo.DBOBasicDao;
+import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.transactions.MandatoryWriteTransaction;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -88,12 +91,6 @@ public class DBORequestDAOImpl implements RequestDAO {
 			+ " FROM " + TABLE_DATA_ACCESS_REQUEST
 			+ " WHERE " + COL_DATA_ACCESS_REQUEST_ID + " = ?";
 
-	// The etag is rotated with the hash so the row is seen to have changed: migration between stacks
-	// detects changed rows by etag alone, so a hash written without a new etag would never migrate.
-	public static final String SQL_SET_CONTENT_HASH = "UPDATE " + TABLE_DATA_ACCESS_REQUEST
-			+ " SET " + COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH + " = ?"
-			+ ", " + COL_DATA_ACCESS_REQUEST_ETAG + " = UUID()"
-			+ " WHERE " + COL_DATA_ACCESS_REQUEST_ID + " = ?";
 
 	public static final String SQL_GET_FOR_UPDATE = SQL_GET_BY_ID + " FOR UPDATE";
 
@@ -165,10 +162,12 @@ public class DBORequestDAOImpl implements RequestDAO {
 	public RequestInterface update(RequestInterface toUpdate) throws NotFoundException {
 		DBORequest dbo = RequestUtils.toDbo(toUpdate);
 		dbo.setEtag(UUID.randomUUID().toString());
-		// The content hash is server-managed and not carried on the request DTO. Preserve the
-		// existing value so a routine request edit does not clear it; only routing/correcting an
-		// envelope changes the hash (via setEDucContentHash).
+		// The content hashes are server-managed and not carried on the request DTO. Preserve the
+		// existing values so a routine request edit does not clear them; only routing, correcting or
+		// cancelling an envelope changes them (via setEDucContentHashes).
 		dbo.setEDucContentHash(getEDucContentHash(toUpdate.getId()));
+		dbo.setEDucNonCollaboratorHash(getEDucNonCollaboratorHash(toUpdate.getId()));
+		dbo.setEDucAmendmentsJson(getEDucAmendmentsJson(toUpdate.getId()));
 		basicDao.update(dbo);
 		populateRequestUsers(toUpdate);
 		return getUserOwnCurrentRequest(toUpdate.getAccessRequirementId(), toUpdate.getCreatedBy());
@@ -213,14 +212,57 @@ public class DBORequestDAOImpl implements RequestDAO {
 
 	@WriteTransaction
 	@Override
-	public void setEDucContentHash(String requestId, String hash) {
-		jdbcTemplate.update(SQL_SET_CONTENT_HASH, hash, requestId);
+	public void setEDucContentHashes(String requestId, String contentHash, String nonCollaboratorHash) {
+		// The etag is rotated with the hashes so the row is seen to have changed: migration between stacks
+		// detects changed rows by etag alone, so a hash written without a new etag would never migrate.
+		jdbcTemplate.update("UPDATE DATA_ACCESS_REQUEST SET EDUC_CONTENT_HASH = ?, EDUC_NON_COLLABORATOR_HASH = ?,"
+				+ " ETAG = UUID() WHERE ID = ?", contentHash, nonCollaboratorHash, requestId);
 	}
 
 	@Override
 	public String getEDucContentHash(String requestId) {
 		try {
 			return jdbcTemplate.queryForObject(SQL_GET_CONTENT_HASH, String.class, requestId);
+		} catch (EmptyResultDataAccessException e) {
+			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, requestId));
+		}
+	}
+
+	@Override
+	public String getEDucNonCollaboratorHash(String requestId) {
+		try {
+			return jdbcTemplate.queryForObject("SELECT EDUC_NON_COLLABORATOR_HASH FROM DATA_ACCESS_REQUEST WHERE ID = ?",
+					String.class, requestId);
+		} catch (EmptyResultDataAccessException e) {
+			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, requestId));
+		}
+	}
+
+	@WriteTransaction
+	@Override
+	public void setEDucAmendments(String requestId, List<EDucAmendment> amendments) {
+		String json = amendments == null || amendments.isEmpty() ? null
+				: JDOSecondaryPropertyUtils.createJSONFromObject(new EDucAmendments().setAmendments(amendments));
+		// The etag is rotated for the same reason as with the content hashes: so that the change migrates
+		jdbcTemplate.update("UPDATE DATA_ACCESS_REQUEST SET EDUC_AMENDMENTS = ?, ETAG = UUID() WHERE ID = ?", json,
+				requestId);
+	}
+
+	@Override
+	public List<EDucAmendment> getEDucAmendments(String requestId) {
+		String json = getEDucAmendmentsJson(requestId);
+		if (json == null) {
+			return List.of();
+		}
+		List<EDucAmendment> amendments = JDOSecondaryPropertyUtils.createObjectFromJSON(EDucAmendments.class, json)
+				.getAmendments();
+		return amendments == null ? List.of() : amendments;
+	}
+
+	private String getEDucAmendmentsJson(String requestId) {
+		try {
+			return jdbcTemplate.queryForObject("SELECT EDUC_AMENDMENTS FROM DATA_ACCESS_REQUEST WHERE ID = ?",
+					String.class, requestId);
 		} catch (EmptyResultDataAccessException e) {
 			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, requestId));
 		}

@@ -1,0 +1,16 @@
+{
+	"description": "Internal, persistence only (never part of the REST API): an eDUC amendment, a signature envelope built on the signed document of a completed one in order to change its collaborators.",
+	"properties": {
+		"envelopeId": {
+			"type": "string",
+			"description": "The amendment's envelope."
+		},
+		"struckCollaboratorRoles": {
+			"type": "array",
+			"description": "The collaborator roles whose fields the amendment struck through on the signed document it was built on.",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -24,6 +25,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,8 +62,10 @@ import org.sagebionetworks.repo.model.dataaccess.AccessorChange;
 import org.sagebionetworks.repo.model.dataaccess.PrincipalInvestigator;
 import org.sagebionetworks.repo.model.dataaccess.Request;
 import org.sagebionetworks.repo.model.dataaccess.SigningOfficial;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendment;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.EDucQuotaDao;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestDAO;
+import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestUtils;
 import org.sagebionetworks.repo.model.educ.EDucTemplate;
 import org.sagebionetworks.repo.model.educ.EDucTemplateListRequest;
 import org.sagebionetworks.repo.model.educ.EDucTemplatePage;
@@ -103,6 +107,12 @@ public class EDucManagerTest {
 
 	// Mid-July 2026 in epoch ms
 	private static final long JULY_15_2026_MS = 1784188800000L;
+
+
+	// A mutable stack of envelope ids, oldest first, as a request read from the database carries
+	private static List<String> envelopes(String... envelopeIds) {
+		return new ArrayList<>(List.of(envelopeIds));
+	}
 
 	@BeforeEach
 	public void before() {
@@ -294,7 +304,7 @@ public class EDucManagerTest {
 		assertEquals(Long.valueOf(9), result.getRemaining());
 
 		verify(mockEDucQuotaDao).create(eq(100L), anyLong(), eq("env-xyz"));
-		verify(mockRequestDao).setEDucContentHash("req-1", EDucManager.computeEDucContentHash(request));
+		verify(mockRequestDao).setEDucContentHashes("req-1", EDucManager.computeEDucContentHash(request), EDucManager.computeNonCollaboratorHash(request));
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<Map<String, RecipientInfo>> recipientsCaptor = ArgumentCaptor.forClass(Map.class);
@@ -411,7 +421,7 @@ public class EDucManagerTest {
 	@Test
 	public void testRouteForSignatureWithPersistedDraft() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("stale-env");
+		request.setEDucSignatureEnvelopeIds(envelopes("stale-env"));
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		// a draft envelope has not gone out for signature, so routing is still allowed to proceed
@@ -429,7 +439,7 @@ public class EDucManagerTest {
 
 		verify(mockDocuSignClient).sendEnvelope("fresh-env");
 		verify(mockDocuSignClient, never()).sendEnvelope("stale-env");
-		assertEquals("fresh-env", request.getEDucSignatureEnvelopeId());
+		assertEquals("fresh-env", RequestUtils.currentEnvelopeId(request));
 		verify(mockEDucQuotaDao).create(100L, 456L, "fresh-env");
 		assertEquals(Long.valueOf(10), result.getQuota());
 		assertEquals(Long.valueOf(9), result.getRemaining());
@@ -440,7 +450,7 @@ public class EDucManagerTest {
 		// Routing a second time would re-send the envelope without rebuilding the request's content,
 		// so any accessor added or removed since it was routed would silently not be included.
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.sent);
@@ -456,13 +466,13 @@ public class EDucManagerTest {
 		verifyNoInteractions(mockEDucQuotaDao);
 		verify(mockClock, never()).currentTimeMillis();
 		// and the request is not recorded as having been applied to the envelope
-		verify(mockRequestDao, never()).setEDucContentHash(any(), any());
+		verify(mockRequestDao, never()).setEDucContentHashes(any(), any(), any());
 	}
 
 	@Test
 	public void testRouteForSignatureWithDeliveredEnvelope() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.delivered);
@@ -479,10 +489,9 @@ public class EDucManagerTest {
 
 	@Test
 	public void testRouteForSignatureWithCompletedEnvelope() {
-		// A terminal envelope cannot be corrected either, so the caller is given that reason rather
-		// than being pointed at an update that would refuse them in turn.
+		// A completed envelope can be amended, so the caller is pointed at the update
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.completed);
@@ -492,7 +501,7 @@ public class EDucManagerTest {
 				() -> eDucManager.routeForSignature(user, "req-1"));
 
 		assertEquals("This eDUC has already been routed for signature."
-				+ " The eDUC cannot be updated because it has already been completed.", ex.getMessage());
+				+ " Update the routed eDUC to apply changes to it.", ex.getMessage());
 		verify(mockDocuSignClient, never()).sendEnvelope(any());
 		verifyNoInteractions(mockEDucQuotaDao);
 	}
@@ -500,7 +509,7 @@ public class EDucManagerTest {
 	@Test
 	public void testRouteForSignatureWithVoidedEnvelope() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.voided);
@@ -519,7 +528,7 @@ public class EDucManagerTest {
 	public void testRouteForSignatureWithAlreadySentEnvelopeAndAdminUser() {
 		// An administrator routes on the creator's behalf and is held to the same rule
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		UserInfo admin = new UserInfo(true, 999L, DEFAULT_REALM_ID);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.sent);
@@ -972,7 +981,7 @@ public class EDucManagerTest {
 	public void testGetSignatureStatusSuccess() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		EDucSignerStatus signer1Status = new EDucSignerStatus();
@@ -1020,7 +1029,7 @@ public class EDucManagerTest {
 	public void testGetSignatureStatusWithPIEmailDifferentCase() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		EDucSignerStatus signerStatus = new EDucSignerStatus();
@@ -1047,7 +1056,7 @@ public class EDucManagerTest {
 	public void testGetSignatureStatusWithUnappliedChanges() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		EDucSignatureStatus envelopeStatus = new EDucSignatureStatus();
@@ -1068,7 +1077,7 @@ public class EDucManagerTest {
 	public void testGetSignatureStatusWithNoStoredHash() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		EDucSignatureStatus envelopeStatus = new EDucSignatureStatus();
@@ -1088,7 +1097,7 @@ public class EDucManagerTest {
 	@Test
 	public void testGetSignatureStatusWithUnauthorizedUser() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1103,7 +1112,7 @@ public class EDucManagerTest {
 	public void testGetSignatureStatusWithNoEnvelope() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1167,7 +1176,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeKeepsRolesWhenAnEarlierAccessorIsRemoved() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		// 301 is no longer an accessor; the creator (100) and 302 remain
 		request.setAccessorChanges(List.of(accessorChange("302", AccessType.RENEW_ACCESS)));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
@@ -1204,7 +1213,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeRetiresRoleOfCompletedSignerWhoIsNoLongerAnAccessor() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		// 301 is dropped and 304 is added
 		request.setAccessorChanges(List.of(accessorChange("302", AccessType.RENEW_ACCESS),
 				accessorChange("304", AccessType.GAIN_ACCESS)));
@@ -1242,7 +1251,7 @@ public class EDucManagerTest {
 		// first nor a last name falls back to their Synapse user name, as they do when first routed
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		request.setAccessorChanges(List.of(accessorChange("302", AccessType.GAIN_ACCESS)));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
@@ -1269,7 +1278,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeReusesRoleOfUnrecognizedPendingRecipient() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		request.setAccessorChanges(List.of(accessorChange("302", AccessType.RENEW_ACCESS)));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
@@ -1297,7 +1306,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeSuccess() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
 		stubEnvelopeStatus("env-123", EDucStatusEnum.sent);
@@ -1312,7 +1321,7 @@ public class EDucManagerTest {
 		assertEquals(new RecipientInfo("so@university.edu", "Jane Admin"),
 				corrected.get("signing_official"));
 
-		verify(mockRequestDao).setEDucContentHash("req-1", EDucManager.computeEDucContentHash(request));
+		verify(mockRequestDao).setEDucContentHashes("req-1", EDucManager.computeEDucContentHash(request), EDucManager.computeNonCollaboratorHash(request));
 		// no new envelope is created, so there is no quota impact
 		verify(mockEDucQuotaDao, never()).create(anyLong(), anyLong(), any());
 	}
@@ -1321,7 +1330,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeWithDelivered() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
 		stubEnvelopeStatus("env-123", EDucStatusEnum.delivered);
@@ -1336,7 +1345,7 @@ public class EDucManagerTest {
 	@Test
 	public void testUpdateRoutedEnvelopeWithAdminUser() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
 		stubEnvelopeStatus("env-123", EDucStatusEnum.sent);
@@ -1351,7 +1360,7 @@ public class EDucManagerTest {
 	@Test
 	public void testUpdateRoutedEnvelopeWithUnauthorizedUser() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1366,7 +1375,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeWithNoEnvelope() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1381,7 +1390,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeWithDraftStatus() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.draft);
 
@@ -1391,30 +1400,552 @@ public class EDucManagerTest {
 
 		assertEquals("This request has not been routed for signature.", ex.getMessage());
 		verify(mockDocuSignClient, never()).correctEnvelope(any(), any(), any());
-		verify(mockRequestDao, never()).setEDucContentHash(any(), any());
+		verify(mockRequestDao, never()).setEDucContentHashes(any(), any(), any());
+	}
+
+	// --- amending a completed eDUC ---
+	// The request built by buildValidRequest() has the collaborators 100 (its creator), 301 and 302.
+
+	/**
+	 * A request whose eDUC is completed: the last of the given envelopes is completed, the request's content apart
+	 * from its collaborators is what it was routed with, and its access requirement supports an eDUC.
+	 */
+	private Request stubCompletedEDuc(String... envelopeIds) {
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes(envelopeIds));
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		stubEnvelopeStatus(envelopeIds[envelopeIds.length - 1], EDucStatusEnum.completed);
+		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
+		when(mockRequestDao.getEDucNonCollaboratorHash("req-1"))
+				.thenReturn(EDucManager.computeNonCollaboratorHash(request));
+		return request;
+	}
+
+	private static EnvelopeRecipient signed(String roleName, String email) {
+		return new EnvelopeRecipient(roleName, email, true);
+	}
+
+	private void stubSigners(String envelopeId, EnvelopeRecipient... signers) {
+		when(mockDocuSignClient.getRecipients(envelopeId)).thenReturn(List.of(signers));
+	}
+
+	private void stubTemplateCollaboratorRoles(String envelopeId, int count) {
+		List<String> roles = new ArrayList<>();
+		for (int i = 1; i <= count; i++) {
+			roles.add("collaborator_" + i);
+		}
+		when(mockDocuSignClient.getTemplateCollaboratorRoles(envelopeId)).thenReturn(roles);
+	}
+
+	private void stubQuota(long monthlyCount) {
+		when(mockClock.currentTimeMillis()).thenReturn(JULY_15_2026_MS);
+		when(mockEDucQuotaDao.getCount(eq(100L), eq(456L), anyLong(), anyLong())).thenReturn(monthlyCount);
+	}
+
+	private void stubGlobalQuota() {
+		when(mockEDucQuotaDao.getGlobalCount(anyLong(), anyLong())).thenReturn(0L);
+	}
+
+	// The values filled in for a collaborator stubbed by stubCollaborator(userId, ...), in the given role
+	private static Map<RoleLabelKey, String> collaboratorValues(String role, long userId) {
+		return Map.of(new RoleLabelKey(role, role + "_user_name"), "user" + userId,
+				new RoleLabelKey(role, role + "_name"), "First" + userId + " Last" + userId);
+	}
+
+	private static EDucAmendment amendment(String envelopeId, String... struckRoles) {
+		return new EDucAmendment().setEnvelopeId(envelopeId).setStruckCollaboratorRoles(List.of(struckRoles));
 	}
 
 	@Test
-	public void testUpdateRoutedEnvelopeWithCompletedStatus() {
+	public void testUpdateRoutedEnvelopeWithCollaboratorAdded() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
-		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
-		when(mockRequestDao.get("req-1")).thenReturn(request);
-		stubEnvelopeStatus("env-123", EDucStatusEnum.completed);
+		Request request = stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(3L);
+		stubGlobalQuota();
+		stubCollaborator(302L, "c302@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend");
+		stubEnvelopeStatus("env-amend", EDucStatusEnum.sent);
 
 		// call under test
-		IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-				() -> eDucManager.updateRoutedEnvelope(user, "req-1"));
+		EDucSignatureStatus status = eDucManager.updateRoutedEnvelope(user, "req-1");
 
-		assertEquals("The eDUC cannot be updated because it has already been completed.", ex.getMessage());
+		assertEquals(EDucStatusEnum.sent, status.getDucStatus());
+		// 302 takes the first collaborator role not used on the completed document, and is the only signer
+		verify(mockDocuSignClient).createAmendment("env-base",
+				Map.of("collaborator_3", new RecipientInfo("c302@x.org", "First302 Last302")),
+				collaboratorValues("collaborator_3", 302L), Set.of(), null);
+		// recorded before it is sent, so that a sent amendment is never one Synapse has forgotten
+		InOrder order = inOrder(mockRequestDao, mockDocuSignClient, mockEDucQuotaDao);
+		order.verify(mockRequestDao).update(request);
+		order.verify(mockRequestDao).setEDucAmendments("req-1", List.of(amendment("env-amend")));
+		order.verify(mockDocuSignClient).sendAmendment("env-amend");
+		order.verify(mockEDucQuotaDao).create(100L, 456L, "env-amend");
+		order.verify(mockRequestDao).setEDucContentHashes("req-1", EDucManager.computeEDucContentHash(request),
+				EDucManager.computeNonCollaboratorHash(request));
+		assertEquals(List.of("env-base", "env-amend"), request.getEDucSignatureEnvelopeIds());
 		verify(mockDocuSignClient, never()).correctEnvelope(any(), any(), any());
+		verify(mockDocuSignClient, never()).discardEnvelope(any());
+	}
+
+	@Test
+	public void testUpdateRoutedEnvelopeWithCollaboratorRemovedAndAdded() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"),
+				signed("collaborator_3", "c399@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		stubEmailResolvesToUser("c399@x.org", 399L);
+		// An amendment since cancelled: its strike-through is not on the completed document, so collaborator_2 stands
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of(amendment("env-cancelled", "collaborator_2")));
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(0L);
+		stubGlobalQuota();
+		stubCollaborator(302L, "c302@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend");
+		stubEnvelopeStatus("env-amend", EDucStatusEnum.sent);
+
+		// call under test
+		eDucManager.updateRoutedEnvelope(user, "req-1");
+
+		// 399 is no longer a collaborator, and the role they signed in is not given to 302
+		verify(mockDocuSignClient).createAmendment("env-base",
+				Map.of("collaborator_4", new RecipientInfo("c302@x.org", "First302 Last302")),
+				collaboratorValues("collaborator_4", 302L), Set.of("collaborator_3"), null);
+		// the cancelled amendment's record is dropped
+		verify(mockRequestDao).setEDucAmendments("req-1", List.of(amendment("env-amend", "collaborator_3")));
+		assertEquals(List.of("env-base", "env-amend"), request.getEDucSignatureEnvelopeIds());
+	}
+
+	// Nobody is added, so there is no one to sign: the requester is copied, which completes the amendment at once
+	@Test
+	public void testUpdateRoutedEnvelopeWithCollaboratorRemovedOnly() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"),
+				signed("collaborator_3", "c302@x.org"), signed("collaborator_4", "c399@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		stubEmailResolvesToUser("c302@x.org", 302L);
+		stubEmailResolvesToUser("c399@x.org", 399L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(0L);
+		stubGlobalQuota();
+		stubCollaborator(100L, "requester@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend");
+		stubEnvelopeStatus("env-amend", EDucStatusEnum.completed);
+
+		// call under test
+		EDucSignatureStatus status = eDucManager.updateRoutedEnvelope(user, "req-1");
+
+		assertEquals(EDucStatusEnum.completed, status.getDucStatus());
+		verify(mockDocuSignClient).createAmendment("env-base", Map.of(), Map.of(), Set.of("collaborator_4"),
+				new RecipientInfo("requester@x.org", "First100 Last100"));
+		verify(mockDocuSignClient).sendAmendment("env-amend");
+		verify(mockEDucQuotaDao).create(100L, 456L, "env-amend");
+		assertEquals(List.of("env-base", "env-amend"), request.getEDucSignatureEnvelopeIds());
+	}
+
+	// A signer whose address no longer belongs to any user cannot be shown to still be a collaborator
+	@Test
+	public void testUpdateRoutedEnvelopeWithUnresolvableSigner() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "old-address@x.org"),
+				signed("collaborator_3", "c302@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c302@x.org", 302L);
+		when(mockPrincipalAliasDao.findPrincipalWithAlias("old-address@x.org", AliasType.USER_EMAIL)).thenReturn(null);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(0L);
+		stubGlobalQuota();
+		stubCollaborator(301L, "c301@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend");
+		stubEnvelopeStatus("env-amend", EDucStatusEnum.sent);
+
+		// call under test
+		eDucManager.updateRoutedEnvelope(user, "req-1");
+
+		// struck through, and 301 asked to sign again under their current address
+		verify(mockDocuSignClient).createAmendment("env-base",
+				Map.of("collaborator_4", new RecipientInfo("c301@x.org", "First301 Last301")),
+				collaboratorValues("collaborator_4", 301L), Set.of("collaborator_2"), null);
+	}
+
+	// The eDUC shows the person rather than the kind of access they asked for
+	@Test
+	public void testUpdateRoutedEnvelopeWithOnlyAccessTypeChanged() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base");
+		request.setAccessorChanges(List.of(accessorChange("301", AccessType.RENEW_ACCESS),
+				accessorChange("302", AccessType.GAIN_ACCESS)));
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"),
+				signed("collaborator_3", "c302@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		stubEmailResolvesToUser("c302@x.org", 302L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals(EDucManager.NOTHING_TO_AMEND, message);
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+		verify(mockRequestDao, never()).update(any());
+		verifyNoInteractions(mockEDucQuotaDao);
+	}
+
+	// A collaborator struck through by an earlier amendment is not struck through again
+	@Test
+	public void testUpdateRoutedEnvelopeWithEarlierAmendmentAndNothingChanged() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base", "env-amend-1");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"),
+				signed("collaborator_3", "c399@x.org"));
+		stubSigners("env-amend-1", signed("collaborator_4", "c302@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		stubEmailResolvesToUser("c399@x.org", 399L);
+		stubEmailResolvesToUser("c302@x.org", 302L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of(amendment("env-amend-1", "collaborator_3")));
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals(EDucManager.NOTHING_TO_AMEND, message);
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+	}
+
+	// Each amendment goes on top of the last, and the roles used on any of them stay taken
+	@Test
+	public void testUpdateRoutedEnvelopeWithEarlierAmendment() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base", "env-amend-1");
+		// 302 was added by the first amendment, and is now removed again; 301 was struck through by it and returns
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubSigners("env-amend-1", signed("collaborator_3", "c302@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		stubEmailResolvesToUser("c302@x.org", 302L);
+		request.setAccessorChanges(List.of(accessorChange("301", AccessType.GAIN_ACCESS)));
+		when(mockRequestDao.getEDucNonCollaboratorHash("req-1"))
+				.thenReturn(EDucManager.computeNonCollaboratorHash(request));
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of(amendment("env-amend-1", "collaborator_2")));
+		stubTemplateCollaboratorRoles("env-amend-1", 4);
+		stubQuota(0L);
+		stubGlobalQuota();
+		stubCollaborator(301L, "c301@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend-2");
+		stubEnvelopeStatus("env-amend-2", EDucStatusEnum.sent);
+
+		// call under test
+		eDucManager.updateRoutedEnvelope(user, "req-1");
+
+		verify(mockDocuSignClient).createAmendment("env-amend-1",
+				Map.of("collaborator_4", new RecipientInfo("c301@x.org", "First301 Last301")),
+				collaboratorValues("collaborator_4", 301L), Set.of("collaborator_3"), null);
+		verify(mockRequestDao).setEDucAmendments("req-1",
+				List.of(amendment("env-amend-1", "collaborator_2"), amendment("env-amend-2", "collaborator_3")));
+		assertEquals(List.of("env-base", "env-amend-1", "env-amend-2"), request.getEDucSignatureEnvelopeIds());
+	}
+
+	@Test
+	public void testUpdateRoutedEnvelopeWithCompletedAndMoreThanCollaboratorsChanged() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base");
+		request.setInstitution("A different institution");
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals(EDucManager.MORE_THAN_COLLABORATORS_CHANGED, message);
+		verify(mockDocuSignClient, never()).getRecipients(any());
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+		verify(mockRequestDao, never()).update(any());
+	}
+
+	@Test
+	public void testUpdateRoutedEnvelopeWithCompletedAndNoNonCollaboratorHash() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base");
+		when(mockRequestDao.getEDucNonCollaboratorHash("req-1")).thenReturn(null);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals(EDucManager.NOT_AMENDABLE, message);
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	public void testUpdateRoutedEnvelopeWithCompletedAndInvalidRequest() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes("env-base"));
+		request.setSigningOfficial(null);
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		stubEnvelopeStatus("env-base", EDucStatusEnum.completed);
+		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals("signingOfficial is required.", message);
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	public void testUpdateRoutedEnvelopeWithTooFewFreeCollaboratorRoles() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 2);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals("The eDUC has room for 0 more collaborator(s), but 1 have been added.", message);
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+		verifyNoInteractions(mockEDucQuotaDao);
+	}
+
+	@Test
+	public void testUpdateRoutedEnvelopeWithAmendmentAndQuotaExceeded() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(EDucManager.MAX_ENVELOPES_PER_MONTH);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals("User has exceeded their eDUC routing quota for the requested access requirement.", message);
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+		verify(mockEDucQuotaDao, never()).create(any(), any(), any());
+	}
+
+	// An amendment's strike-throughs are drawn into its document, which correcting its recipients could not redraw
+	@Test
+	public void testUpdateRoutedEnvelopeWithAmendmentOutForSignature() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes("env-base", "env-amend"));
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		stubEnvelopeStatus("env-amend", EDucStatusEnum.delivered);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.updateRoutedEnvelope(user, "req-1");
+		}).getMessage();
+
+		assertEquals(EDucManager.AMENDMENT_IN_FLIGHT, message);
+		verify(mockDocuSignClient, never()).correctEnvelope(any(), any(), any());
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+	}
+
+	// An amendment whose send failed is left in draft on top, and is replaced by the next update
+	@Test
+	public void testUpdateRoutedEnvelopeWithUnsentAmendment() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes("env-base", "env-draft"));
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		stubEnvelopeStatus("env-draft", EDucStatusEnum.draft);
+		stubEnvelopeStatus("env-base", EDucStatusEnum.completed);
+		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
+		when(mockRequestDao.getEDucNonCollaboratorHash("req-1"))
+				.thenReturn(EDucManager.computeNonCollaboratorHash(request));
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of(amendment("env-draft")));
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(0L);
+		stubGlobalQuota();
+		stubCollaborator(302L, "c302@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-amend");
+		stubEnvelopeStatus("env-amend", EDucStatusEnum.sent);
+
+		// call under test
+		eDucManager.updateRoutedEnvelope(user, "req-1");
+
+		verify(mockDocuSignClient).discardEnvelope("env-draft");
+		verify(mockDocuSignClient).createAmendment(eq("env-base"), any(), any(), eq(Set.of()), eq(null));
+		verify(mockRequestDao).setEDucAmendments("req-1", List.of(amendment("env-amend")));
+		assertEquals(List.of("env-base", "env-amend"), request.getEDucSignatureEnvelopeIds());
+	}
+
+	@Test
+	public void testCanUpdateRoutedEnvelopePrecheckWithAmendableEDuc() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(0L);
+		stubGlobalQuota();
+		stubCollaborator(302L, "c302@x.org");
+
+		// call under test
+		assertTrue(eDucManager.canUpdateRoutedEnvelopePrecheck(user, "req-1"));
+
+		verify(mockDocuSignClient, never()).createAmendment(any(), any(), any(), any(), any());
+		verify(mockRequestDao, never()).update(any());
+	}
+
+	@Test
+	public void testCanUpdateRoutedEnvelopePrecheckWithCompletedAndMoreThanCollaboratorsChanged() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base");
+		request.getSigningOfficial().setName("Someone Else");
+
+		// call under test
+		assertFalse(eDucManager.canUpdateRoutedEnvelopePrecheck(user, "req-1"));
+	}
+
+	@Test
+	public void testCanUpdateRoutedEnvelopePrecheckWithAmendmentAndQuotaExceeded() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubQuota(EDucManager.MAX_ENVELOPES_PER_MONTH);
+
+		// call under test
+		assertFalse(eDucManager.canUpdateRoutedEnvelopePrecheck(user, "req-1"));
+	}
+
+	// A preview of an amendment renders it and throws it away, costing no quota
+	@Test
+	public void testPreviewEDucWithAmendableEDuc() throws Exception {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = stubCompletedEDuc("env-base");
+		stubSigners("env-base", signed("collaborator_1", "c100@x.org"), signed("collaborator_2", "c301@x.org"),
+				signed("collaborator_3", "c399@x.org"));
+		stubEmailResolvesToUser("c100@x.org", 100L);
+		stubEmailResolvesToUser("c301@x.org", 301L);
+		stubEmailResolvesToUser("c399@x.org", 399L);
+		when(mockRequestDao.getEDucAmendments("req-1")).thenReturn(List.of());
+		stubTemplateCollaboratorRoles("env-base", 4);
+		stubCollaborator(302L, "c302@x.org");
+		when(mockDocuSignClient.createAmendment(any(), any(), any(), any(), any())).thenReturn("env-preview");
+		when(mockDocuSignClient.getDocument("env-preview")).thenReturn(new byte[] { 7, 8 });
+		S3FileHandle fileHandle = new S3FileHandle();
+		fileHandle.setId("fh-preview");
+		when(mockFileHandleManager.createFileFromByteArray(any(), any(), any(), any(), any(), any()))
+				.thenReturn(fileHandle);
+
+		// call under test
+		EDucFileHandleId result = eDucManager.previewEDuc(user, "req-1");
+
+		assertEquals("fh-preview", result.getFileHandleId());
+		verify(mockDocuSignClient).createAmendment("env-base",
+				Map.of("collaborator_4", new RecipientInfo("c302@x.org", "First302 Last302")),
+				collaboratorValues("collaborator_4", 302L), Set.of("collaborator_3"), null);
+		verify(mockDocuSignClient).discardEnvelope("env-preview");
+		verify(mockDocuSignClient, never()).createEnvelope(any(), any(), any());
+		verify(mockDocuSignClient, never()).sendAmendment(any());
+		verify(mockRequestDao, never()).update(any());
+		verify(mockRequestDao, never()).setEDucAmendments(any(), any());
+		verifyNoInteractions(mockEDucQuotaDao);
+		assertEquals(List.of("env-base"), request.getEDucSignatureEnvelopeIds());
+	}
+
+	// Cancelling an amendment reverts to the completed eDUC it amended
+	@Test
+	public void testCancelSignatureWithAmendment() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes("env-base", "env-amend"));
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		when(mockRequestDao.getEDucNonCollaboratorHash("req-1")).thenReturn("non-collaborator-hash");
+
+		// call under test
+		eDucManager.cancelSignature(user, "req-1");
+
+		InOrder order = inOrder(mockRequestDao, mockDocuSignClient);
+		order.verify(mockRequestDao).update(request);
+		// the content the completed eDUC was built from is not recorded, so it is not claimed to match the request
+		order.verify(mockRequestDao).setEDucContentHashes("req-1", null, "non-collaborator-hash");
+		order.verify(mockDocuSignClient).voidEnvelope("env-amend", "Cancelled by user.");
+		assertEquals(List.of("env-base"), request.getEDucSignatureEnvelopeIds());
+		verify(mockDocuSignClient, never()).voidEnvelope(eq("env-base"), any());
+	}
+
+	// An amendment left unsent is not something routing replaces: the eDUC beneath it has been routed
+	@Test
+	public void testRouteForSignatureWithUnsentAmendment() {
+		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
+		Request request = buildValidRequest();
+		request.setEDucSignatureEnvelopeIds(envelopes("env-base", "env-draft"));
+		when(mockRequestDao.get("req-1")).thenReturn(request);
+		stubEnvelopeStatus("env-draft", EDucStatusEnum.draft);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			eDucManager.routeForSignature(user, "req-1");
+		}).getMessage();
+
+		assertEquals("This eDUC has already been routed for signature. Update the routed eDUC to apply changes to it.",
+				message);
+		verify(mockDocuSignClient, never()).createEnvelope(any(), any(), any());
+		verifyNoInteractions(mockEDucQuotaDao);
+	}
+
+	@Test
+	public void testComputeNonCollaboratorHash() {
+		Request request = buildValidRequest();
+		String hash = EDucManager.computeNonCollaboratorHash(request);
+
+		// collaborators are not part of it
+		request.setAccessorChanges(List.of(accessorChange("999", AccessType.GAIN_ACCESS)));
+		assertEquals(hash, EDucManager.computeNonCollaboratorHash(request));
+		assertEquals(64, hash.length());
+
+		// everything else the eDUC shows is
+		request.getPrincipalInvestigator().setInstitutionalEmail("pi@elsewhere.edu");
+		assertNotEquals(hash, EDucManager.computeNonCollaboratorHash(request));
+		assertNotEquals(EDucManager.computeEDucContentHash(request), EDucManager.computeNonCollaboratorHash(request));
 	}
 
 	@Test
 	public void testUpdateRoutedEnvelopeWithDeclinedStatus() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.declined);
 
@@ -1430,7 +1961,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeWithVoidedStatus() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.voided);
 
@@ -1446,7 +1977,7 @@ public class EDucManagerTest {
 	public void testUpdateRoutedEnvelopeWithCorrectStatus() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.correct);
 
@@ -1462,7 +1993,7 @@ public class EDucManagerTest {
 	public void testCanUpdateRoutedEnvelopePrecheckWithSent() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.sent);
 
@@ -1474,7 +2005,7 @@ public class EDucManagerTest {
 	public void testCanUpdateRoutedEnvelopePrecheckWithDelivered() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.delivered);
 
@@ -1486,7 +2017,7 @@ public class EDucManagerTest {
 	public void testCanUpdateRoutedEnvelopePrecheckWithNoEnvelope() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1498,7 +2029,7 @@ public class EDucManagerTest {
 	public void testCanUpdateRoutedEnvelopePrecheckWithDraft() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.draft);
 
@@ -1510,7 +2041,7 @@ public class EDucManagerTest {
 	public void testCanUpdateRoutedEnvelopePrecheckWithCompleted() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		stubEnvelopeStatus("env-123", EDucStatusEnum.completed);
 
@@ -1521,7 +2052,7 @@ public class EDucManagerTest {
 	@Test
 	public void testCanUpdateRoutedEnvelopePrecheckWithUnauthorizedUser() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-123");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-123"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1568,7 +2099,7 @@ public class EDucManagerTest {
 	public void testCancelSignatureSuccess() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-cancel");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-cancel"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockRequestDao.update(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -1577,7 +2108,7 @@ public class EDucManagerTest {
 
 		verify(mockDocuSignClient).voidEnvelope("env-cancel", "Cancelled by user.");
 		verify(mockRequestDao).update(request);
-		assertNull(request.getEDucSignatureEnvelopeId());
+		assertNull(RequestUtils.currentEnvelopeId(request));
 		// Releasing the request comes first, so that a refusal or an outage at DocuSign cannot leave the
 		// requester unable to abandon the envelope.
 		InOrder order = inOrder(mockRequestDao, mockDocuSignClient);
@@ -1592,7 +2123,7 @@ public class EDucManagerTest {
 	public void testCancelSignatureWithEnvelopeThatCannotBeVoided() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-cancel");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-cancel"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockRequestDao.update(any())).thenAnswer(i -> i.getArgument(0));
 		doThrow(new IllegalStateException(
@@ -1605,13 +2136,13 @@ public class EDucManagerTest {
 		// The request is released either way, which is what lets it be routed again or fall back to a DUC
 		// attached by hand.
 		verify(mockRequestDao).update(request);
-		assertNull(request.getEDucSignatureEnvelopeId());
+		assertNull(RequestUtils.currentEnvelopeId(request));
 	}
 
 	@Test
 	public void testCancelSignatureWithUnauthorizedUser() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-cancel");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-cancel"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1626,7 +2157,7 @@ public class EDucManagerTest {
 	public void testCancelSignatureWithNoEnvelope() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1643,7 +2174,7 @@ public class EDucManagerTest {
 	public void testGetSignedDocumentFileHandleSuccess() throws Exception {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-signed");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-signed"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		when(mockDocuSignClient.getSignedDocument("env-signed")).thenReturn(new byte[]{1, 2, 3});
 		S3FileHandle fileHandle = new S3FileHandle();
@@ -1661,7 +2192,7 @@ public class EDucManagerTest {
 	@Test
 	public void testGetSignedDocumentFileHandleWithUnauthorizedUser() {
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-signed");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-signed"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1676,7 +2207,7 @@ public class EDucManagerTest {
 	public void testGetSignedDocumentFileHandleWithNoEnvelope() {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 
 		// call under test
@@ -1725,15 +2256,17 @@ public class EDucManagerTest {
 		// that it cannot later be routed carrying the content the request had at preview time.
 		verify(mockDocuSignClient).discardEnvelope("env-draft");
 		verify(mockRequestDao, never()).update(any());
-		assertNull(request.getEDucSignatureEnvelopeId());
+		assertNull(RequestUtils.currentEnvelopeId(request));
 	}
 
 	@Test
 	public void testPreviewEDucWithRoutedEnvelope() throws Exception {
 		UserInfo user = new UserInfo(false, 100L, DEFAULT_REALM_ID);
 		Request request = buildValidRequest();
-		request.setEDucSignatureEnvelopeId("env-routed");
+		request.setEDucSignatureEnvelopeIds(envelopes("env-routed"));
 		when(mockRequestDao.get("req-1")).thenReturn(request);
+		// out for signature, so an update would correct it rather than amend it
+		stubEnvelopeStatus("env-routed", EDucStatusEnum.sent);
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
 		stubContentBuildingDaos();
 		when(mockDocuSignClient.createEnvelope(any(), any(), any())).thenReturn("env-preview");
@@ -1747,13 +2280,13 @@ public class EDucManagerTest {
 		EDucFileHandleId result = eDucManager.previewEDuc(user, "req-1");
 
 		assertEquals("fh-preview", result.getFileHandleId());
-		// A preview always shows the request as it stands now, so an envelope already routed is neither read
-		// nor disturbed.
+		// A preview of an eDUC that is not to be amended shows the request as it stands now, so an envelope
+		// already routed is neither read nor disturbed.
 		verify(mockDocuSignClient).getDocument("env-preview");
 		verify(mockDocuSignClient).discardEnvelope("env-preview");
 		verify(mockDocuSignClient, never()).getDocument("env-routed");
 		verify(mockDocuSignClient, never()).discardEnvelope("env-routed");
-		assertEquals("env-routed", request.getEDucSignatureEnvelopeId());
+		assertEquals("env-routed", RequestUtils.currentEnvelopeId(request));
 	}
 
 	@Test

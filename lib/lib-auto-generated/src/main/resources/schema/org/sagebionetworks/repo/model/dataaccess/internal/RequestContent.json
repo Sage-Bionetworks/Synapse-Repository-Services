@@ -32,6 +32,13 @@
 			"type": "object",
 			"description": "Request data that was provided using the associated JSON Schema."
 		},
+		"eDucPreviousEnvelopeIds": {
+			"type": "array",
+			"description": "The eDUC signature envelopes that an amendment has been routed on top of, oldest first. The current envelope has its own column, so it is not repeated here.",
+			"items": {
+				"type": "string"
+			}
+		},
 		"publication": {
 			"type": "string",
 			"description": "Renewal only: link(s) to publication that used the controlled data."
