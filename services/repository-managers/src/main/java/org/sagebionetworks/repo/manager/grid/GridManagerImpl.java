@@ -78,6 +78,7 @@ import org.sagebionetworks.repo.model.grid.internal.Connection;
 import org.sagebionetworks.repo.model.grid.patch.ConType;
 import org.sagebionetworks.repo.model.grid.patch.ConValue;
 import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
+import org.sagebionetworks.repo.model.grid.patch.compact.LogicalTimestampCompactSerializable;
 import org.sagebionetworks.repo.model.grid.query.QueryRequest;
 import org.sagebionetworks.repo.model.grid.query.result.QueryResult;
 import org.sagebionetworks.repo.model.grid.query.result.Row;
@@ -476,11 +477,14 @@ public class GridManagerImpl implements GridManager {
 	@WriteTransaction
 	@Override
 	public boolean savePatch(String sessionId, LogicalTimestamp patchId, String body) {
-		ValidateArgument.required(patchId, "patchId");
+		ValidateArgument.required(sessionId, "sessionId");
 		ValidateArgument.required(patchId, "patchId");
 		ValidateArgument.required(body, "body");
-		String s3Key = String.format("%s.json", UUID.randomUUID().toString());
 		byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+		ValidateArgument.requirement(bodyBytes.length <= PatchUtils.MAX_PATCH_BYTES,
+				String.format("A patch must be at most %d bytes, but patch %s is %d bytes.", PatchUtils.MAX_PATCH_BYTES,
+						patchId.toCompact(), bodyBytes.length));
+		String s3Key = String.format("%s.json", UUID.randomUUID().toString());
 		s3Client.putObject(PutObjectRequest.builder().bucket(gridPatchBucket).key(s3Key).build(),
 				RequestBody.fromBytes(bodyBytes));
 		boolean isNew = gridDao.savePatch(sessionId, patchId, s3Key, bodyBytes.length);
@@ -520,8 +524,25 @@ public class GridManagerImpl implements GridManager {
 		return gridDao.listConnections(thisCon.getSessionId());
 	}
 
-	static final long PATCH_BATCH_BUDGET_BYTES = PatchUtils.MAX_BYTES_PER_PATCH - 1_000L; // WebSocket message limit, minus ~1KB for overhead
+	/**
+	 * The most bytes a sync reply may have, as the whole serialized websocket
+	 * message: the API Gateway websocket message limit, less a margin.
+	 */
+	static final long PATCH_BATCH_BUDGET_BYTES = 127_000L;
+	/**
+	 * Bytes reserved for the '[4,&lt;requestId&gt;,' envelope and closing bracket
+	 * around a reply's payload. The request ID is not known here.
+	 */
+	static final long RESPONSE_ENVELOPE_RESERVE_BYTES = 32L;
+	/**
+	 * The size counted for a patch saved without a recorded size, when budgeting
+	 * the patch data a 'patch-urls' reply references.
+	 */
+	static final long UNKNOWN_PATCH_SIZE_ESTIMATE_BYTES = 128_000L;
 	static final long PATCH_BATCH_CANDIDATE_LIMIT = PATCH_BATCH_BUDGET_BYTES / 10; // Assume minimum patch size of ~10B
+
+	static final String RESPONSE_TYPE_PATCHES = "patches";
+	static final String RESPONSE_TYPE_PATCH_URLS = "patch-urls";
 
 	@Override
 	public Optional<String> getNextSynchronizeResponse(EventContext context, List<LogicalTimestamp> clock) {
@@ -549,47 +570,127 @@ public class GridManagerImpl implements GridManager {
 		if (missingPatches.isEmpty()) {
 			return Optional.empty();
 		}
-		JSONArray patches = createMaxSizedPatchArray(sessionId, missingPatches);
+		// A reply holds one kind of patch. It ends at the first patch of the other kind, and the
+		// replica's next sync continues from there, so the replica still applies patches in order.
 		JSONObject response = new JSONObject();
-		response.put("type", "patches");
-		response.put("body", patches);
+		if (isInlinePatch(missingPatches.get(0))) {
+			response.put("type", RESPONSE_TYPE_PATCHES);
+			response.put("body", createMaxSizedPatchArray(sessionId, missingPatches));
+		} else {
+			response.put("type", RESPONSE_TYPE_PATCH_URLS);
+			response.put("body", createPatchUrlArray(missingPatches));
+		}
 		return Optional.of(response.toString());
 	}
 
+	/**
+	 * A patch travels inline when its recorded size is at most
+	 * {@link PatchUtils#INLINE_PATCH_MAX_BYTES}. A patch without a recorded size
+	 * travels by URL.
+	 */
+	static boolean isInlinePatch(PatchInfo patch) {
+		return patch.getSizeBytes() != null && patch.getSizeBytes() <= PatchUtils.INLINE_PATCH_MAX_BYTES;
+	}
+
+	/**
+	 * The bytes of a whole reply message with the given type and an empty body.
+	 */
+	static long emptyResponseBytes(String type) {
+		return RESPONSE_ENVELOPE_RESERVE_BYTES
+				+ utf8Length(new JSONObject().put("type", type).put("body", new JSONArray()).toString());
+	}
+
+	private static long utf8Length(String value) {
+		return value.getBytes(StandardCharsets.UTF_8).length;
+	}
+
+	/**
+	 * Build the body of a 'patches' reply from the leading run of inline
+	 * candidates, stopping before the whole reply would exceed
+	 * {@link #PATCH_BATCH_BUDGET_BYTES}. Always holds at least one patch.
+	 */
 	JSONArray createMaxSizedPatchArray(String sessionId, List<PatchInfo> candidatePatches) {
-		long cumulativeSize = 0;
+		long replyBytes = emptyResponseBytes(RESPONSE_TYPE_PATCHES);
 		JSONArray arrayOfPatches = new JSONArray();
 
 		for (PatchInfo candidate : candidatePatches) {
-			// Temporary code - there are patches in the database that were created before size was tracked.
-			// Once all patches have a size field, this check can be removed, and we can require size for all patches.
-			// This can happen once all patches without a size expire, or if we backfill the size for all existing patches.
-			if (candidate.getSizeBytes() == null) {
-				// Null size means pre-existing record — fallback to single-patch behavior
-				if (arrayOfPatches.length() == 0) {
-					Optional<JSONArray> body = getPatchBody(sessionId, candidate);
-					if (body.isPresent()) {
-						arrayOfPatches.put(body.get());
-					}
-					return arrayOfPatches;
-				}
-				// Stop accumulating; send what we have
+			if (!isInlinePatch(candidate)) {
 				break;
 			}
-
-			if (!(arrayOfPatches.length() == 0) && cumulativeSize + candidate.getSizeBytes() > PATCH_BATCH_BUDGET_BYTES) {
+			// The stored size is checked first so a patch that cannot fit is not read from S3.
+			if (arrayOfPatches.length() > 0 && replyBytes + candidate.getSizeBytes() + 1 > PATCH_BATCH_BUDGET_BYTES) {
 				break;
 			}
-
 			Optional<JSONArray> body = getPatchBody(sessionId, candidate);
 			if (body.isEmpty()) {
 				break;
 			}
+			// The body is measured as it will be serialized in the reply, which can differ from its stored size.
+			long addedBytes = utf8Length(body.get().toString()) + ((arrayOfPatches.length() == 0) ? 0 : 1);
+			if (arrayOfPatches.length() > 0 && replyBytes + addedBytes > PATCH_BATCH_BUDGET_BYTES) {
+				break;
+			}
 			arrayOfPatches.put(body.get());
-			cumulativeSize += candidate.getSizeBytes();
+			replyBytes += addedBytes;
 		}
 
 		return arrayOfPatches;
+	}
+
+	/**
+	 * Build the body of a 'patch-urls' reply from the leading run of URL
+	 * candidates: one {"id":[rep,seq],"url":...} entry per patch, with a presigned
+	 * GET URL to the stored patch. The reply ends before it would exceed
+	 * {@link #PATCH_BATCH_BUDGET_BYTES} or reference more than
+	 * {@link PatchUtils#MAX_PATCH_BYTES} of patch data. Always holds at least one
+	 * entry.
+	 */
+	JSONArray createPatchUrlArray(List<PatchInfo> candidatePatches) {
+		long replyBytes = emptyResponseBytes(RESPONSE_TYPE_PATCH_URLS);
+		long referencedBytes = 0;
+		Date expiration = new Date(System.currentTimeMillis() + PRESIGNED_URL_EXPIRE_TIME_MS);
+		JSONArray entries = new JSONArray();
+		int firstUrlLength = 0;
+
+		for (PatchInfo candidate : candidatePatches) {
+			if (isInlinePatch(candidate)) {
+				break;
+			}
+			long patchBytes = candidate.getSizeBytes() != null ? candidate.getSizeBytes() : UNKNOWN_PATCH_SIZE_ESTIMATE_BYTES;
+			if (entries.length() > 0 && referencedBytes + patchBytes > PatchUtils.MAX_PATCH_BYTES) {
+				break;
+			}
+			throwIfExpired(candidate);
+			String url = presignPatchGet(candidate, expiration).toString();
+			JSONObject entry = new JSONObject()
+					.put("id", LogicalTimestampCompactSerializable.serialize(candidate.getPatchId()))
+					.put("url", url);
+			long addedBytes = utf8Length(entry.toString()) + ((entries.length() == 0) ? 0 : 1);
+			if (entries.length() > 0 && replyBytes + addedBytes > PATCH_BATCH_BUDGET_BYTES) {
+				break;
+			}
+			if ((entries.length() == 0)) {
+				firstUrlLength = url.length();
+			}
+			entries.put(entry);
+			replyBytes += addedBytes;
+			referencedBytes += patchBytes;
+		}
+		log.info("Built a patch-urls reply with {} URLs referencing {} bytes, {} reply bytes; first signed URL length: {}",
+				entries.length(), referencedBytes, replyBytes, firstUrlLength);
+		return entries;
+	}
+
+	private URL presignPatchGet(PatchInfo patch, Date expiration) {
+		GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(gridPatchBucket, patch.getS3Key(), HttpMethod.GET);
+		request.setExpiration(expiration);
+		return synapseS3Client.generatePresignedUrl(request);
+	}
+
+	private static void throwIfExpired(PatchInfo patch) {
+		if (patch.getExpiresOn() != null && Instant.now().isAfter(patch.getExpiresOn().toInstant())) {
+			throw new NotFoundException("The requested patch has expired: " + patch.getPatchId());
+		}
 	}
 
 	GridConnectionInfo getConnectionInfo(String connectionId) {
@@ -622,9 +723,7 @@ public class GridManagerImpl implements GridManager {
 	Optional<JSONArray> getPatchBody(String sessionId, PatchInfo patch) {
 		ValidateArgument.required(sessionId, "sessionId");
 		ValidateArgument.required(patch, "patch");
-		if (patch.getExpiresOn() != null && Instant.now().isAfter(patch.getExpiresOn().toInstant())) {
-			throw new NotFoundException("The requested patch has expired: " + patch.getPatchId());
-		}
+		throwIfExpired(patch);
 
 		return Optional.of(s3Client
 				.getObjectAsBytes(GetObjectRequest.builder().bucket(gridPatchBucket).key(patch.getS3Key()).build())

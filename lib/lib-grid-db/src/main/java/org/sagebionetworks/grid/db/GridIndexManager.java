@@ -14,7 +14,9 @@ import org.sagebionetworks.repo.model.grid.patch.Patch;
 public interface GridIndexManager {
 
 	/**
-	 * Apply the patch in a transaction.
+	 * Apply the patch in a transaction. In the same transaction, every row whose
+	 * data vector the patch changed becomes pending validation (see
+	 * {@link #getPendingValidation(String, Long, int)}).
 	 * 
 	 * @param sessionId
 	 * @param replicaId
@@ -101,6 +103,30 @@ public interface GridIndexManager {
 	 * @return The ClockTable representing the exported state
 	 */
 	ClockTable exportSnapshot(String sessionId, Long replicaId, Path snapshotFile);
+
+	/**
+	 * Get up to {@code limit} of a replica's rows whose latest change has not been
+	 * validated, ordered by vector ID.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param limit
+	 * @return
+	 */
+	List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit);
+
+	/**
+	 * Record that rows read with {@link #getPendingValidation(String, Long, int)}
+	 * were validated. A row that changed again since it was read stays pending,
+	 * and is validated again without regard to its current result's IDs. Joins the
+	 * caller's transaction, and holds the rows' locks until it ends.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param validated
+	 * @return the vector IDs of the rows that changed since they were read
+	 */
+	Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated);
 
 	void truncateAll();
 }

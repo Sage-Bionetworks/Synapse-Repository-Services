@@ -2,8 +2,10 @@ package org.sagebionetworks.grid.db;
 
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.sagebionetworks.repo.model.grid.node.ArrayNode;
@@ -50,7 +52,8 @@ public interface GridIndexDao {
 
 	/**
 	 * Clear all CRDT data for a replica (index, clock, constants, values, objects,
-	 * vectors, and arrays) without deleting the replica row or its message chains.
+	 * vectors, arrays, and rows pending validation) without deleting the replica
+	 * row or its message chains.
 	 * Use this during snapshot application to reset CRDT state while preserving
 	 * active message chains in GRID_REPLICA_MESSAGE.
 	 *
@@ -410,5 +413,40 @@ public interface GridIndexDao {
 	 * @return
 	 */
 	List<LogicalTimestamp> getAllArrayIds(String sessionId, Long replicaId);
+
+	/**
+	 * Record that the given rows changed and need validation: each row's latest
+	 * change becomes the given patch.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param vectorIds the IDs of the changed rows' data vectors
+	 * @param patchId   the ID of the patch that changed them
+	 */
+	void addPendingValidation(String sessionId, Long replicaId, Collection<LogicalTimestamp> vectorIds,
+			LogicalTimestamp patchId);
+
+	/**
+	 * Get up to {@code limit} of a replica's rows whose latest change has not been
+	 * validated, ordered by vector ID.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param limit
+	 * @return
+	 */
+	List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit);
+
+	/**
+	 * Record that the given rows were validated at the change they were read
+	 * with. The rows are locked until the caller's transaction ends.
+	 *
+	 * @param sessionId
+	 * @param replicaId
+	 * @param validated rows as read with {@link #getPendingValidation(String, Long, int)}
+	 * @return the vector IDs of the rows that changed again since they were read;
+	 *         they stay pending
+	 */
+	Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated);
 
 }

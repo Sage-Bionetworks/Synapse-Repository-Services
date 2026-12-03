@@ -11,6 +11,7 @@ import org.json.JSONObject;
 import org.sagebionetworks.grid.db.GridIndexManager;
 import org.sagebionetworks.grid.db.MessageChain;
 import org.sagebionetworks.repo.model.grid.patch.Patch;
+import org.sagebionetworks.repo.model.grid.patch.compact.LogicalTimestampCompactSerializable;
 import org.sagebionetworks.repo.model.grid.patch.compact.PatchCompactSerializable;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.stereotype.Component;
@@ -110,10 +111,29 @@ public class InternalMessageDispatcher {
 						bundle.getMessage().getId().get(), patchList);
 
 				return true;
+			} case "patch-urls": {
+				gridReplicaManager.onApplyPatchUrls(bundle.getProgressCallback(), bundle.getConnection(),
+						bundle.getMessage().getId().get(), parsePatchUrls(messageBody.getJSONArray("body")));
+				return true;
 			} default:
 				throw new IllegalArgumentException("Unknown ResponseData body type: " + type);
 			}
 		}
 		return false;
+	}
+
+	static List<PatchUrl> parsePatchUrls(JSONArray entries) {
+		List<PatchUrl> patchUrls = new ArrayList<>(entries.length());
+		for (int i = 0; i < entries.length(); i++) {
+			JSONObject entry = entries.getJSONObject(i);
+			String urlString = entry.getString("url");
+			try {
+				patchUrls.add(new PatchUrl(LogicalTimestampCompactSerializable.deserialize(entry.getJSONArray("id")),
+						new URL(urlString)));
+			} catch (MalformedURLException e) {
+				throw new IllegalArgumentException("Invalid patch URL for patch: " + entry.get("id"), e);
+			}
+		}
+		return patchUrls;
 	}
 }

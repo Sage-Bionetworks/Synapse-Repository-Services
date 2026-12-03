@@ -8,10 +8,16 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -35,6 +41,7 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowCountCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -108,13 +115,20 @@ public class GridIndexDaoImpl implements GridIndexDao {
 				.setMethod(rs.getString("METHOD_NAME")).setCreatedOn(rs.getTimestamp("CREATED_ON"));
 	};
 
+	/**
+	 * The primary key order of a replica's rows in GRID_REPLICA_ROW_VALIDATION.
+	 */
+	private static final Comparator<LogicalTimestamp> ROW_VALIDATION_KEY_ORDER = Comparator
+			.comparing(LogicalTimestamp::getReplicaId).thenComparing(LogicalTimestamp::getSequenceNumber);
+
 	public GridIndexDaoImpl(@Qualifier("gridDatabaseJdbcTemplate") JdbcTemplate gridDatabaseJdbcTemplate,
 			@Qualifier("gridDatabaseNamedParameterJdbcTemplate") NamedParameterJdbcTemplate gridDatabaseNamedParameterJdbcTemplate) {
 		this.jdbcTemplate = gridDatabaseJdbcTemplate;
 		this.namedTemplate = gridDatabaseNamedParameterJdbcTemplate;
 		createTables(List.of("schema/Grid-Replica-ddl.sql", "schema/Grid-Clock-ddl.sql", "schema/Grid-Index-ddl.sql",
 				"schema/Grid-Rga-ddl.sql", "schema/Grid-Vector-ddl.sql", "schema/Grid-Object-ddl.sql",
-				"schema/Grid-Constant-ddl.sql", "schema/Grid-Value-ddl.sql", "schema/Grid-Message-ddl.sql"));
+				"schema/Grid-Constant-ddl.sql", "schema/Grid-Value-ddl.sql", "schema/Grid-Message-ddl.sql",
+				"schema/Grid-Row-Validation-ddl.sql"));
 	}
 
 	/**
@@ -184,6 +198,8 @@ public class GridIndexDaoImpl implements GridIndexDao {
 		jdbcTemplate.update("DELETE FROM GRID_REPLICA_CON WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId, replicaId);
 		jdbcTemplate.update("DELETE FROM GRID_REPLICA_INDEX WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId, replicaId);
 		jdbcTemplate.update("DELETE FROM GRID_REPLICA_CLOCK WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId, replicaId);
+		jdbcTemplate.update("DELETE FROM GRID_REPLICA_ROW_VALIDATION WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId,
+				replicaId);
 	}
 
 	@Override
@@ -875,6 +891,111 @@ public class GridIndexDaoImpl implements GridIndexDao {
 						.setReplicaId(rs.getLong("NODE_REP"))
 						.setSequenceNumber(rs.getLong("NODE_SEQ")),
 				sessionId, replicaId);
+	}
+
+	@Override
+	@GridTransaction(readOnly = false)
+	public void addPendingValidation(String sessionIdString, Long replicaId, Collection<LogicalTimestamp> vectorIds,
+			LogicalTimestamp patchId) {
+		Long sessionId = validateReplica(sessionIdString, replicaId);
+		ValidateArgument.required(vectorIds, "vectorIds");
+		ValidateArgument.required(patchId, "patchId");
+		if (vectorIds.isEmpty()) {
+			return;
+		}
+		// In primary key order, the order markValidated locks rows in, so the two cannot deadlock.
+		List<LogicalTimestamp> ids = vectorIds.stream().sorted(ROW_VALIDATION_KEY_ORDER).toList();
+		jdbcTemplate.batchUpdate("INSERT INTO GRID_REPLICA_ROW_VALIDATION"
+				+ " (SESSION_ID, REPLICA_ID, VEC_REP, VEC_SEQ, CHANGED_REP, CHANGED_SEQ) VALUES (?,?,?,?,?,?)"
+				+ " ON DUPLICATE KEY UPDATE CHANGED_REP = VALUES(CHANGED_REP), CHANGED_SEQ = VALUES(CHANGED_SEQ)",
+				new BatchPreparedStatementSetter() {
+					@Override
+					public void setValues(PreparedStatement ps, int i) throws SQLException {
+						LogicalTimestamp id = ids.get(i);
+						ps.setLong(1, sessionId);
+						ps.setLong(2, replicaId);
+						ps.setLong(3, id.getReplicaId());
+						ps.setLong(4, id.getSequenceNumber());
+						ps.setLong(5, patchId.getReplicaId());
+						ps.setLong(6, patchId.getSequenceNumber());
+					}
+
+					@Override
+					public int getBatchSize() {
+						return ids.size();
+					}
+				});
+	}
+
+	@Override
+	public List<PendingValidation> getPendingValidation(String sessionIdString, Long replicaId, int limit) {
+		Long sessionId = validateReplica(sessionIdString, replicaId);
+		return jdbcTemplate.query(
+				"SELECT VEC_REP, VEC_SEQ, CHANGED_REP, CHANGED_SEQ, VALIDATED_REP FROM GRID_REPLICA_ROW_VALIDATION"
+						+ " WHERE SESSION_ID = ? AND REPLICA_ID = ? AND IS_PENDING ORDER BY VEC_REP, VEC_SEQ LIMIT ?",
+				(ResultSet rs, int rowNum) -> {
+					rs.getLong("VALIDATED_REP");
+					boolean validatedBefore = !rs.wasNull();
+					return new PendingValidation(
+							new LogicalTimestamp().setReplicaId(rs.getLong("VEC_REP")).setSequenceNumber(rs.getLong("VEC_SEQ")),
+							new LogicalTimestamp().setReplicaId(rs.getLong("CHANGED_REP"))
+									.setSequenceNumber(rs.getLong("CHANGED_SEQ")),
+							validatedBefore);
+				}, sessionId, replicaId, limit);
+	}
+
+	@Override
+	@GridTransaction(readOnly = false)
+	public Set<LogicalTimestamp> markValidated(String sessionIdString, Long replicaId, List<PendingValidation> validated) {
+		Long sessionId = validateReplica(sessionIdString, replicaId);
+		ValidateArgument.required(validated, "validated");
+		if (validated.isEmpty()) {
+			return Collections.emptySet();
+		}
+		Map<LogicalTimestamp, LogicalTimestamp> changeIdByVector = new HashMap<>();
+		validated.forEach(v -> changeIdByVector.put(v.vectorId(), v.changeId()));
+
+		// Lock the rows, so that a patch changing one waits until the caller's transaction, and its results, commit.
+		MapSqlParameterSource params = new MapSqlParameterSource();
+		params.addValue("sessionId", sessionId);
+		params.addValue("replicaId", replicaId);
+		params.addValue("ids", validated.stream()
+				.map(v -> new Object[] { v.vectorId().getReplicaId(), v.vectorId().getSequenceNumber() }).toList());
+		Set<LogicalTimestamp> changedSinceRead = new HashSet<>();
+		namedTemplate.query("SELECT VEC_REP, VEC_SEQ, CHANGED_REP, CHANGED_SEQ FROM GRID_REPLICA_ROW_VALIDATION"
+				+ " WHERE SESSION_ID = :sessionId AND REPLICA_ID = :replicaId AND (VEC_REP, VEC_SEQ) IN (:ids)"
+				+ " ORDER BY VEC_REP, VEC_SEQ FOR UPDATE", params, (RowCallbackHandler) (ResultSet rs) -> {
+					LogicalTimestamp vectorId = new LogicalTimestamp().setReplicaId(rs.getLong("VEC_REP"))
+							.setSequenceNumber(rs.getLong("VEC_SEQ"));
+					LogicalTimestamp currentChange = new LogicalTimestamp().setReplicaId(rs.getLong("CHANGED_REP"))
+							.setSequenceNumber(rs.getLong("CHANGED_SEQ"));
+					if (!currentChange.equals(changeIdByVector.get(vectorId))) {
+						changedSinceRead.add(vectorId);
+					}
+				});
+
+		List<PendingValidation> inKeyOrder = validated.stream()
+				.sorted(Comparator.comparing(PendingValidation::vectorId, ROW_VALIDATION_KEY_ORDER)).toList();
+		jdbcTemplate.batchUpdate("UPDATE GRID_REPLICA_ROW_VALIDATION SET VALIDATED_REP = ?, VALIDATED_SEQ = ?"
+				+ " WHERE SESSION_ID = ? AND REPLICA_ID = ? AND VEC_REP = ? AND VEC_SEQ = ?",
+				new BatchPreparedStatementSetter() {
+					@Override
+					public void setValues(PreparedStatement ps, int i) throws SQLException {
+						PendingValidation row = inKeyOrder.get(i);
+						ps.setLong(1, row.changeId().getReplicaId());
+						ps.setLong(2, row.changeId().getSequenceNumber());
+						ps.setLong(3, sessionId);
+						ps.setLong(4, replicaId);
+						ps.setLong(5, row.vectorId().getReplicaId());
+						ps.setLong(6, row.vectorId().getSequenceNumber());
+					}
+
+					@Override
+					public int getBatchSize() {
+						return inKeyOrder.size();
+					}
+				});
+		return changedSinceRead;
 	}
 
 }

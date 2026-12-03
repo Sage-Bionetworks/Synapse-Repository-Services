@@ -106,6 +106,10 @@ public class GridIndexManagerImpl implements GridIndexManager {
 		 * outstanding bootstrap patches to be ignored during synchronization.
 		 */
 		dao.setClock(sessionId, replicaId, patchClock);
+		// Recorded in the patch's transaction, so a row the patch changed is never committed without being queued for
+		// validation, even if the caller fails before it requests the validation.
+		dao.addPendingValidation(sessionId, replicaId, changes.getOrDefault(IndexType.vec, Collections.emptySet()),
+				patch.getPatchId());
 		return changes;
 	}
 
@@ -375,5 +379,16 @@ public class GridIndexManagerImpl implements GridIndexManager {
 	@Override
 	public Optional<MessageChain> getNonExpiredMessageChain(String sessionId, Long replicaId, String method) {
 		return dao.getNonExpiredMessageChain(sessionId, replicaId, method);
+	}
+
+	@Override
+	public List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit) {
+		return dao.getPendingValidation(sessionId, replicaId, limit);
+	}
+
+	@Override
+	@GridTransaction(readOnly = false)
+	public Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated) {
+		return dao.markValidated(sessionId, replicaId, validated);
 	}
 }

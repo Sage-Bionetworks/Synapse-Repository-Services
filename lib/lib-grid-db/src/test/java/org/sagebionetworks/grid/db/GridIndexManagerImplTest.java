@@ -120,6 +120,25 @@ public class GridIndexManagerImplTest {
 		verify(mockDao).saveValues(sessionId, replicaId, List.of(new ValueNode().setId(rootValueId)));
 		verify(mockOperationDispatcher).processAll(sessionId, replicaId, patch.getOperations());
 		verify(mockDao).setClock(sessionId, replicaId, new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(8L));
+		// no vector changed, so no row is pending validation
+		verify(mockDao).addPendingValidation(sessionId, replicaId, Collections.emptySet(), patch.getPatchId());
+	}
+
+	@Test
+	public void testApplyPatchWithChangedVectors() {
+		doReturn(false).when(manager).isPatchAlreadyApplied(sessionId, replicaId, patch.getPatchId());
+		when(mockDao.createReplicaIfNotExists(sessionId, replicaId)).thenReturn(false);
+		Set<LogicalTimestamp> changedVectors = Set.of(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L),
+				new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(9L));
+		Map<IndexType, Set<LogicalTimestamp>> expected = Map.of(IndexType.con,
+				Set.of(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L)), IndexType.vec, changedVectors);
+		when(mockOperationDispatcher.processAll(sessionId, replicaId, patch.getOperations())).thenReturn(expected);
+
+		// call under test
+		Map<IndexType, Set<LogicalTimestamp>> changes = manager.applyPatch(sessionId, replicaId, patch);
+
+		assertEquals(expected, changes);
+		verify(mockDao).addPendingValidation(sessionId, replicaId, changedVectors, patch.getPatchId());
 	}
 
 	@Test
@@ -162,6 +181,7 @@ public class GridIndexManagerImplTest {
 		verifyNoMoreInteractions(mockOperationDispatcher);
 		verify(mockDao).createReplicaIfNotExists(sessionId, replicaId);
 		verify(mockDao, never()).setClock(any(), any(), any());
+		verify(mockDao, never()).addPendingValidation(any(), any(), any(), any());
 	}
 
 	@Test
@@ -602,6 +622,28 @@ public class GridIndexManagerImplTest {
 			nodes.forEach(consumer);
 			return null;
 		};
+	}
+
+	@Test
+	public void testGetPendingValidation() {
+		List<PendingValidation> pending = List.of(
+				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L), patch.getPatchId(), false),
+				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(9L), patch.getPatchId(), true));
+		when(mockDao.getPendingValidation(sessionId, replicaId, 10)).thenReturn(pending);
+
+		// call under test
+		assertEquals(pending, manager.getPendingValidation(sessionId, replicaId, 10));
+	}
+
+	@Test
+	public void testMarkValidated() {
+		List<PendingValidation> validated = List.of(
+				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L), patch.getPatchId(), false));
+		Set<LogicalTimestamp> changed = Set.of(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L));
+		when(mockDao.markValidated(sessionId, replicaId, validated)).thenReturn(changed);
+
+		// call under test
+		assertEquals(changed, manager.markValidated(sessionId, replicaId, validated));
 	}
 
 }
