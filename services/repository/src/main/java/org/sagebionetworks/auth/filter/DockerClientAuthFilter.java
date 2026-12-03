@@ -17,6 +17,7 @@ import org.sagebionetworks.authutil.ModHttpServletRequest;
 import org.sagebionetworks.cloudwatch.Consumer;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
+import org.sagebionetworks.repo.manager.oauth.ValidatedAccessToken;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.UnauthenticatedException;
@@ -83,8 +84,10 @@ public class DockerClientAuthFilter extends BasicAuthenticationFilter {
 	private Optional<UserIdAndAccessToken> getUserIdAndAccessToken(UserNameAndPassword credentials) {
 		try {
 			// is the password actually an access token?
-			String userId = oidcManager.validateAccessToken(credentials.getPassword()).userId();
-			return Optional.of(new UserIdAndAccessToken(userId, credentials.getPassword()));
+			ValidatedAccessToken validatedToken = oidcManager.validateAccessToken(credentials.getPassword());
+			// A read-only impersonation token is accepted. Its scopes (view, download) are enforced when the registry
+			// asks for permissions, so it can pull but not push, and the impersonator is recorded for the audit trail.
+			return Optional.of(new UserIdAndAccessToken(validatedToken.userId(), credentials.getPassword(), validatedToken.impersonatingUserId()));
 		} catch (IllegalArgumentException iae) {
 			// the password is NOT a (valid) access token,
 			// but maybe it's a password
@@ -125,6 +128,7 @@ public class DockerClientAuthFilter extends BasicAuthenticationFilter {
 			userId = userIdAndAccessToken.get().getUserId();
 			String accessToken = userIdAndAccessToken.get().getAccessToken();
 			HttpAuthUtil.setBearerTokenHeader(modHeaders, accessToken);
+			HttpAuthUtil.setImpersonatingUserId(modHeaders, userIdAndAccessToken.get().getImpersonatingUserId());
 		}
 		
 		Map<String, String[]> modParams = new HashMap<String, String[]>(request.getParameterMap());
