@@ -288,7 +288,8 @@ public class DataAccessController {
 	 * one row per requester, ordered by submission modified-on date, descending. The response is identical for
 	 * every caller, including anonymous callers, and never includes accessor changes.
 	 * <p>
-	 * For a JsonSchemaAccessRequirement, a row holds only the answers to fields whose
+	 * A JsonSchemaAccessRequirement only lists its approved submissions when its areApprovedSubmissionsPublic is
+	 * true. Each row then holds only the answers to fields whose
 	 * <a href="${org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateField}">FormTemplateField</a>
 	 * isPublic was true in the FormTemplate version the submission was made against; marking a field public in a
 	 * newer template version does not affect older submissions. Render a row with the template version its
@@ -298,13 +299,11 @@ public class DataAccessController {
 	 * <p>
 	 * For a ManagedACTAccessRequirement whose IDUs are public, a row holds the institution, project lead and
 	 * intended data use statement of the research project. A ManagedACTAccessRequirement whose IDUs are not public
-	 * has no public submission info. A JsonSchemaAccessRequirement migrated from a ManagedACTAccessRequirement
-	 * discloses the research project of a submission made before the migration when its IDUs were public on the
-	 * version of the access requirement the submission was made against.
+	 * has no public submission info.
 	 * </p>
 	 * 
-	 * @param requirementId The ID of the access requirement.
-	 * @param request The ID of the access requirement and the token of the page to get.
+	 * @param requirementId The ID of the access requirement, which takes precedence over the one in the request.
+	 * @param request The token of the page to get.
 	 */
 	@RequiredScope({view})
 	@ResponseStatus(HttpStatus.OK)
@@ -312,6 +311,7 @@ public class DataAccessController {
 	public @ResponseBody PublicSubmissionInfoPage listPublicSubmissionInfo(
 			@RequestBody PublicSubmissionInfoPageRequest request,
 			@PathVariable String requirementId) throws NotFoundException {
+		request.setAccessRequirementId(requirementId);
 		return serviceProvider.getDataAccessService().listPublicSubmissionInfo(request);
 	}
 

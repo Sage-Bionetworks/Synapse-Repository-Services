@@ -1,6 +1,7 @@
 package org.sagebionetworks.repo.manager.dataaccess;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -10,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.joda.time.Instant;
@@ -72,7 +72,6 @@ import org.sagebionetworks.ids.IdType;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.UploadContentToS3DAO;
 import org.sagebionetworks.repo.model.dbo.dao.AccessRequirementUtils;
-import org.sagebionetworks.repo.model.dbo.dao.dataaccess.FormTemplateDao;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.ResearchProjectDAO;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.SubmissionDAO;
 import org.sagebionetworks.repo.model.dbo.dao.discussion.DiscussionThreadDAO;
@@ -109,7 +108,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 	private UploadContentToS3DAO uploadDao;
 	private IdGenerator idGenerator;
 	private SchemaDataValidator schemaDataValidator;
-	private FormTemplateDao formTemplateDao;
+	private FormTemplateManager formTemplateManager;
 
 	@Autowired
 	public SubmissionManagerImpl(AccessRequirementDAO accessRequirementDao, RequestManager requestManager,
@@ -117,7 +116,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 			SubscriptionDAO subscriptionDao, TransactionalMessenger transactionalMessenger, AccessApprovalManager accessAprovalManager,
 			DataAccessAuthorizationManager authorizationManager, ForumDAO forumDao, DiscussionThreadDAO threadDao,
 			UploadContentToS3DAO uploadDao, IdGenerator idGenerator, SchemaDataValidator schemaDataValidator,
-			FormTemplateDao formTemplateDao) {
+			FormTemplateManager formTemplateManager) {
 		this.accessRequirementDao = accessRequirementDao;
 		this.requestManager = requestManager;
 		this.researchProjectDao = researchProjectDao;
@@ -132,7 +131,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		this.uploadDao = uploadDao;
 		this.idGenerator = idGenerator;
 		this.schemaDataValidator = schemaDataValidator;
-		this.formTemplateDao = formTemplateDao;
+		this.formTemplateManager = formTemplateManager;
 	}
 
 	@WriteTransaction
@@ -491,11 +490,16 @@ public class SubmissionManagerImpl implements SubmissionManager{
 				throw new IllegalArgumentException(
 						"Cannot list public submission info for an access requirement whose IDUs are not public.");
 			}
-		} else if (!(ar instanceof JsonSchemaAccessRequirement)) {
+		} else if (ar instanceof JsonSchemaAccessRequirement schemaAR) {
+			// Listing who was approved is itself a disclosure, so ACT opts in to it separately from the public answers
+			if (!Boolean.TRUE.equals(schemaAR.getAreApprovedSubmissionsPublic())) {
+				throw new IllegalArgumentException(
+						"Cannot list public submission info for an access requirement whose approved submissions are not public.");
+			}
+		} else {
 			throw new IllegalArgumentException("Public submission info is only available for a"
 					+ " ManagedACTAccessRequirement or a JsonSchemaAccessRequirement.");
 		}
-		Predicate<Submission> isResearchProjectPublic = researchProjectRule(ar, request.getAccessRequirementId());
 
 		NextPageToken token = new NextPageToken(request.getNextPageToken());
 		List<Submission> submissions = submissionDao.listLatestApprovedSubmissionPerRequest(
@@ -504,32 +508,14 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		// A page usually spans few template versions, so each is read once
 		Map<FormTemplateReference, List<String>> publicPathsByTemplate = new HashMap<>();
 		List<PublicSubmissionInfo> results = submissions.stream()
-				.map(submission -> toPublicSubmissionInfo(submission, isResearchProjectPublic, publicPathsByTemplate))
+				.map(submission -> toPublicSubmissionInfo(submission, publicPathsByTemplate))
 				// mutable, since the token removes the extra row that was read to detect a next page
 				.collect(Collectors.toList());
 		String nextPageToken = token.getNextPageTokenForCurrentResults(results);
 		return new PublicSubmissionInfoPage().setResults(results).setNextPageToken(nextPageToken);
 	}
 
-	/**
-	 * Whether a submission made without a form template discloses its research project.
-	 */
-	private Predicate<Submission> researchProjectRule(AccessRequirement ar, String requirementId) {
-		// A managed ACT requirement is governed by its current setting, checked above, as approvedSubmissionInfo always was
-		if (ar instanceof ManagedACTAccessRequirement) {
-			return submission -> true;
-		}
-		// A requirement migrated from a managed ACT requirement (PLFM-9669) no longer has the setting, so a
-		// submission made before the migration keeps that of the version it was made against
-		Map<Long, Boolean> isIDUPublicByVersion = new HashMap<>();
-		return submission -> isIDUPublicByVersion.computeIfAbsent(submission.getAccessRequirementVersion(),
-				version -> accessRequirementDao.getVersion(requirementId, version)
-						.map(old -> old instanceof ManagedACTAccessRequirement managedAR
-								&& Boolean.TRUE.equals(managedAR.getIsIDUPublic()))
-						.orElse(false));
-	}
-
-	private PublicSubmissionInfo toPublicSubmissionInfo(Submission submission, Predicate<Submission> isResearchProjectPublic,
+	private PublicSubmissionInfo toPublicSubmissionInfo(Submission submission,
 			Map<FormTemplateReference, List<String>> publicPathsByTemplate) {
 		PublicSubmissionInfo info = new PublicSubmissionInfo().setSubmittedBy(submission.getSubmittedBy())
 				.setModifiedOn(submission.getModifiedOn());
@@ -544,7 +530,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		// A submission made without a form template has only its research project to disclose
 		JSONObject publicValues = new JSONObject();
 		ResearchProject researchProject = submission.getResearchProjectSnapshot();
-		if (researchProject != null && isResearchProjectPublic.test(submission)) {
+		if (researchProject != null) {
 			publicValues.putOpt("institution", researchProject.getInstitution());
 			publicValues.putOpt("projectLead", researchProject.getProjectLead());
 			publicValues.putOpt("intendedDataUseStatement",
@@ -554,10 +540,8 @@ public class SubmissionManagerImpl implements SubmissionManager{
 	}
 
 	private List<String> getPublicSchemaPaths(FormTemplateReference templateRef) {
-		FormTemplate template = formTemplateDao
-				.getVersion(Long.parseLong(templateRef.getTemplateId()), templateRef.getTemplateVersionNumber())
-				.orElseThrow(() -> new IllegalStateException("Version " + templateRef.getTemplateVersionNumber()
-						+ " of the form template " + templateRef.getTemplateId() + " does not exist."));
+		FormTemplate template = formTemplateManager.getVersion(templateRef.getTemplateId(),
+				templateRef.getTemplateVersionNumber());
 		return template.getSteps().stream().flatMap(step -> step.getFields().stream())
 				.filter(field -> Boolean.TRUE.equals(field.getIsPublic())).map(FormTemplateField::getSchemaPath)
 				.toList();
@@ -570,14 +554,19 @@ public class SubmissionManagerImpl implements SubmissionManager{
 	private static JSONObject copyPublicValues(JSONObject answers, List<String> publicPaths) {
 		JSONObject publicValues = new JSONObject();
 		for (String path : publicPaths) {
-			Object value = answers.optQuery(path);
+			// The path is read with the same names it is written with, since org.json's own pointer parsing
+			// resolves some names that FormTemplateValidator accepts to a different property
+			List<String> names = Arrays.stream(path.substring(1).split("/", -1))
+					.map(FormTemplateValidator::unescapeJsonPointerToken).toList();
+			Object value = answers;
+			for (String name : names) {
+				value = value instanceof JSONObject object ? object.opt(name) : null;
+			}
 			if (value == null) {
 				continue;
 			}
-			String[] tokens = path.substring(1).split("/", -1);
 			JSONObject parent = publicValues;
-			for (int i = 0; i < tokens.length - 1; i++) {
-				String name = FormTemplateValidator.unescapeJsonPointerToken(tokens[i]);
+			for (String name : names.subList(0, names.size() - 1)) {
 				JSONObject child = parent.optJSONObject(name);
 				if (child == null) {
 					child = new JSONObject();
@@ -585,7 +574,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 				}
 				parent = child;
 			}
-			parent.put(FormTemplateValidator.unescapeJsonPointerToken(tokens[tokens.length - 1]), value);
+			parent.put(names.get(names.size() - 1), value);
 		}
 		return publicValues;
 	}

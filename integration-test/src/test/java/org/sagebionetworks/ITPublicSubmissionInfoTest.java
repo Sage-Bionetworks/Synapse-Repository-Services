@@ -104,7 +104,7 @@ public class ITPublicSubmissionInfoTest {
 				.setAccessType(ACCESS_TYPE.DOWNLOAD).setName("AR " + UUID.randomUUID())
 				.setSubjectIds(List.of(new RestrictableObjectDescriptor().setId(project.getId())
 						.setType(RestrictableObjectType.ENTITY)))
-				.setFormTemplateRef(reference(template.getId(), 1L)));
+				.setFormTemplateRef(reference(template.getId(), 1L)).setAreApprovedSubmissionsPublic(true));
 
 		otherSynapse = new SynapseClientImpl();
 		// A validated test user cannot be deleted afterwards, and the request services do not need one
@@ -169,14 +169,31 @@ public class ITPublicSubmissionInfoTest {
 		SynapseClientHelper.setEndpoints(anonymous);
 
 		// call under test
-		String asAnonymous = toJson(anonymous.listPublicSubmissionInfo(accessRequirementId(), null));
+		PublicSubmissionInfoPage anonymousPage = anonymous.listPublicSubmissionInfo(accessRequirementId(), null);
+		String asAnonymous = toJson(anonymousPage);
 		// call under test
 		String asRequester = toJson(synapse.listPublicSubmissionInfo(accessRequirementId(), null));
 		// call under test
 		String asAdmin = toJson(adminSynapse.listPublicSubmissionInfo(accessRequirementId(), null));
 
+		// Three empty pages would also be identical
+		assertEquals(2, anonymousPage.getResults().size());
 		assertEquals(asAnonymous, asRequester);
 		assertEquals(asAnonymous, asAdmin);
+	}
+
+	@Test
+	public void testListPublicSubmissionInfoWithApprovedSubmissionsNotPublic() throws Exception {
+		approveOnTwoTemplateVersions();
+		accessRequirement = adminSynapse.updateAccessRequirement(accessRequirement.setAreApprovedSubmissionsPublic(false));
+
+		String message = assertThrows(SynapseBadRequestException.class, () -> {
+			// call under test
+			synapse.listPublicSubmissionInfo(accessRequirementId(), null);
+		}).getMessage();
+
+		// Who was approved stays private, even though both template versions mark answers public
+		assertTrue(message.contains("approved submissions are not public"), message);
 	}
 
 	@Test
