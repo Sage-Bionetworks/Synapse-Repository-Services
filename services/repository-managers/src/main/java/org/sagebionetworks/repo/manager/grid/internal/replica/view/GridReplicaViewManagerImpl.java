@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.StringJoiner;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -27,6 +26,7 @@ import org.sagebionetworks.grid.db.GridTransaction;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowData;
+import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowDataHash;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowMetadata;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowObject;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidation;
@@ -65,30 +65,35 @@ public class GridReplicaViewManagerImpl implements GridReplicaViewManager {
 
 	private static final String GRID_INDEX_VIEW_TEMPLATE = loadStringFromClasspath("grid/grid-index-view-template.sql");
 
-	private static final BiFunction<Boolean, List<String>, RowMapper<RowView>> createRowViewMapper = (Boolean includeValidationMessages,List<String> orderedSelectColumnName) -> (ResultSet rs, int rowNum) -> {
-		ConstantNode[] rowDataConNodes = readSelectedValues(rs.getString("SELECTED_VALS"));
-		ValidationResults validationResults = JDOSecondaryPropertyUtils
-				.createObjectFromJSON(ValidationResults.class, rs.getString("VAL_RES"));
-		if(!Boolean.TRUE.equals(includeValidationMessages)) {
-			if(validationResults != null) {
-				validationResults.setAllValidationMessages(null);
+	private static RowMapper<RowView> createRowViewMapper(QueryElement query, List<String> orderedSelectColumnName) {
+		boolean includeDataHash = Boolean.TRUE.equals(query.getIncludeDataHash());
+		return (ResultSet rs, int rowNum) -> {
+			ConstantNode[] rowDataConNodes = readSelectedValues(rs.getString("SELECTED_VALS"));
+			ValidationResults validationResults = JDOSecondaryPropertyUtils
+					.createObjectFromJSON(ValidationResults.class, rs.getString("VAL_RES"));
+			if (!Boolean.TRUE.equals(query.getIncludeValidationMessages())) {
+				if (validationResults != null) {
+					validationResults.setAllValidationMessages(null);
+				}
 			}
-		}
-		return new RowView().setArrNodeId(readNullableTimestamp(rs, "AN_REP", "AN_SEQ"))
-				.setRowIndex(rs.getLong("INDEX"))
-				.setRowObject(new RowObject()
-						.setObjectId(readNullableTimestamp(rs, "RO_REP", "RO_SEQ"))
-						.setMetadata(new RowMetadata().setObjectId(readNullableTimestamp(rs, "MO_REP", "MO_SEQ"))
-								.setRowValidation(new RowValidation()
-										.setValidationResults(validationResults)
-										.setConstantId(readNullableTimestamp(rs, "RVC_REP", "RVC_SEQ")))
-								.setSynapseRow(new SynapseRow().setFromJSON(rs.getString("SYN_ROW"))
-										.setConstantId(readNullableTimestamp(rs, "SRC_REP", "SRC_SEQ"))))
-						.setData(new RowData()
-								.setVectorId(readNullableTimestamp(rs, "VEC_REP", "VEC_SEQ"))
-								.setNodes(rowDataConNodes)
-								.setRowJsonDocument(GridJsonUtils.gridRowToJsonObject(orderedSelectColumnName, rowDataConNodes))));
-	};
+			return new RowView().setArrNodeId(readNullableTimestamp(rs, "AN_REP", "AN_SEQ"))
+					.setRowIndex(rs.getLong("INDEX"))
+					.setRowObject(new RowObject()
+							.setObjectId(readNullableTimestamp(rs, "RO_REP", "RO_SEQ"))
+							.setMetadata(new RowMetadata().setObjectId(readNullableTimestamp(rs, "MO_REP", "MO_SEQ"))
+									.setRowValidation(new RowValidation()
+											.setValidationResults(validationResults)
+											.setConstantId(readNullableTimestamp(rs, "RVC_REP", "RVC_SEQ"))
+											.setDataHash(includeDataHash ? rs.getString("VAL_DATA_HASH") : null))
+									.setSynapseRow(new SynapseRow().setFromJSON(rs.getString("SYN_ROW"))
+											.setConstantId(readNullableTimestamp(rs, "SRC_REP", "SRC_SEQ"))))
+							.setData(new RowData()
+									.setVectorId(readNullableTimestamp(rs, "VEC_REP", "VEC_SEQ"))
+									.setNodes(rowDataConNodes)
+									.setRowJsonDocument(GridJsonUtils.gridRowToJsonObject(orderedSelectColumnName, rowDataConNodes))
+									.setDataHash(includeDataHash ? RowDataHash.fromVectorJson(rs.getString("VEC_VAL")) : null)));
+		};
+	}
 
 	private static final Function<List<String>, RowMapper<RowView>> createRowViewAggregationMapper = (List<String> columnNames) -> (ResultSet rs, int rowNum) -> {
 		JSONArray rawValues = new JSONArray(rs.getString("SELECTED_VALS"));
@@ -194,7 +199,7 @@ public class GridReplicaViewManagerImpl implements GridReplicaViewManager {
 		// Choose the appropriate mapper based on whether the query is aggregate
 		RowMapper<RowView> mapper = query.isAggregate()
 				? createRowViewAggregationMapper.apply(columnNames)
-				: createRowViewMapper.apply(query.getIncludeValidationMessages(), columnNames);
+				: createRowViewMapper(query, columnNames);
 		return gridIndexDao.query(sql, new MapSqlParameterSource(params), mapper);
 	}
 
