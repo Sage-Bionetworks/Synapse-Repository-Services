@@ -51,7 +51,8 @@ public class TabPlacementTest {
 		List<TabPlacement> placements = TabPlacement.onDocument(tabs, "1");
 
 		assertEquals(List.of(new TabPlacement(1, 100, 200, 150, 20),
-				new TabPlacement(2, 300, 400, TabPlacement.NOMINAL_WIDTH, TabPlacement.NOMINAL_HEIGHT),
+				new TabPlacement(2, 300, 400, TabPlacement.NOMINAL_WIDTH, TabPlacement.NOMINAL_GRAPHIC_HEIGHT,
+						TabPlacement.Kind.GRAPHIC),
 				new TabPlacement(3, 40.5, 60, 90, 12)),
 				placements.stream().sorted((a, b) -> Integer.compare(a.pageNumber(), b.pageNumber())).toList());
 	}

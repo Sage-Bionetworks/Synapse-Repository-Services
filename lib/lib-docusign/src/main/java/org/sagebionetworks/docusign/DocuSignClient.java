@@ -752,6 +752,17 @@ public class DocuSignClient {
 		envelopesApi.updateEnvelope(envelopeId, envelope);
 	}
 
+	/**
+	 * Where {@link #createAmendment} would strike through the given roles' fields on the completed envelope's document,
+	 * and how each field's bounds were found, without creating anything. For diagnosing an amendment's marks.
+	 */
+	List<PdfStrikeThrough.Strike> planStrikeThrough(String baseEnvelopeId, Set<String> struckRoles) {
+		ValidatedTemplate validated = loadValidatedTemplate(templateIdOf(baseEnvelopeId));
+		String documentId = singleContentDocument(baseEnvelopeId).getDocumentId();
+		return PdfStrikeThrough.plan(envelopesApi.getDocument(baseEnvelopeId, documentId),
+				struckPlacements(validated, struckRoles, documentId));
+	}
+
 	// An envelope also lists the documents DocuSign adds itself, such as the certificate of completion.
 	private EnvelopeDocument singleContentDocument(String envelopeId) {
 		List<EnvelopeDocument> content = new ArrayList<>();

@@ -159,10 +159,11 @@ public class DocuSignClientAmendmentTest {
 		assertEquals("collaborator_2_user_name", signer.getTabs().getTextTabs().get(0).getTabLabel());
 		assertEquals("newcollab", signer.getTabs().getTextTabs().get(0).getValue());
 
-		// collaborator_1's name (150 x 20 at 100, 200) and its unsized signature (at 300, 200) are struck through
+		// collaborator_1's name (150 x 20 at 100, 200) and its unsized signature (at 300, 200) are struck through; the
+		// blank document has nothing drawn in them, so the tabs' own sizes are used
+		float signatureMiddle = 792 - 200 - (float) TabPlacement.NOMINAL_GRAPHIC_HEIGHT / 2;
 		assertEquals(List.of(new Line(1, 100, 582, 250, 582),
-				new Line(1, 300, 792 - 200 - (float) TabPlacement.NOMINAL_HEIGHT / 2, 300 + (float) TabPlacement.NOMINAL_WIDTH,
-						792 - 200 - (float) TabPlacement.NOMINAL_HEIGHT / 2)),
+				new Line(1, 300, signatureMiddle, 300 + (float) TabPlacement.NOMINAL_WIDTH, signatureMiddle)),
 				sortedByX(PdfTestHelper.strokedLines(uploadedPdf(composite))));
 		// no sender fields, so nothing is written to the document's tabs
 		verify(mockEnvelopesApi, never()).getDocumentTabs(anyString(), anyString());
@@ -294,6 +295,24 @@ public class DocuSignClientAmendmentTest {
 		}).getMessage();
 
 		assertEquals("The template does not define the role 'collaborator_9'.", message);
+		verify(mockEnvelopesApi, never()).createEnvelope(any());
+	}
+
+	@Test
+	public void testPlanStrikeThrough() {
+		stubEnvelopeTemplate(BASE_ENVELOPE_ID, TEMPLATE_ID);
+		when(mockTemplatesApi.getTemplate(TEMPLATE_ID)).thenReturn(templateWithPlacedCollaborator());
+		when(mockEnvelopesApi.listDocuments(BASE_ENVELOPE_ID)).thenReturn(List.of(document(DOCUMENT_ID, "content")));
+		when(mockEnvelopesApi.getDocument(BASE_ENVELOPE_ID, DOCUMENT_ID)).thenReturn(PdfTestHelper.blankPdf(1));
+
+		// call under test
+		List<PdfStrikeThrough.Strike> strikes = client.planStrikeThrough(BASE_ENVELOPE_ID, Set.of("collaborator_1"));
+
+		// the name and the signature, which a blank document shows nothing for
+		assertEquals(2, strikes.size());
+		assertEquals(Set.of(TabPlacement.Kind.TEXT, TabPlacement.Kind.GRAPHIC),
+				Set.copyOf(strikes.stream().map(strike -> strike.placement().kind()).toList()));
+		strikes.forEach(strike -> assertEquals(PdfFieldLocator.Source.ESTIMATE, strike.located().source()));
 		verify(mockEnvelopesApi, never()).createEnvelope(any());
 	}
 

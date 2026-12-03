@@ -657,13 +657,25 @@ public class DocuSignLiveTest {
 	 */
 	@Test
 	public void stepAm1_createAmendment() {
+		String completedEnvelopeId = required("docusign.live.completedEnvelopeId");
+		System.out.println("strike-through of the " + strikeRole() + " fields:");
+		for (PdfStrikeThrough.Strike strike : client.planStrikeThrough(completedEnvelopeId, Set.of(strikeRole()))) {
+			TabPlacement tab = strike.placement();
+			PdfFieldLocator.Box box = strike.located().box();
+			System.out.printf("  %-7s tab page %d at %.1f,%.1f size %.1fx%.1f -> %-8s line at y=%.1f from x=%.1f to %.1f%n",
+					tab.kind(), tab.pageNumber(), tab.x(), tab.y(), tab.width(), tab.height(), strike.located().source(),
+					box.middle(), box.x(), box.x() + box.width());
+		}
+		System.out.println("  (TEXT and IMAGE were found on the document; ESTIMATE means nothing was, and the tab's own"
+				+ " or a nominal size is used)\n");
+
 		String addRole = property("docusign.live.addRole", "collaborator_2");
 		Map<RoleLabelKey, String> tabValues = new LinkedHashMap<>();
 		tabValues.put(new RoleLabelKey(addRole, addRole + "_name"), "Live Added Collaborator");
 		tabValues.put(new RoleLabelKey(addRole, addRole + "_user_name"), "liveadded");
 
 		// call under test
-		String amendmentId = client.createAmendment(required("docusign.live.completedEnvelopeId"),
+		String amendmentId = client.createAmendment(completedEnvelopeId,
 				Map.of(addRole, new RecipientInfo(required("docusign.live.collaborator.email"), "Live Added Collaborator")),
 				tabValues, Set.of(strikeRole()), null);
 
