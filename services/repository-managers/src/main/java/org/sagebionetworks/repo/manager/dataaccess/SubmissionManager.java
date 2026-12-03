@@ -7,6 +7,8 @@ import org.sagebionetworks.repo.model.dataaccess.CreateSubmissionRequest;
 import org.sagebionetworks.repo.model.dataaccess.OpenSubmissionPage;
 import org.sagebionetworks.repo.model.dataaccess.Submission;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPage;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPageRequest;
@@ -71,6 +73,16 @@ public interface SubmissionManager {
 	 * @return
 	 */
 	SubmissionInfoPage listInfoForApprovedSubmissions(UserInfo user, SubmissionInfoPageRequest request);
+
+	/**
+	 * List the publicly-disclosable information of the approved submissions to the given access
+	 * requirement, one row per requester, most recently modified first. The result is the same for
+	 * every caller.
+	 *
+	 * @throws IllegalArgumentException If the access requirement is neither a JsonSchemaAccessRequirement nor a
+	 *                                  ManagedACTAccessRequirement whose IDUs are public.
+	 */
+	PublicSubmissionInfoPage listPublicSubmissionInfo(PublicSubmissionInfoPageRequest request);
 
 	/**
 	 * Retrieve the status of a user meeting an access requirement

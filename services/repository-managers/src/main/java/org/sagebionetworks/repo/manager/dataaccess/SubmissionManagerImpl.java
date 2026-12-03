@@ -1,8 +1,10 @@
 package org.sagebionetworks.repo.manager.dataaccess;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -12,6 +14,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.joda.time.Instant;
+import org.json.JSONObject;
 import org.sagebionetworks.repo.model.AccessApproval;
 import org.sagebionetworks.repo.model.AccessApprovalDAO;
 import org.sagebionetworks.repo.model.AccessRequirement;
@@ -57,6 +60,13 @@ import org.sagebionetworks.repo.model.dataaccess.SubmissionStatus;
 import org.sagebionetworks.repo.model.dataaccess.UserSubmissionSearchRequest;
 import org.sagebionetworks.repo.model.dataaccess.UserSubmissionSearchResponse;
 import org.sagebionetworks.repo.model.dataaccess.UserSubmissionSearchResult;
+import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateField;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateReference;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfo;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.ids.IdGenerator;
 import org.sagebionetworks.ids.IdType;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
@@ -74,6 +84,7 @@ import org.sagebionetworks.repo.model.message.TransactionalMessenger;
 import org.sagebionetworks.repo.model.subscription.SubscriptionObjectType;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.schema.adapter.org.json.JSONObjectAdapterImpl;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -97,13 +108,15 @@ public class SubmissionManagerImpl implements SubmissionManager{
 	private UploadContentToS3DAO uploadDao;
 	private IdGenerator idGenerator;
 	private SchemaDataValidator schemaDataValidator;
+	private FormTemplateManager formTemplateManager;
 
 	@Autowired
 	public SubmissionManagerImpl(AccessRequirementDAO accessRequirementDao, RequestManager requestManager,
 			ResearchProjectDAO researchProjectDao, SubmissionDAO submissionDao, AccessApprovalDAO accessApprovalDao,
 			SubscriptionDAO subscriptionDao, TransactionalMessenger transactionalMessenger, AccessApprovalManager accessAprovalManager,
 			DataAccessAuthorizationManager authorizationManager, ForumDAO forumDao, DiscussionThreadDAO threadDao,
-			UploadContentToS3DAO uploadDao, IdGenerator idGenerator, SchemaDataValidator schemaDataValidator) {
+			UploadContentToS3DAO uploadDao, IdGenerator idGenerator, SchemaDataValidator schemaDataValidator,
+			FormTemplateManager formTemplateManager) {
 		this.accessRequirementDao = accessRequirementDao;
 		this.requestManager = requestManager;
 		this.researchProjectDao = researchProjectDao;
@@ -118,6 +131,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		this.uploadDao = uploadDao;
 		this.idGenerator = idGenerator;
 		this.schemaDataValidator = schemaDataValidator;
+		this.formTemplateManager = formTemplateManager;
 	}
 
 	@WriteTransaction
@@ -444,6 +458,10 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		ValidateArgument.required(request, "request");
 		ValidateArgument.required(request.getAccessRequirementId(), "accessRequirementId");
 		AccessRequirement ar = accessRequirementDao.get(request.getAccessRequirementId());
+		if (ar instanceof JsonSchemaAccessRequirement) {
+			throw new IllegalArgumentException("Cannot list research projects for a JsonSchemaAccessRequirement,"
+					+ " use POST /accessRequirement/{requirementId}/publicSubmissionInfo instead.");
+		}
 		if (!(ar instanceof ManagedACTAccessRequirement)) {
 			throw new IllegalArgumentException("Cannot list research projects for an access requirement which is not a Managed ACT Access Requirement");
 		}
@@ -459,6 +477,106 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		pageResult.setResults(submissionInfoList);
 		pageResult.setNextPageToken(token.getNextPageTokenForCurrentResults(submissionInfoList));
 		return pageResult;
+	}
+
+	@Override
+	public PublicSubmissionInfoPage listPublicSubmissionInfo(PublicSubmissionInfoPageRequest request) {
+		ValidateArgument.required(request, "request");
+		ValidateArgument.required(request.getAccessRequirementId(), "accessRequirementId");
+		AccessRequirement ar = accessRequirementDao.get(request.getAccessRequirementId());
+		if (ar instanceof ManagedACTAccessRequirement managedAR) {
+			// The research project of a managed ACT submission is public exactly when its IDU is
+			if (!Boolean.TRUE.equals(managedAR.getIsIDUPublic())) {
+				throw new IllegalArgumentException(
+						"Cannot list public submission info for an access requirement whose IDUs are not public.");
+			}
+		} else if (ar instanceof JsonSchemaAccessRequirement schemaAR) {
+			// Listing who was approved is itself a disclosure, so ACT opts in to it separately from the public answers
+			if (!Boolean.TRUE.equals(schemaAR.getAreApprovedSubmissionsPublic())) {
+				throw new IllegalArgumentException(
+						"Cannot list public submission info for an access requirement whose approved submissions are not public.");
+			}
+		} else {
+			throw new IllegalArgumentException("Public submission info is only available for a"
+					+ " ManagedACTAccessRequirement or a JsonSchemaAccessRequirement.");
+		}
+
+		NextPageToken token = new NextPageToken(request.getNextPageToken());
+		List<Submission> submissions = submissionDao.listLatestApprovedSubmissionPerRequest(
+				request.getAccessRequirementId(), token.getLimitForQuery(), token.getOffset());
+
+		// A page usually spans few template versions, so each is read once
+		Map<FormTemplateReference, List<String>> publicPathsByTemplate = new HashMap<>();
+		List<PublicSubmissionInfo> results = submissions.stream()
+				.map(submission -> toPublicSubmissionInfo(submission, publicPathsByTemplate))
+				// mutable, since the token removes the extra row that was read to detect a next page
+				.collect(Collectors.toList());
+		String nextPageToken = token.getNextPageTokenForCurrentResults(results);
+		return new PublicSubmissionInfoPage().setResults(results).setNextPageToken(nextPageToken);
+	}
+
+	private PublicSubmissionInfo toPublicSubmissionInfo(Submission submission,
+			Map<FormTemplateReference, List<String>> publicPathsByTemplate) {
+		PublicSubmissionInfo info = new PublicSubmissionInfo().setSubmittedBy(submission.getSubmittedBy())
+				.setModifiedOn(submission.getModifiedOn());
+		FormTemplateReference templateRef = submission.getFormTemplateRef();
+		if (templateRef != null && submission.getSchemaData() != null) {
+			// A template version is immutable, so its isPublic flags are those in effect when the submission was made
+			List<String> publicPaths = publicPathsByTemplate.computeIfAbsent(templateRef, this::getPublicSchemaPaths);
+			JSONObject answers = new JSONObject(submission.getSchemaData().toString());
+			return info.setTemplateRef(templateRef)
+					.setPublicValues(new JSONObjectAdapterImpl(copyPublicValues(answers, publicPaths)));
+		}
+		// A submission made without a form template has only its research project to disclose
+		JSONObject publicValues = new JSONObject();
+		ResearchProject researchProject = submission.getResearchProjectSnapshot();
+		if (researchProject != null) {
+			publicValues.putOpt("institution", researchProject.getInstitution());
+			publicValues.putOpt("projectLead", researchProject.getProjectLead());
+			publicValues.putOpt("intendedDataUseStatement",
+					researchProject.getIntendedDataUseStatement());
+		}
+		return info.setPublicValues(new JSONObjectAdapterImpl(publicValues));
+	}
+
+	private List<String> getPublicSchemaPaths(FormTemplateReference templateRef) {
+		FormTemplate template = formTemplateManager.getVersion(templateRef.getTemplateId(),
+				templateRef.getTemplateVersionNumber());
+		return template.getSteps().stream().flatMap(step -> step.getFields().stream())
+				.filter(field -> Boolean.TRUE.equals(field.getIsPublic())).map(FormTemplateField::getSchemaPath)
+				.toList();
+	}
+
+	/**
+	 * @return A sparse copy of the answers in the same shape, holding only the answers at the given
+	 *         JSON pointers. A pointer that was not answered is left out.
+	 */
+	private static JSONObject copyPublicValues(JSONObject answers, List<String> publicPaths) {
+		JSONObject publicValues = new JSONObject();
+		for (String path : publicPaths) {
+			// The path is read with the same names it is written with, since org.json's own pointer parsing
+			// resolves some names that FormTemplateValidator accepts to a different property
+			List<String> names = Arrays.stream(path.substring(1).split("/", -1))
+					.map(FormTemplateValidator::unescapeJsonPointerToken).toList();
+			Object value = answers;
+			for (String name : names) {
+				value = value instanceof JSONObject object ? object.opt(name) : null;
+			}
+			if (value == null) {
+				continue;
+			}
+			JSONObject parent = publicValues;
+			for (String name : names.subList(0, names.size() - 1)) {
+				JSONObject child = parent.optJSONObject(name);
+				if (child == null) {
+					child = new JSONObject();
+					parent.put(name, child);
+				}
+				parent = child;
+			}
+			parent.put(names.get(names.size() - 1), value);
+		}
+		return publicValues;
 	}
 
 	@Override

@@ -20,6 +20,8 @@ import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
 import org.sagebionetworks.repo.model.dataaccess.Submission;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPage;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPageRequest;
@@ -106,6 +108,11 @@ public class DataAccessServiceImpl implements DataAccessService {
 	public SubmissionInfoPage listInfoForApprovedSubmissions(Long userId, SubmissionInfoPageRequest request) {
 		UserInfo user = userManager.getUserInfo(userId);
 		return dataAccessSubmissionManager.listInfoForApprovedSubmissions(user, request);
+	}
+
+	@Override
+	public PublicSubmissionInfoPage listPublicSubmissionInfo(PublicSubmissionInfoPageRequest request) {
+		return dataAccessSubmissionManager.listPublicSubmissionInfo(request);
 	}
 
 	@Override
