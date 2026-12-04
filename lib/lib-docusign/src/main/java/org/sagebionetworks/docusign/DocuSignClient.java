@@ -3,6 +3,7 @@ package org.sagebionetworks.docusign;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,14 +24,19 @@ import org.sagebionetworks.repo.model.educ.EDucTemplatePage;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.stereotype.Service;
 
+import com.docusign.esign.model.CarbonCopy;
+import com.docusign.esign.model.CompositeTemplate;
 import com.docusign.esign.model.Document;
 import com.docusign.esign.model.Envelope;
 import com.docusign.esign.model.EnvelopeDefinition;
+import com.docusign.esign.model.EnvelopeDocument;
 import com.docusign.esign.model.EnvelopeSummary;
 import com.docusign.esign.model.EnvelopeTemplate;
 import com.docusign.esign.model.EnvelopeTemplateResults;
 import com.docusign.esign.model.EnvelopesInformation;
+import com.docusign.esign.model.InlineTemplate;
 import com.docusign.esign.model.Recipients;
+import com.docusign.esign.model.ServerTemplate;
 import com.docusign.esign.model.Signer;
 import com.docusign.esign.model.Tabs;
 import com.docusign.esign.model.TemplateInformation;
@@ -568,15 +574,24 @@ public class DocuSignClient {
 	 * rather than being silently masked.
 	 */
 	private void removeUnusedCollaboratorRecipients(String envelopeId) {
+		removeUnboundRecipients(envelopeId, true);
+	}
+
+	/**
+	 * Removes the signers instantiated from the template that were never given an address.
+	 *
+	 * @param collaboratorsOnly whether to leave unbound principal investigator and signing official roles in place
+	 */
+	private void removeUnboundRecipients(String envelopeId, boolean collaboratorsOnly) {
 		Envelope envelope = envelopesApi.getEnvelope(envelopeId);
 		if (envelope.getRecipients() == null || envelope.getRecipients().getSigners() == null) {
 			return;
 		}
 		List<Signer> unused = new ArrayList<>();
 		for (Signer signer : envelope.getRecipients().getSigners()) {
-			boolean isCollaborator = EDucTemplateRoles.isCollaborator(signer.getRoleName());
+			boolean isRemovable = !collaboratorsOnly || EDucTemplateRoles.isCollaborator(signer.getRoleName());
 			boolean hasNoEmail = signer.getEmail() == null || signer.getEmail().isBlank();
-			if (isCollaborator && hasNoEmail) {
+			if (isRemovable && hasNoEmail) {
 				Signer toRemove = new Signer();
 				toRemove.setRecipientId(signer.getRecipientId());
 				toRemove.setRoleName(signer.getRoleName());
@@ -639,6 +654,196 @@ public class DocuSignClient {
 			}
 			type.addTabWithLabel(tabs, tabLabel, tabEntry.getValue());
 		}
+	}
+
+	/**
+	 * The collaborator roles defined by the template the given envelope was created from, in collaborator order. These
+	 * are the slots a collaborator can be given on the envelope's document, whether or not the envelope uses them.
+	 */
+	public List<String> getTemplateCollaboratorRoles(String envelopeId) {
+		ValidateArgument.required(envelopeId, "envelopeId");
+		EnvelopeTemplate template = templatesApi.getTemplate(templateIdOf(envelopeId));
+		List<String> roles = new ArrayList<>();
+		for (Signer signer : template.getRecipients().getSigners()) {
+			if (EDucTemplateRoles.isCollaborator(signer.getRoleName())) {
+				roles.add(signer.getRoleName());
+			}
+		}
+		roles.sort((first, second) -> Integer.compare(EDucTemplateRoles.collaboratorIndex(first),
+				EDucTemplateRoles.collaboratorIndex(second)));
+		return roles;
+	}
+
+	/**
+	 * Creates, as a draft, an amendment of a completed envelope: a new envelope whose document is the completed one's
+	 * signed document, with the fields of the given roles struck through, routed to the given signers only.
+	 * <p>
+	 * The envelope is still created from the completed envelope's template, with its document replaced, so that an
+	 * added signer's tabs are placed where the template places that role's, and so that the new envelope reports the
+	 * template it came from as any other does. The template's other roles are instantiated unbound;
+	 * {@link #sendAmendment(String)} removes them.
+	 * <p>
+	 * An amendment that adds nobody has no one to sign it, and goes to a carbon copy recipient instead, which DocuSign
+	 * completes as soon as it is sent.
+	 *
+	 * @param baseEnvelopeId the completed envelope being amended
+	 * @param addedSigners   map from role name to the signer added in that role; empty when nobody is added
+	 * @param tabValues      map from (roleName, tabLabel) to the text value to pre-fill for the added signers
+	 * @param struckRoles    the roles, already signed on the base envelope's document, whose fields are struck through
+	 * @param carbonCopy     the recipient of an amendment that adds nobody; null when signers are added
+	 * @return the ID of the draft
+	 * @throws IllegalStateException if the completed envelope does not have exactly one document
+	 */
+	public String createAmendment(String baseEnvelopeId, Map<String, RecipientInfo> addedSigners,
+			Map<RoleLabelKey, String> tabValues, Set<String> struckRoles, RecipientInfo carbonCopy) {
+		ValidateArgument.required(baseEnvelopeId, "baseEnvelopeId");
+		ValidateArgument.required(addedSigners, "addedSigners");
+		ValidateArgument.required(tabValues, "tabValues");
+		ValidateArgument.required(struckRoles, "struckRoles");
+		ValidateArgument.requirement(addedSigners.isEmpty() == (carbonCopy != null),
+				"An amendment goes to either the added signers or a carbon copy recipient.");
+
+		String templateId = templateIdOf(baseEnvelopeId);
+		ValidatedTemplate validated = loadValidatedTemplate(templateId);
+		EDucTemplateLayout layout = validated.layout();
+		EnvelopeDocument signed = singleContentDocument(baseEnvelopeId);
+		String documentId = signed.getDocumentId();
+
+		byte[] pdf = PdfStrikeThrough.strikeThrough(envelopesApi.getDocument(baseEnvelopeId, documentId),
+				struckPlacements(validated, struckRoles, documentId));
+
+		// Keeping the base document's ID is what lets the template's placements land on its replacement.
+		Document replacement = new Document();
+		replacement.setDocumentId(documentId);
+		replacement.setName(signed.getName());
+		replacement.setFileExtension("pdf");
+		replacement.setDocumentBase64(Base64.getEncoder().encodeToString(pdf));
+
+		ServerTemplate serverTemplate = new ServerTemplate();
+		serverTemplate.setSequence("1");
+		serverTemplate.setTemplateId(templateId);
+		InlineTemplate inlineTemplate = new InlineTemplate();
+		inlineTemplate.setSequence("2");
+		inlineTemplate.setRecipients(amendmentRecipients(addedSigners, tabValues, layout, carbonCopy));
+		CompositeTemplate composite = new CompositeTemplate();
+		composite.setServerTemplates(List.of(serverTemplate));
+		composite.setInlineTemplates(List.of(inlineTemplate));
+		composite.setDocument(replacement);
+
+		EnvelopeDefinition definition = new EnvelopeDefinition();
+		definition.setCompositeTemplates(List.of(composite));
+		definition.setEmailSubject(validated.template().getEmailSubject());
+		definition.setStatus("created");
+
+		String envelopeId = envelopesApi.createEnvelope(definition).getEnvelopeId();
+		applySenderFields(envelopeId, addedSignerValues(tabValues, addedSigners.keySet()), layout);
+		return envelopeId;
+	}
+
+	/**
+	 * Sends an amendment created by {@link #createAmendment}. Every role it left unbound is removed first, the principal
+	 * investigator and signing official included: an amendment is routed to its added signers alone.
+	 */
+	public void sendAmendment(String envelopeId) {
+		ValidateArgument.required(envelopeId, "envelopeId");
+		removeUnboundRecipients(envelopeId, false);
+		Envelope envelope = new Envelope();
+		envelope.setStatus("sent");
+		envelopesApi.updateEnvelope(envelopeId, envelope);
+	}
+
+	/**
+	 * Where {@link #createAmendment} would strike through the given roles' fields on the completed envelope's document,
+	 * and how each field's bounds were found, without creating anything. For diagnosing an amendment's marks.
+	 */
+	List<PdfStrikeThrough.Strike> planStrikeThrough(String baseEnvelopeId, Set<String> struckRoles) {
+		ValidatedTemplate validated = loadValidatedTemplate(templateIdOf(baseEnvelopeId));
+		String documentId = singleContentDocument(baseEnvelopeId).getDocumentId();
+		return PdfStrikeThrough.plan(envelopesApi.getDocument(baseEnvelopeId, documentId),
+				struckPlacements(validated, struckRoles, documentId));
+	}
+
+	// An envelope also lists the documents DocuSign adds itself, such as the certificate of completion.
+	private EnvelopeDocument singleContentDocument(String envelopeId) {
+		List<EnvelopeDocument> content = new ArrayList<>();
+		for (EnvelopeDocument document : envelopesApi.listDocuments(envelopeId)) {
+			if ("content".equalsIgnoreCase(document.getType())) {
+				content.add(document);
+			}
+		}
+		if (content.size() != 1) {
+			throw new IllegalStateException("Expected envelope " + envelopeId + " to have exactly one document but found "
+					+ content.size() + ".");
+		}
+		return content.get(0);
+	}
+
+	/**
+	 * Where the fields of the given roles sit on the document: the template's placement of each role's own tabs, and
+	 * of any of its fields the template authored as sender fields, which belong to the document instead.
+	 */
+	private static List<TabPlacement> struckPlacements(ValidatedTemplate validated, Set<String> struckRoles,
+			String documentId) {
+		Map<String, Signer> templateSigners = signersByRole(validated.template());
+		List<TabPlacement> placements = new ArrayList<>();
+		for (String roleName : struckRoles) {
+			Signer templateSigner = templateSigners.get(roleName);
+			if (templateSigner == null) {
+				throw new IllegalArgumentException("The template does not define the role '" + roleName + "'.");
+			}
+			placements.addAll(TabPlacement.onDocument(templateSigner.getTabs(), documentId));
+			for (Text senderField : validated.layout().senderFieldDefinitions()) {
+				if (documentId.equals(senderField.getDocumentId()) && belongsToRole(senderField.getTabLabel(), roleName)) {
+					TabPlacement.of(senderField).ifPresent(placements::add);
+				}
+			}
+		}
+		return placements;
+	}
+
+	// Every field label of a role begins with the role's name; the separator keeps collaborator_1 from matching collaborator_10.
+	private static boolean belongsToRole(String tabLabel, String roleName) {
+		return tabLabel != null && tabLabel.startsWith(roleName + "_");
+	}
+
+	private static Recipients amendmentRecipients(Map<String, RecipientInfo> addedSigners,
+			Map<RoleLabelKey, String> tabValues, EDucTemplateLayout layout, RecipientInfo carbonCopy) {
+		Recipients recipients = new Recipients();
+		int recipientId = 0;
+		for (String roleName : addedSigners.keySet()) {
+			RecipientInfo recipient = requireRecipient(addedSigners, roleName);
+			Signer signer = new Signer();
+			signer.setRecipientId(Integer.toString(++recipientId));
+			signer.setRoleName(roleName);
+			signer.setEmail(recipient.email());
+			signer.setName(recipient.name());
+			Tabs tabs = new Tabs();
+			fillTabsForRole(roleName, tabs, tabValues, layout);
+			signer.setTabs(tabs);
+			recipients.addSignersItem(signer);
+		}
+		if (carbonCopy != null) {
+			ValidateArgument.requiredNotBlank(carbonCopy.email(), "carbonCopy.email");
+			ValidateArgument.requiredNotBlank(carbonCopy.name(), "carbonCopy.name");
+			CarbonCopy copy = new CarbonCopy();
+			copy.setRecipientId(Integer.toString(++recipientId));
+			copy.setEmail(carbonCopy.email());
+			copy.setName(carbonCopy.name());
+			recipients.addCarbonCopiesItem(copy);
+		}
+		return recipients;
+	}
+
+	// Only the added signers' values are written: everyone else's are already in the signed document.
+	private static Map<RoleLabelKey, String> addedSignerValues(Map<RoleLabelKey, String> tabValues,
+			Set<String> addedRoles) {
+		Map<RoleLabelKey, String> values = new LinkedHashMap<>();
+		for (Map.Entry<RoleLabelKey, String> entry : tabValues.entrySet()) {
+			if (addedRoles.contains(entry.getKey().roleName())) {
+				values.put(entry.getKey(), entry.getValue());
+			}
+		}
+		return values;
 	}
 
 	public void voidEnvelope(String envelopeId, String reason) {

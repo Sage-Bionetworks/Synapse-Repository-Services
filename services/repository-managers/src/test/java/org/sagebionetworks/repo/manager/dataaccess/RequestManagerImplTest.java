@@ -138,7 +138,7 @@ public class RequestManagerImplTest {
 	 */
 	private Renewal storedRenewal() {
 		Renewal stored = RequestManagerImpl.createRenewalFromApprovedRequest(request);
-		stored.setEDucSignatureEnvelopeId(request.getEDucSignatureEnvelopeId());
+		stored.setEDucSignatureEnvelopeIds(request.getEDucSignatureEnvelopeIds());
 		stored.setAccessRequirementVersionNumber(request.getAccessRequirementVersionNumber());
 		return stored;
 	}
@@ -716,10 +716,10 @@ public class RequestManagerImplTest {
 	}
 
 	@Test
-	public void testUpdatePreservesEDucSignatureEnvelopeId() {
+	public void testUpdatePreservesEDucSignatureEnvelopeIds() {
 		when(mockFileHandleAuthorizationManager.canAccessRawFileHandlesByIds(mockUser, List.of())).thenReturn(AuthorizationStatus.authorized());
-		// The persisted (original) request has an envelope id set by the server.
-		request.setEDucSignatureEnvelopeId("server-managed-envelope");
+		// The persisted (original) request has an amended eDUC, its envelopes set by the server.
+		request.setEDucSignatureEnvelopeIds(List.of("server-managed-base", "server-managed-envelope"));
 
 		when(mockUser.getId()).thenReturn(1L);
 		when(mockRequestDao.getForUpdate(requestId)).thenReturn(storedRenewal());
@@ -729,8 +729,8 @@ public class RequestManagerImplTest {
 		when(mockAccessRequirement.getVersionNumber()).thenReturn(7L);
 
 		Renewal toUpdate = RequestManagerImpl.createRenewalFromApprovedRequest(request);
-		// A stale client copy tries to send a different envelope id.
-		toUpdate.setEDucSignatureEnvelopeId("stale-envelope");
+		// A stale client copy tries to send different envelopes.
+		toUpdate.setEDucSignatureEnvelopeIds(List.of("stale-envelope"));
 
 		// call under test
 		manager.update(mockUser, toUpdate);
@@ -738,13 +738,14 @@ public class RequestManagerImplTest {
 		ArgumentCaptor<Renewal> captor = ArgumentCaptor.forClass(Renewal.class);
 		verify(mockRequestDao).update(captor.capture());
 		// The server-managed value from the original is preserved, not the client's stale value.
-		assertEquals("server-managed-envelope", captor.getValue().getEDucSignatureEnvelopeId());
+		assertEquals(List.of("server-managed-base", "server-managed-envelope"),
+				captor.getValue().getEDucSignatureEnvelopeIds());
 	}
 
 	@Test
 	public void testUpdateValidatesEnvelopeCompletionAgainstServerEnvelopeId() {
-		// The persisted request has an in-flight (not completed) eDUC envelope.
-		request.setEDucSignatureEnvelopeId("server-managed-envelope");
+		// The persisted request has an in-flight (not completed) amendment on top of a completed eDUC envelope.
+		request.setEDucSignatureEnvelopeIds(List.of("server-managed-base", "server-managed-envelope"));
 		EDucSignatureStatus status = new EDucSignatureStatus();
 		status.setDucStatus(EDucStatusEnum.sent);
 		when(mockDocuSignClient.getEnvelopeStatus("server-managed-envelope"))
@@ -761,7 +762,7 @@ public class RequestManagerImplTest {
 		// completion check must run against the server's (in-flight) envelope, not the client's
 		// null, so the update is rejected.
 		Renewal toUpdate = RequestManagerImpl.createRenewalFromApprovedRequest(request);
-		toUpdate.setEDucSignatureEnvelopeId(null);
+		toUpdate.setEDucSignatureEnvelopeIds(null);
 		toUpdate.setDucFileHandleId("777");
 
 		// call under test
@@ -773,10 +774,10 @@ public class RequestManagerImplTest {
 	}
 
 	@Test
-	public void testUpdateDoesNotResurrectClearedEDucSignatureEnvelopeId() {
+	public void testUpdateDoesNotResurrectClearedEDucSignatureEnvelopeIds() {
 		when(mockFileHandleAuthorizationManager.canAccessRawFileHandlesByIds(mockUser, List.of())).thenReturn(AuthorizationStatus.authorized());
 		// The persisted (original) request has no envelope id (e.g. signature was cancelled).
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 
 		when(mockUser.getId()).thenReturn(1L);
 		when(mockRequestDao.getForUpdate(requestId)).thenReturn(storedRenewal());
@@ -787,7 +788,7 @@ public class RequestManagerImplTest {
 
 		Renewal toUpdate = RequestManagerImpl.createRenewalFromApprovedRequest(request);
 		// A stale client copy still carries the old envelope id.
-		toUpdate.setEDucSignatureEnvelopeId("stale-envelope");
+		toUpdate.setEDucSignatureEnvelopeIds(List.of("stale-envelope"));
 
 		// call under test
 		manager.update(mockUser, toUpdate);
@@ -795,7 +796,7 @@ public class RequestManagerImplTest {
 		ArgumentCaptor<Renewal> captor = ArgumentCaptor.forClass(Renewal.class);
 		verify(mockRequestDao).update(captor.capture());
 		// The cleared value is not resurrected from the stale client copy.
-		assertNull(captor.getValue().getEDucSignatureEnvelopeId());
+		assertNull(captor.getValue().getEDucSignatureEnvelopeIds());
 	}
 
 	@Test
@@ -1145,7 +1146,7 @@ public class RequestManagerImplTest {
 	public void testValidateEnvelopeCompletionWithCompletedEnvelope() {
 		Request request = createNewRequest();
 		request.setDucFileHandleId("fh-duc");
-		request.setEDucSignatureEnvelopeId("env-1");
+		request.setEDucSignatureEnvelopeIds(List.of("env-1"));
 		EDucSignatureStatus status = new EDucSignatureStatus();
 		status.setDucStatus(EDucStatusEnum.completed);
 		when(mockDocuSignClient.getEnvelopeStatus("env-1"))
@@ -1159,7 +1160,7 @@ public class RequestManagerImplTest {
 	public void testValidateEnvelopeCompletionWithIncompleteEnvelope() {
 		Request request = createNewRequest();
 		request.setDucFileHandleId("fh-duc");
-		request.setEDucSignatureEnvelopeId("env-1");
+		request.setEDucSignatureEnvelopeIds(List.of("env-1"));
 		EDucSignatureStatus status = new EDucSignatureStatus();
 		status.setDucStatus(EDucStatusEnum.sent);
 		when(mockDocuSignClient.getEnvelopeStatus("env-1"))
@@ -1176,7 +1177,7 @@ public class RequestManagerImplTest {
 	public void testValidateEnvelopeCompletionWithNoDucFileHandle() {
 		Request request = createNewRequest();
 		request.setDucFileHandleId(null);
-		request.setEDucSignatureEnvelopeId("env-1");
+		request.setEDucSignatureEnvelopeIds(List.of("env-1"));
 
 		// call under test — should not throw, no ducFileHandleId means nothing to validate
 		manager.validateEnvelopeCompletion(request);
@@ -1186,7 +1187,7 @@ public class RequestManagerImplTest {
 	public void testValidateEnvelopeCompletionWithNoEnvelope() {
 		Request request = createNewRequest();
 		request.setDucFileHandleId("fh-duc");
-		request.setEDucSignatureEnvelopeId(null);
+		request.setEDucSignatureEnvelopeIds(null);
 
 		// call under test — should not throw, traditional (non-eDUC) flow
 		manager.validateEnvelopeCompletion(request);

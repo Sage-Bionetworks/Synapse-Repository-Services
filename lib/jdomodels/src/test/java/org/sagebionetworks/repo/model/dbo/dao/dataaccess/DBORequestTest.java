@@ -59,6 +59,8 @@ public class DBORequestTest {
 		backup.setModifiedOn(1700000100000L);
 		backup.setEtag("etag-1234");
 		backup.setEDucContentHash("hash");
+		backup.setEDucNonCollaboratorHash("non-collaborator-hash");
+		backup.setEDucAmendmentsJson("{\"amendments\":[]}");
 		backup.setRequestSerialized(blob);
 		return backup;
 	}
@@ -85,17 +87,18 @@ public class DBORequestTest {
 		dto.setPrincipalInvestigator(
 				new PrincipalInvestigator().setUserId("606").setName("Ada PI").setInstitutionalEmail("ada@sage.org"));
 		dto.setSigningOfficial(new SigningOfficial().setName("Sam Official").setInstitutionalEmail("sam@sage.org"));
-		dto.setEDucSignatureEnvelopeId("envelope-abc");
 		dto.setSchemaData(new JSONObject(SCHEMA_DATA));
 		return dto;
 	}
 
 	/**
-	 * @return The row the DAO writes for the given request, with the content hash of {@link #createBackup(byte[])}
+	 * @return The row the DAO writes for the given request, with the content hashes of {@link #createBackup(byte[])}
 	 */
 	private static DBORequest createExpectedRequest(RequestInterface dto) {
 		DBORequest expected = RequestUtils.toDbo(dto);
 		expected.setEDucContentHash("hash");
+		expected.setEDucNonCollaboratorHash("non-collaborator-hash");
+		expected.setEDucAmendmentsJson("{\"amendments\":[]}");
 		return expected;
 	}
 
@@ -131,6 +134,21 @@ public class DBORequestTest {
 		DBORequest result = backup.getTranslator().createDatabaseObjectFromBackup(backup);
 
 		assertTranslated(expected, result);
+	}
+
+	/*
+	 * The blob fixtures hold the envelope id "envelope-abc" under the request's former single envelope field, which the
+	 * request no longer has. Only the column is read, and eDUC was never enabled on a stack that wrote blobs, so no row
+	 * loses a live envelope this way.
+	 */
+	@Test
+	public void testCreateDatabaseObjectFromBackupWithEnvelopeInBlobOnlyIgnoresIt() throws IOException {
+		DBORequest backup = createBackup(loadBlob("request-blob-v1.b64"));
+
+		// call under test
+		DBORequest result = backup.getTranslator().createDatabaseObjectFromBackup(backup);
+
+		assertNull(result.getEDucEnvelopeId());
 	}
 
 	@Test

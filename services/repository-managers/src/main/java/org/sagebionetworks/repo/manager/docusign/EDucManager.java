@@ -39,8 +39,10 @@ import org.sagebionetworks.repo.model.dataaccess.AccessorChange;
 import org.sagebionetworks.repo.model.dataaccess.PrincipalInvestigator;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.SigningOfficial;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendment;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.EDucQuotaDao;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestDAO;
+import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestUtils;
 import org.sagebionetworks.repo.model.educ.EDucFileHandleId;
 import org.sagebionetworks.repo.model.educ.EDucSignatureStatus;
 import org.sagebionetworks.repo.model.educ.EDucSignerStatus;
@@ -139,29 +141,19 @@ public class EDucManager {
 		Long userId = userInfo.getId();
 		Long arId = Long.parseLong(request.getAccessRequirementId());
 
-		long nowMs = clock.currentTimeMillis();
-		long thirtyDaysAgoMs = nowMs - THIRTY_DAYS_IN_MS;
-
-		long count = eDucQuotaDao.getCount(userId, arId, thirtyDaysAgoMs, nowMs);
-		if (count >= MAX_ENVELOPES_PER_MONTH) {
-			throw new IllegalArgumentException(
-					"User has exceeded their eDUC routing quota for the requested access requirement.");
-		}
-
-		long oneDayAgoMs = nowMs - ONE_DAY_IN_MS;
-		long globalCount = eDucQuotaDao.getGlobalCount(oneDayAgoMs, nowMs);
-		if (globalCount >= MAX_GLOBAL_ENVELOPES_PER_DAY) {
-			throw new IllegalArgumentException(
-					"The global daily eDUC routing limit has been reached. Please try again later.");
+		long count = monthlyEnvelopeCount(userId, arId);
+		Optional<String> quotaRefusal = reasonQuotaExceeded(count);
+		if (quotaRefusal.isPresent()) {
+			throw new IllegalArgumentException(quotaRefusal.get());
 		}
 
 		request = createDraftEDuc(request);
-		String envelopeId = request.getEDucSignatureEnvelopeId();
+		String envelopeId = RequestUtils.currentEnvelopeId(request);
 
 		docuSignClient.sendEnvelope(envelopeId);
 
 		eDucQuotaDao.create(userId, arId, envelopeId);
-		requestDao.setEDucContentHash(requestId, computeEDucContentHash(request));
+		recordContentHashes(requestId, request);
 
 		EDucSignatureQuota result = new EDucSignatureQuota();
 		result.setQuota((long) MAX_ENVELOPES_PER_MONTH);
@@ -191,6 +183,28 @@ public class EDucManager {
 		result.setQuota((long) MAX_ENVELOPES_PER_MONTH);
 		result.setRemaining(Math.max(0L, MAX_ENVELOPES_PER_MONTH - count));
 		return result;
+	}
+
+	// The envelopes the user has routed for the access requirement within the quota's window
+	private long monthlyEnvelopeCount(Long userId, Long arId) {
+		long nowMs = clock.currentTimeMillis();
+		return eDucQuotaDao.getCount(userId, arId, nowMs - THIRTY_DAYS_IN_MS, nowMs);
+	}
+
+	/**
+	 * @param monthlyCount the user's {@link #monthlyEnvelopeCount}
+	 * @return why another envelope may not be routed now, or empty if it may
+	 */
+	private Optional<String> reasonQuotaExceeded(long monthlyCount) {
+		if (monthlyCount >= MAX_ENVELOPES_PER_MONTH) {
+			return Optional.of("User has exceeded their eDUC routing quota for the requested access requirement.");
+		}
+		long nowMs = clock.currentTimeMillis();
+		long globalCount = eDucQuotaDao.getGlobalCount(nowMs - ONE_DAY_IN_MS, nowMs);
+		if (globalCount >= MAX_GLOBAL_ENVELOPES_PER_DAY) {
+			return Optional.of("The global daily eDUC routing limit has been reached. Please try again later.");
+		}
+		return Optional.empty();
 	}
 
 	public EDucSignatureQuota resetQuota(UserInfo userInfo, String accessRequirementId, Long userId) {
@@ -228,7 +242,11 @@ public class EDucManager {
 		// The envelope exists only to be rendered. Nothing about it is persisted, so that a preview cannot
 		// leave behind a draft that is later routed with the content the request happened to have when the
 		// preview was taken. Its sender fields are written when it is created, so they need no refreshing.
-		String envelopeId = createEnvelopeFromRequest(request);
+		// When updating would amend a completed eDUC, the preview is of that amendment, which costs no quota
+		// until it is actually routed.
+		UpdatePlan plan = planUpdate(request, null);
+		String envelopeId = plan instanceof Amendment amendment ? createAmendmentEnvelope(request, amendment)
+				: createEnvelopeFromRequest(request);
 		byte[] pdfBytes;
 		try {
 			pdfBytes = docuSignClient.getDocument(envelopeId);
@@ -286,21 +304,23 @@ public class EDucManager {
 	 * worse than a draft nobody sent. Refusing to route in that state would strand the request, since an
 	 * unsent envelope cannot be cancelled either.
 	 *
+	 * An amendment left in draft is not such an envelope: it sits on top of a completed one, which has been
+	 * routed, and {@link #updateRoutedEnvelope} replaces it.
+	 *
 	 * @throws IllegalArgumentException (HTTP 400) if the envelope exists and is past draft
 	 */
 	private void validateNotAlreadyRouted(RequestInterface request) {
-		String envelopeId = request.getEDucSignatureEnvelopeId();
-		if (envelopeId == null) {
+		List<String> envelopeIds = envelopeIds(request);
+		if (envelopeIds.isEmpty()) {
 			return;
 		}
-		EnvelopeStatusResult statusResult = docuSignClient.getEnvelopeStatus(envelopeId);
-		if (EDucStatusEnum.draft.equals(statusResult.status().getDucStatus())) {
+		EDucStatusEnum status = statusOf(RequestUtils.currentEnvelopeId(request));
+		if (envelopeIds.size() == 1 && EDucStatusEnum.draft.equals(status)) {
 			return;
 		}
-		// A terminal envelope cannot be corrected either, so the caller is told why rather than being
+		// An envelope that can be neither corrected nor amended is explained, rather than the caller being
 		// sent to an update that would refuse them in turn.
-		String remedy = reasonUpdateNotPossible(envelopeId, statusResult)
-				.orElse("Update the routed eDUC to apply changes to it.");
+		String remedy = reasonNotUpdatable(status).orElse("Update the routed eDUC to apply changes to it.");
 		throw new IllegalArgumentException("This eDUC has already been routed for signature. " + remedy);
 	}
 
@@ -315,7 +335,7 @@ public class EDucManager {
 	RequestInterface createDraftEDuc(RequestInterface request) {
 		String envelopeId = createEnvelopeFromRequest(request);
 
-		request.setEDucSignatureEnvelopeId(envelopeId);
+		request.setEDucSignatureEnvelopeIds(new ArrayList<>(List.of(envelopeId)));
 		requestDao.update(request);
 		return request;
 	}
@@ -376,13 +396,20 @@ public class EDucManager {
 	}
 
 	/**
-	 * Apply the current content of the request (signers and tab values) to the already-routed
-	 * eDUC envelope. The envelope is corrected in place (no new envelope is created, so there is
-	 * no quota impact). If the request has not been routed for signature, or the envelope's status
-	 * does not allow an update, an {@link IllegalArgumentException} is thrown (HTTP 400) with a
-	 * reason.
+	 * Apply the current content of the request to its routed eDUC.
+	 * <p>
+	 * An eDUC out for signature is corrected in place, with no new envelope and so no quota impact. A completed eDUC
+	 * whose request has since changed only its collaborators is amended: a new envelope, which counts against the
+	 * quota, is built on the signed document with the fields of removed collaborators struck through, and routed only
+	 * to the added collaborators (or, if nobody was added, completed at once with the requester copied). The amendment
+	 * becomes the request's current envelope; cancelling it reverts to the completed one.
+	 * <p>
+	 * An {@link IllegalArgumentException} (HTTP 400) with a reason is thrown if neither applies: the request has not
+	 * been routed, the envelope's status allows no change, an amendment is still out for signature, the request
+	 * changed more than its collaborators since completion, nothing changed, there are more added collaborators than
+	 * free collaborator places on the document, or the quota is exhausted.
 	 *
-	 * @return the signature status of the envelope after the update
+	 * @return the signature status of the request's current envelope after the update
 	 */
 	public EDucSignatureStatus updateRoutedEnvelope(UserInfo userInfo, String requestId) {
 		ValidateArgument.required(userInfo, "userInfo");
@@ -394,28 +421,18 @@ public class EDucManager {
 			throw new UnauthorizedException("Only the request creator or an administrator can update the signature.");
 		}
 
-		String envelopeId = request.getEDucSignatureEnvelopeId();
-		EnvelopeStatusResult statusResult = envelopeId == null ? null : docuSignClient.getEnvelopeStatus(envelopeId);
-
-		Optional<String> reason = reasonUpdateNotPossible(envelopeId, statusResult);
-		if (reason.isPresent()) {
-			throw new IllegalArgumentException(reason.get());
+		switch (planUpdate(request, userInfo.getId())) {
+			case Refusal refusal -> throw new IllegalArgumentException(refusal.reason());
+			case Correction correction -> correct(request, correction.envelopeId());
+			case Amendment amendment -> amend(userInfo, request, amendment);
 		}
-
-		validateEDucRequest(request);
-		EDucContent content = buildEDucContent(request, docuSignClient.getRecipients(envelopeId));
-
-		// The template is not named here: a correction has to be placed from the template the
-		// envelope was actually created from, which the client resolves from the envelope itself.
-		docuSignClient.correctEnvelope(envelopeId, content.recipients(), content.tabValues());
-		requestDao.setEDucContentHash(requestId, computeEDucContentHash(request));
 
 		return getSignatureStatus(userInfo, requestId);
 	}
 
 	/**
-	 * Determine whether the current content of the request could be applied to its routed eDUC
-	 * envelope (i.e. whether {@link #updateRoutedEnvelope} would succeed rather than return a 400).
+	 * Determine whether the current content of the request could be applied to its routed eDUC envelope (i.e.
+	 * whether {@link #updateRoutedEnvelope} would succeed rather than return a 400).
 	 *
 	 * @return true if an update is possible, false otherwise
 	 */
@@ -429,61 +446,269 @@ public class EDucManager {
 			throw new UnauthorizedException("Only the request creator or an administrator can check update status.");
 		}
 
-		String envelopeId = request.getEDucSignatureEnvelopeId();
-		EnvelopeStatusResult statusResult = envelopeId == null ? null : docuSignClient.getEnvelopeStatus(envelopeId);
+		return !(planUpdate(request, userInfo.getId()) instanceof Refusal);
+	}
 
-		return reasonUpdateNotPossible(envelopeId, statusResult).isEmpty();
+	static final String NOT_ROUTED = "This request has not been routed for signature.";
+	static final String AMENDMENT_IN_FLIGHT = "The eDUC cannot be updated because an amendment of it is out for"
+			+ " signature. Cancel the amendment to return to the completed eDUC, then update it again.";
+	static final String NOT_AMENDABLE = "The eDUC was completed before its collaborators could be amended. Cancel it"
+			+ " and route a new one to change it.";
+	static final String MORE_THAN_COLLABORATORS_CHANGED = "The eDUC has been completed, so only its collaborators can"
+			+ " be changed. Cancel it and route a new one to make other changes.";
+	static final String NOTHING_TO_AMEND = "The completed eDUC already has the request's collaborators, so there is"
+			+ " nothing to amend.";
+
+	/** What updating the request's eDUC would do. */
+	private sealed interface UpdatePlan permits Refusal, Correction, Amendment {}
+
+	/** Updating is not possible, for the given reason. */
+	private record Refusal(String reason) implements UpdatePlan {}
+
+	/** The given envelope, out for signature, is corrected in place. */
+	private record Correction(String envelopeId) implements UpdatePlan {}
+
+	/**
+	 * A new envelope is built on the completed one.
+	 *
+	 * @param keptEnvelopeIds the envelopes the amendment goes on top of, oldest first; the last is the one it amends
+	 * @param unsentDraftId   an earlier amendment whose send failed, which this one replaces; null if there is none
+	 * @param addedByRole     the collaborators added, by the free collaborator role each is given
+	 * @param struckRoles     the collaborator roles whose occupants have been removed
+	 */
+	private record Amendment(List<String> keptEnvelopeIds, String unsentDraftId,
+			Map<String, CollaboratorInfo> addedByRole, Set<String> struckRoles) implements UpdatePlan {
+
+		String baseEnvelopeId() {
+			return keptEnvelopeIds.get(keptEnvelopeIds.size() - 1);
+		}
 	}
 
 	/**
-	 * Shared updatability logic used by both {@link #updateRoutedEnvelope} and
-	 * {@link #canUpdateRoutedEnvelopePrecheck}.
+	 * Works out what updating the request's eDUC would do, without changing anything.
 	 *
-	 * @return {@link Optional#empty()} if an update is possible, otherwise a human-readable reason
-	 *         why the update is not possible.
+	 * @param quotaUserId the user an amendment would count against, whose quota is checked; null to leave the quota
+	 *                    unchecked, as a preview does
 	 */
-	Optional<String> reasonUpdateNotPossible(String envelopeId, EnvelopeStatusResult statusResult) {
-		if (envelopeId == null) {
-			return Optional.of("This request has not been routed for signature.");
+	private UpdatePlan planUpdate(RequestInterface request, Long quotaUserId) {
+		List<String> envelopeIds = envelopeIds(request);
+		if (envelopeIds.isEmpty()) {
+			return new Refusal(NOT_ROUTED);
 		}
-		EDucStatusEnum status = statusResult.status().getDucStatus();
+		String unsentDraftId = null;
+		EDucStatusEnum status = statusOf(envelopeIds.get(envelopeIds.size() - 1));
 		if (EDucStatusEnum.draft.equals(status)) {
-			return Optional.of("This request has not been routed for signature.");
+			if (envelopeIds.size() == 1) {
+				return new Refusal(NOT_ROUTED);
+			}
+			// An amendment is recorded before it is sent, so a failed send leaves it in draft on top of the
+			// completed envelope. That envelope is what gets amended again, the draft being replaced.
+			unsentDraftId = envelopeIds.get(envelopeIds.size() - 1);
+			envelopeIds = envelopeIds.subList(0, envelopeIds.size() - 1);
+			status = statusOf(envelopeIds.get(envelopeIds.size() - 1));
 		}
 		if (EDucStatusEnum.sent.equals(status) || EDucStatusEnum.delivered.equals(status)) {
-			return Optional.empty();
+			// An amendment's document carries strike-throughs drawn for the collaborators removed when it was
+			// built, which correcting its recipients could not redraw.
+			return envelopeIds.size() > 1 ? new Refusal(AMENDMENT_IN_FLIGHT)
+					: new Correction(envelopeIds.get(0));
 		}
-		return Optional.of(switch (status) {
-			case completed -> "The eDUC cannot be updated because it has already been completed.";
-			case declined -> "The eDUC cannot be updated because a signer declined to sign.";
-			case voided -> "The eDUC cannot be updated because it has been cancelled.";
-			case correct -> "The eDUC cannot be updated because it is currently being corrected.";
-			default -> "The eDUC cannot be updated in its current status: " + status + ".";
-		});
+		if (EDucStatusEnum.completed.equals(status)) {
+			return planAmendment(request, envelopeIds, unsentDraftId, quotaUserId);
+		}
+		return new Refusal(reasonNotUpdatable(status).orElse(NOT_ROUTED));
+	}
+
+	private UpdatePlan planAmendment(RequestInterface request, List<String> envelopeIds, String unsentDraftId,
+			Long quotaUserId) {
+		try {
+			validateEDucRequest(request);
+		} catch (IllegalArgumentException e) {
+			return new Refusal(e.getMessage());
+		}
+		String nonCollaboratorHash = requestDao.getEDucNonCollaboratorHash(request.getId());
+		if (nonCollaboratorHash == null) {
+			return new Refusal(NOT_AMENDABLE);
+		}
+		if (!nonCollaboratorHash.equals(computeNonCollaboratorHash(request))) {
+			return new Refusal(MORE_THAN_COLLABORATORS_CHANGED);
+		}
+
+		// Every collaborator role used on any of the envelopes is taken, struck through or not: a struck field is
+		// still on the document, and a role whose signer was removed is never given to anyone else.
+		Map<String, String> occupantByRole = collaboratorOccupants(envelopeIds);
+		Set<String> struckBefore = struckRoles(request.getId(), envelopeIds);
+		List<String> collaboratorIds = buildCollaboratorUserIds(request);
+
+		Set<String> present = new HashSet<>();
+		Set<String> struck = new LinkedHashSet<>();
+		for (Map.Entry<String, String> occupant : occupantByRole.entrySet()) {
+			if (struckBefore.contains(occupant.getKey())) {
+				continue;
+			}
+			// A signer whose address no longer resolves to a user cannot be shown to still be a collaborator, so
+			// their field is struck through, and if they are one they are added again under their current address.
+			String userId = occupant.getValue();
+			if (userId != null && collaboratorIds.contains(userId)) {
+				present.add(userId);
+			} else {
+				struck.add(occupant.getKey());
+			}
+		}
+		List<String> addedIds = collaboratorIds.stream().filter(id -> !present.contains(id)).toList();
+		if (struck.isEmpty() && addedIds.isEmpty()) {
+			return new Refusal(NOTHING_TO_AMEND);
+		}
+
+		String baseEnvelopeId = envelopeIds.get(envelopeIds.size() - 1);
+		List<String> freeRoles = docuSignClient.getTemplateCollaboratorRoles(baseEnvelopeId).stream()
+				.filter(role -> !occupantByRole.containsKey(role)).toList();
+		if (addedIds.size() > freeRoles.size()) {
+			return new Refusal(String.format(
+					"The eDUC has room for %d more collaborator(s), but %d have been added.", freeRoles.size(),
+					addedIds.size()));
+		}
+		if (quotaUserId != null) {
+			Optional<String> quotaRefusal = reasonQuotaExceeded(
+					monthlyEnvelopeCount(quotaUserId, Long.parseLong(request.getAccessRequirementId())));
+			if (quotaRefusal.isPresent()) {
+				return new Refusal(quotaRefusal.get());
+			}
+		}
+
+		Map<String, CollaboratorInfo> addedByRole = new LinkedHashMap<>();
+		List<CollaboratorInfo> added = gatherCollaboratorInfos(addedIds);
+		for (int i = 0; i < added.size(); i++) {
+			addedByRole.put(freeRoles.get(i), added.get(i));
+		}
+		return new Amendment(List.copyOf(envelopeIds), unsentDraftId, addedByRole, struck);
+	}
+
+	/**
+	 * The user in each collaborator role signed on the given envelopes, or null for one whose address belongs to no
+	 * user.
+	 */
+	private Map<String, String> collaboratorOccupants(List<String> envelopeIds) {
+		Map<String, String> occupantByRole = new LinkedHashMap<>();
+		for (String envelopeId : envelopeIds) {
+			for (EnvelopeRecipient recipient : docuSignClient.getRecipients(envelopeId)) {
+				if (EDucTemplateRoles.isCollaborator(recipient.roleName())) {
+					occupantByRole.put(recipient.roleName(), resolveUserId(recipient.email()));
+				}
+			}
+		}
+		return occupantByRole;
+	}
+
+	// The roles struck through by the amendments among the given envelopes; a cancelled amendment's no longer count
+	private Set<String> struckRoles(String requestId, List<String> envelopeIds) {
+		Set<String> struck = new HashSet<>();
+		for (EDucAmendment amendment : requestDao.getEDucAmendments(requestId)) {
+			if (envelopeIds.contains(amendment.getEnvelopeId()) && amendment.getStruckCollaboratorRoles() != null) {
+				struck.addAll(amendment.getStruckCollaboratorRoles());
+			}
+		}
+		return struck;
+	}
+
+	private void correct(RequestInterface request, String envelopeId) {
+		validateEDucRequest(request);
+		EDucContent content = buildEDucContent(request, docuSignClient.getRecipients(envelopeId));
+
+		// The template is not named here: a correction has to be placed from the template the
+		// envelope was actually created from, which the client resolves from the envelope itself.
+		docuSignClient.correctEnvelope(envelopeId, content.recipients(), content.tabValues());
+		recordContentHashes(request.getId(), request);
+	}
+
+	/**
+	 * Routes the amendment, recording it on the request first for the same reason {@link #routeForSignature} records
+	 * an envelope before sending it: a sent envelope Synapse has forgotten could be neither cancelled nor reported on.
+	 */
+	private void amend(UserInfo userInfo, RequestInterface request, Amendment amendment) {
+		if (amendment.unsentDraftId() != null) {
+			discardQuietly(amendment.unsentDraftId());
+		}
+		String amendmentId = createAmendmentEnvelope(request, amendment);
+
+		List<String> envelopeIds = new ArrayList<>(amendment.keptEnvelopeIds());
+		envelopeIds.add(amendmentId);
+		request.setEDucSignatureEnvelopeIds(envelopeIds);
+		requestDao.update(request);
+		// The hash is only overwritten once the amendment is sent, so this is still the completed envelope's, which
+		// no longer changes: a completed envelope cannot be corrected.
+		recordAmendment(request.getId(), envelopeIds,
+				new EDucAmendment().setEnvelopeId(amendmentId)
+						.setReplacedContentHash(requestDao.getEDucContentHash(request.getId()))
+						.setStruckCollaboratorRoles(new ArrayList<>(amendment.struckRoles())));
+
+		docuSignClient.sendAmendment(amendmentId);
+
+		eDucQuotaDao.create(userInfo.getId(), Long.parseLong(request.getAccessRequirementId()), amendmentId);
+		recordContentHashes(request.getId(), request);
+	}
+
+	// Amendments whose envelopes have since been cancelled are dropped, so that the record stays as small as the stack
+	private void recordAmendment(String requestId, List<String> envelopeIds, EDucAmendment amendment) {
+		List<EDucAmendment> amendments = new ArrayList<>();
+		for (EDucAmendment existing : requestDao.getEDucAmendments(requestId)) {
+			if (envelopeIds.contains(existing.getEnvelopeId())) {
+				amendments.add(existing);
+			}
+		}
+		amendments.add(amendment);
+		requestDao.setEDucAmendments(requestId, amendments);
+	}
+
+	/**
+	 * Creates the amendment's envelope as a draft, without recording it anywhere. An amendment that adds nobody is
+	 * copied to the requester, which completes it as soon as it is sent.
+	 */
+	private String createAmendmentEnvelope(RequestInterface request, Amendment amendment) {
+		Map<String, RecipientInfo> signers = collaboratorRecipients(amendment.addedByRole());
+		Map<RoleLabelKey, String> tabValues = collaboratorTabValues(amendment.addedByRole());
+		RecipientInfo carbonCopy = signers.isEmpty() ? requesterRecipient(request) : null;
+		return docuSignClient.createAmendment(amendment.baseEnvelopeId(), signers, tabValues, amendment.struckRoles(),
+				carbonCopy);
+	}
+
+	private RecipientInfo requesterRecipient(RequestInterface request) {
+		CollaboratorInfo requester = gatherCollaboratorInfos(List.of(request.getCreatedBy())).get(0);
+		return new RecipientInfo(requester.email(), displayName(requester));
+	}
+
+	/**
+	 * Why an envelope in the given status can be neither corrected nor amended, or empty if it is one that can be:
+	 * out for signature, completed, or an amendment left in draft, which an update replaces.
+	 */
+	static Optional<String> reasonNotUpdatable(EDucStatusEnum status) {
+		return switch (status) {
+			case sent, delivered, completed, draft -> Optional.empty();
+			case declined -> Optional.of("The eDUC cannot be updated because a signer declined to sign.");
+			case voided -> Optional.of("The eDUC cannot be updated because it has been cancelled.");
+			case correct -> Optional.of("The eDUC cannot be updated because it is currently being corrected.");
+		};
+	}
+
+	private EDucStatusEnum statusOf(String envelopeId) {
+		return docuSignClient.getEnvelopeStatus(envelopeId).status().getDucStatus();
+	}
+
+	private static List<String> envelopeIds(RequestInterface request) {
+		return request.getEDucSignatureEnvelopeIds() == null ? List.of() : request.getEDucSignatureEnvelopeIds();
+	}
+
+	private void recordContentHashes(String requestId, RequestInterface request) {
+		requestDao.setEDucContentHashes(requestId, computeEDucContentHash(request), computeNonCollaboratorHash(request));
 	}
 
 	/**
 	 * Computes a stable hash of the request fields that determine the eDUC envelope content. This
-	 * is recorded whenever the envelope is routed or corrected, so that a later change to any of
+	 * is recorded whenever the envelope is routed, corrected or amended, so that a later change to any of
 	 * these fields can be detected (see {@link #getSignatureStatus} setting includesRequestChanges).
 	 */
 	static String computeEDucContentHash(RequestInterface request) {
-		StringBuilder builder = new StringBuilder();
-		builder.append("createdBy=").append(request.getCreatedBy()).append('\n');
-		builder.append("institution=").append(request.getInstitution()).append('\n');
-
-		PrincipalInvestigator pi = request.getPrincipalInvestigator();
-		if (pi != null) {
-			builder.append("pi.userId=").append(pi.getUserId()).append('\n');
-			builder.append("pi.name=").append(pi.getName()).append('\n');
-			builder.append("pi.email=").append(pi.getInstitutionalEmail()).append('\n');
-		}
-
-		SigningOfficial so = request.getSigningOfficial();
-		if (so != null) {
-			builder.append("so.name=").append(so.getName()).append('\n');
-			builder.append("so.email=").append(so.getInstitutionalEmail()).append('\n');
-		}
+		StringBuilder builder = nonCollaboratorContent(request);
 
 		// Collaborators drive the envelope's recipient set, keyed by userId + change type. The
 		// list order is significant because it determines the collaborator_N role assignment.
@@ -502,6 +727,34 @@ public class EDucManager {
 		return DigestUtils.sha256Hex(builder.toString());
 	}
 
+	/**
+	 * A stable hash of the fields {@link #computeEDucContentHash} covers apart from the collaborators. A completed eDUC
+	 * may only be amended while this is unchanged.
+	 */
+	static String computeNonCollaboratorHash(RequestInterface request) {
+		return DigestUtils.sha256Hex(nonCollaboratorContent(request).toString());
+	}
+
+	private static StringBuilder nonCollaboratorContent(RequestInterface request) {
+		StringBuilder builder = new StringBuilder();
+		builder.append("createdBy=").append(request.getCreatedBy()).append('\n');
+		builder.append("institution=").append(request.getInstitution()).append('\n');
+
+		PrincipalInvestigator pi = request.getPrincipalInvestigator();
+		if (pi != null) {
+			builder.append("pi.userId=").append(pi.getUserId()).append('\n');
+			builder.append("pi.name=").append(pi.getName()).append('\n');
+			builder.append("pi.email=").append(pi.getInstitutionalEmail()).append('\n');
+		}
+
+		SigningOfficial so = request.getSigningOfficial();
+		if (so != null) {
+			builder.append("so.name=").append(so.getName()).append('\n');
+			builder.append("so.email=").append(so.getInstitutionalEmail()).append('\n');
+		}
+		return builder;
+	}
+
 	public EDucSignatureStatus getSignatureStatus(UserInfo userInfo, String requestId) {
 		ValidateArgument.required(userInfo, "userInfo");
 		ValidateArgument.required(requestId, "requestId");
@@ -512,7 +765,7 @@ public class EDucManager {
 			throw new UnauthorizedException("Only the request creator or an administrator can view signature status.");
 		}
 
-		String envelopeId = request.getEDucSignatureEnvelopeId();
+		String envelopeId = RequestUtils.currentEnvelopeId(request);
 		if (envelopeId == null) {
 			throw new IllegalArgumentException("This request does not have a routed DUC.");
 		}
@@ -550,6 +803,10 @@ public class EDucManager {
 		return status;
 	}
 
+	/**
+	 * Cancels the request's current envelope, voiding it if it is out for signature. If it is an amendment, the
+	 * request reverts to the envelope it amended.
+	 */
 	public void cancelSignature(UserInfo userInfo, String requestId) {
 		ValidateArgument.required(userInfo, "userInfo");
 		ValidateArgument.required(requestId, "requestId");
@@ -560,18 +817,40 @@ public class EDucManager {
 			throw new UnauthorizedException("Only the request creator or an administrator can cancel a signature.");
 		}
 
-		String envelopeId = request.getEDucSignatureEnvelopeId();
-		if (envelopeId == null) {
+		List<String> envelopeIds = envelopeIds(request);
+		if (envelopeIds.isEmpty()) {
 			throw new IllegalArgumentException("This request does not have a routed DUC.");
 		}
+		String envelopeId = envelopeIds.get(envelopeIds.size() - 1);
+		List<String> remaining = new ArrayList<>(envelopeIds.subList(0, envelopeIds.size() - 1));
 
-		// Releasing the request is what cancelling is for: it is what frees the requester to route a new
-		// envelope or to go back to attaching a DUC by hand. It is recorded before DocuSign is asked to void
-		// anything, so that neither a refusal nor an outage can leave them unable to abandon an envelope.
-		request.setEDucSignatureEnvelopeId(null);
+		// Releasing the request from its current envelope is what cancelling is for: for an amendment it reverts
+		// to the completed eDUC beneath it, and otherwise it frees the requester to route a new envelope or to go
+		// back to attaching a DUC by hand. It is recorded before DocuSign is asked to void anything, so that
+		// neither a refusal nor an outage can leave them unable to abandon an envelope.
+		request.setEDucSignatureEnvelopeIds(remaining.isEmpty() ? null : remaining);
 		requestDao.update(request);
+		if (!remaining.isEmpty()) {
+			// The content hash is that of the cancelled amendment; the envelope reverted to has the one the amendment
+			// replaced. The non-collaborator hash is unchanged, an amendment being only allowed while it is.
+			requestDao.setEDucContentHashes(requestId, replacedContentHash(requestId, envelopeId),
+					requestDao.getEDucNonCollaboratorHash(requestId));
+		}
 
 		voidQuietly(envelopeId);
+	}
+
+	/**
+	 * The content hash the given amendment replaced, or null if it has no record, in which case the reverted-to
+	 * envelope is not claimed to match the request.
+	 */
+	private String replacedContentHash(String requestId, String amendmentId) {
+		for (EDucAmendment amendment : requestDao.getEDucAmendments(requestId)) {
+			if (amendmentId.equals(amendment.getEnvelopeId())) {
+				return amendment.getReplacedContentHash();
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -601,7 +880,7 @@ public class EDucManager {
 			throw new UnauthorizedException("Only the request creator or an administrator can retrieve the signed document.");
 		}
 
-		String envelopeId = request.getEDucSignatureEnvelopeId();
+		String envelopeId = RequestUtils.currentEnvelopeId(request);
 		if (envelopeId == null) {
 			throw new IllegalArgumentException("This request does not have a routed DUC.");
 		}
@@ -744,14 +1023,22 @@ public class EDucManager {
 		recipients.put(EDucTemplateRoles.SIGNING_OFFICIAL,
 				new RecipientInfo(so.getInstitutionalEmail(), so.getName()));
 
+		recipients.putAll(collaboratorRecipients(collaboratorsByRole));
+		return recipients;
+	}
+
+	private static Map<String, RecipientInfo> collaboratorRecipients(Map<String, CollaboratorInfo> collaboratorsByRole) {
+		Map<String, RecipientInfo> recipients = new LinkedHashMap<>();
 		for (Map.Entry<String, CollaboratorInfo> entry : collaboratorsByRole.entrySet()) {
 			CollaboratorInfo collaborator = entry.getValue();
-			String name = StringUtils.isBlank(collaborator.fullName())
-					? collaborator.userName() : collaborator.fullName();
-			recipients.put(entry.getKey(), new RecipientInfo(collaborator.email(), name));
+			recipients.put(entry.getKey(), new RecipientInfo(collaborator.email(), displayName(collaborator)));
 		}
-
 		return recipients;
+	}
+
+	// A user's profile name when they have one, otherwise the user name every user is guaranteed to have
+	private static String displayName(CollaboratorInfo collaborator) {
+		return StringUtils.isBlank(collaborator.fullName()) ? collaborator.userName() : collaborator.fullName();
 	}
 
 	private Map<RoleLabelKey, String> buildTabValues(RequestInterface request,
@@ -774,13 +1061,18 @@ public class EDucManager {
 		String piUserName = principalAliasDao.getUserName(Long.parseLong(pi.getUserId()));
 		addIfPresent(tabValues, piRole, EDucTemplateRoles.userNameTab(piRole), piUserName);
 
+		tabValues.putAll(collaboratorTabValues(collaboratorsByRole));
+		return tabValues;
+	}
+
+	private static Map<RoleLabelKey, String> collaboratorTabValues(Map<String, CollaboratorInfo> collaboratorsByRole) {
+		Map<RoleLabelKey, String> tabValues = new LinkedHashMap<>();
 		for (Map.Entry<String, CollaboratorInfo> entry : collaboratorsByRole.entrySet()) {
 			String role = entry.getKey();
 			CollaboratorInfo collaborator = entry.getValue();
 			addIfPresent(tabValues, role, EDucTemplateRoles.userNameTab(role), collaborator.userName());
 			addIfPresent(tabValues, role, EDucTemplateRoles.nameTab(role), collaborator.fullName());
 		}
-
 		return tabValues;
 	}
 

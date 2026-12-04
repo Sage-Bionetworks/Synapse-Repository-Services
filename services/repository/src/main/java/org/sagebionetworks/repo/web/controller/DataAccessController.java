@@ -524,9 +524,13 @@ public class DataAccessController {
 	/**
 	 * Preview the eDUC document for a data access request, as a file handle for the rendered PDF.
 	 * <p>
-	 * The preview always reflects the request's current content. It leaves nothing behind: the document is
-	 * rendered from an envelope created for the purpose and discarded afterwards, so previewing neither
-	 * begins the signature process nor affects what is later routed.
+	 * The preview reflects the request's current content. When the request's eDUC is completed and only its
+	 * collaborators have changed since, the preview is of the amendment an update would route: the signed
+	 * document, with removed collaborators struck through and added ones in free collaborator places. An added
+	 * collaborator's details appear in the preview if the template makes them sender fields, and otherwise only
+	 * once the collaborator signs. It leaves nothing behind: the document is rendered from an envelope created
+	 * for the purpose and discarded afterwards, so previewing neither begins the signature process, nor counts
+	 * against the signature quota, nor affects what is later routed.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
@@ -545,7 +549,7 @@ public class DataAccessController {
 	 * Route the eDUC associated with a data access request for electronic signature.
 	 * <p>
 	 * An eDUC may only be routed once. Changes made to the request after it has been routed are
-	 * applied to the eDUC already out for signature, not by routing again.
+	 * applied to the routed eDUC by updating it, not by routing again.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
@@ -579,7 +583,8 @@ public class DataAccessController {
 	}
 
 	/**
-	 * Get the status of a routed eDUC envelope.
+	 * Get the status of the request's current eDUC envelope: the last listed in its
+	 * eDucSignatureEnvelopeIds, which is the latest amendment if the eDUC has been amended.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
@@ -595,15 +600,25 @@ public class DataAccessController {
 	}
 
 	/**
-	 * Apply the current content of a data access request (signers and field values) to its
-	 * already-routed eDUC signature envelope. This does not create a new envelope, so it has no
-	 * impact on the user's signature quota. If the request has not been routed for signature, or
-	 * the envelope's current status does not allow an update, an HTTP 400 is returned with the
-	 * reason.
+	 * Apply the current content of a data access request to its routed eDUC.
+	 * <ul>
+	 * <li>An eDUC out for signature is corrected in place (signers and field values). No new
+	 * envelope is created, so this has no impact on the user's signature quota.</li>
+	 * <li>A completed eDUC whose request has since changed only its collaborators is amended. A new
+	 * envelope is created on the signed document, with the fields of removed collaborators struck
+	 * through and added collaborators placed in collaborator places the document has not used, and is
+	 * routed only to the added collaborators; if none were added, it completes at once and is copied to
+	 * the requester. The new envelope counts against the signature quota and becomes the request's
+	 * current envelope. Cancelling it reverts to the completed one.</li>
+	 * </ul>
+	 * An HTTP 400 is returned with the reason if neither applies: the request has not been routed, the
+	 * envelope's status allows no change, an amendment is out for signature (cancel it first), the
+	 * request changed more than its collaborators since the eDUC was completed, nothing changed, more
+	 * collaborators were added than the document has free places for, or the quota is exhausted.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
-	 * @return The updated signature status of the envelope.
+	 * @return The signature status of the request's current envelope after the update.
 	 */
 	@RequiredScope({view, modify})
 	@ResponseStatus(HttpStatus.OK)
@@ -616,7 +631,8 @@ public class DataAccessController {
 
 	/**
 	 * Determine whether the current content of a data access request could be applied to its
-	 * routed eDUC signature envelope, i.e. whether a PUT to the signature endpoint would succeed.
+	 * routed eDUC, by correcting or amending it, i.e. whether a PUT to the signature endpoint would
+	 * succeed. Nothing is changed.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
@@ -632,12 +648,13 @@ public class DataAccessController {
 	}
 
 	/**
-	 * Cancel a routed eDUC envelope, releasing the request from it.
+	 * Cancel the request's current eDUC envelope, releasing the request from it.
 	 * <p>
-	 * The request stops referring to the envelope whatever state the envelope is in, so that it can be
-	 * routed again or fall back to having a data use certificate attached by hand. Voiding the envelope at
-	 * the signing service is attempted as well, but only an envelope still out for signature can be voided,
-	 * and a refusal does not fail the call.
+	 * The envelope is removed from the request whatever state it is in. If it is an amendment, the request
+	 * reverts to the eDUC it amended; otherwise the request can be routed again or fall back to having a
+	 * data use certificate attached by hand. Voiding the envelope at the signing service is attempted as
+	 * well, but only an envelope still out for signature can be voided, and a refusal does not fail the
+	 * call.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
@@ -652,7 +669,8 @@ public class DataAccessController {
 	}
 
 	/**
-	 * Get the file handle ID of the signed eDUC document.
+	 * Get the file handle ID of the signed eDUC document of the request's current envelope, which for an
+	 * amended eDUC carries the signatures of every envelope it was built on.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.
