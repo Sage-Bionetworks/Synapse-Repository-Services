@@ -105,8 +105,8 @@ public interface GridIndexManager {
 	ClockTable exportSnapshot(String sessionId, Long replicaId, Path snapshotFile);
 
 	/**
-	 * Get up to {@code limit} of a replica's rows whose latest change has not been
-	 * validated, ordered by vector ID.
+	 * Get up to {@code limit} of a replica's rows pending validation, ordered by
+	 * vector ID.
 	 *
 	 * @param sessionId
 	 * @param replicaId
@@ -116,17 +116,15 @@ public interface GridIndexManager {
 	List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit);
 
 	/**
-	 * Record that rows read with {@link #getPendingValidation(String, Long, int)}
-	 * were validated. A row that changed again since it was read stays pending,
-	 * and is validated again without regard to its current result's IDs. Joins the
-	 * caller's transaction, and holds the rows' locks until it ends.
+	 * Remove validated rows read with
+	 * {@link #getPendingValidation(String, Long, int)} from the replica's pending
+	 * rows. A row that a patch changed again since it was read stays pending.
 	 *
 	 * @param sessionId
 	 * @param replicaId
 	 * @param validated
-	 * @return the vector IDs of the rows that changed since they were read
 	 */
-	Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated);
+	void removePendingValidation(String sessionId, Long replicaId, List<PendingValidation> validated);
 
 	void truncateAll();
 }

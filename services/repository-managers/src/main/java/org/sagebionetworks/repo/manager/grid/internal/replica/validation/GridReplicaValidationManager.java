@@ -5,10 +5,10 @@ import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 public interface GridReplicaValidationManager {
 
 	/**
-	 * Validate the next batch of the replica's rows pending validation, and record
-	 * that they were validated. A row that changes while it is validated gets no
-	 * result from its older data and stays pending. Call until it returns false to
-	 * validate every pending row.
+	 * Validate the next batch of the replica's rows pending validation, publish
+	 * their results, and remove them from the pending rows. A row that changes
+	 * while it is validated stays pending. Call until it returns false to validate
+	 * every pending row.
 	 *
 	 * @param sessionId
 	 * @param replicaId

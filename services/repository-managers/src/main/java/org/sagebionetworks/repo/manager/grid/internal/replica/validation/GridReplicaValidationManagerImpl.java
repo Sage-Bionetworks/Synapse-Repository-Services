@@ -2,11 +2,11 @@ package org.sagebionetworks.repo.manager.grid.internal.replica.validation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -227,27 +227,22 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		if (header.isEmpty()) {
 			// Nothing to validate the rows against. Binding a schema later validates every row.
 			log.info("Nothing to validate pending rows against for sessionId: {}, replicaId: {}", sessionId, replicaId);
-			gridIndexManager.markValidated(sessionId, replicaId, batch);
+			gridIndexManager.removePendingValidation(sessionId, replicaId, batch);
 			return true;
 		}
 		GridConnectionInfo validationConnection = gridDao.getSingletonConnection(sessionId, EventSource.VALIDATION)
 				.orElseThrow(() -> new RecoverableMessageException(
 						"A VALIDATION replica connection is being established for sessionId: " + sessionId));
 
-		List<RowView> rowsToValidate = getRowsToValidate(header.get(), batch);
-		List<IntendedChange> changes = rowsToValidate.isEmpty() ? List.of()
-				: validateRows(header.get(), gridSession.get().getGridJsonSchema$Id(), rowsToValidate);
-
-		// Marked before the results are published, in one transaction: a row that changed while it was validated
-		// gets no result from its older data, and stays pending to be validated again.
-		Set<LogicalTimestamp> changedSinceRead = gridIndexManager.markValidated(sessionId, replicaId, batch);
-		List<IntendedChange> current = new ArrayList<>();
-		for (int i = 0; i < changes.size(); i++) {
-			if (!changedSinceRead.contains(rowsToValidate.get(i).getRowObject().getData().getVectorId())) {
-				current.add(changes.get(i));
-			}
+		List<RowView> rowsToValidate = getRowsToValidate(header.get(),
+				batch.stream().map(PendingValidation::vectorId).toList());
+		if (!rowsToValidate.isEmpty()) {
+			publishChanges(validationConnection, header.get(),
+					validateRows(header.get(), gridSession.get().getGridJsonSchema$Id(), rowsToValidate));
 		}
-		publishChanges(validationConnection, header.get(), current);
+		// Removed after the results are published, so a failure leaves the rows pending. A row that changed while it
+		// was validated stays pending: its new result carries the older data's hash, so it reads as stale until then.
+		gridIndexManager.removePendingValidation(sessionId, replicaId, batch);
 		return true;
 	}
 
@@ -270,26 +265,21 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	}
 
 	/**
-	 * Fetch the pending rows that need a new validation result: those validated
-	 * at an earlier change, and those whose data is newer than their result.
+	 * Run a query to fetch the rows identified by the provided vector IDs.
 	 * 
 	 * @param header
-	 * @param pending
+	 * @param changedVectorIds
 	 * @return
 	 */
-	List<RowView> getRowsToValidate(GridHeader header, List<PendingValidation> pending) {
-		List<LogicalTimestamp> vectorIds = pending.stream().map(PendingValidation::vectorId).toList();
-		Set<LogicalTimestamp> validatedBefore = pending.stream().filter(PendingValidation::validatedBefore)
-				.map(PendingValidation::vectorId).collect(Collectors.toSet());
-		List<RowView> rows = gridReplicaViewManager.querySinglePage(header,
-				new QueryElement().setWhere(List.of(new VectorIdFilterElement(vectorIds)))
-						.setLimit((long) vectorIds.size() + 1).setOffset(0L).setIncludeDataHash(true));
+	List<RowView> getRowsToValidate(GridHeader header, Collection<LogicalTimestamp> changedVectorIds) {
+		List<LogicalTimestamp> vectorList = changedVectorIds.stream().collect(Collectors.toList());
+		Long limit = (long) (changedVectorIds.size() + 1);
+		List<RowView> rowsToValidate = gridReplicaViewManager.querySinglePage(header,
+				new QueryElement().setWhere(List.of(new VectorIdFilterElement(vectorList))).setLimit(limit)
+						.setOffset(0L).setIncludeDataHash(true));
 
 		/*
-		 * A row validated at an earlier change is validated again whatever its result's IDs: the result's IDs come from
-		 * the VALIDATION replica's sequence, which can exceed the IDs of an edit made while that result was computed.
-		 *
-		 * Other rows are filtered out where the validation result is up-to-date (see isDataNewerThanValidationResult).
+		 * Filter out rows whose validation result is up-to-date (see isDataNewerThanValidationResult).
 		 * This is necessary because:
 		 *   1. Snapshots may or may not contain validation information (it may be a "new" grid that is pending validation)
 		 *   2. Importing a snapshot triggers a change message for every node in the replica's document, and a
@@ -303,9 +293,8 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		 *   opt-out, each snapshot would cause validation results to unnecessarily update, which would trigger another
 		 *   snapshot.
 		 */
-		return rows.stream()
-				.filter(row -> validatedBefore.contains(row.getRowObject().getData().getVectorId())
-						|| isDataNewerThanValidationResult(row))
+		return rowsToValidate.stream()
+				.filter(this::isDataNewerThanValidationResult)
 				.collect(Collectors.toList());
 	}
 

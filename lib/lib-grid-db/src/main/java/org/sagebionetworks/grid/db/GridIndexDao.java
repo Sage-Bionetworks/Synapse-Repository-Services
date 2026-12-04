@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
 
 import org.sagebionetworks.repo.model.grid.node.ArrayNode;
@@ -427,8 +426,8 @@ public interface GridIndexDao {
 			LogicalTimestamp patchId);
 
 	/**
-	 * Get up to {@code limit} of a replica's rows whose latest change has not been
-	 * validated, ordered by vector ID.
+	 * Get up to {@code limit} of a replica's rows pending validation, ordered by
+	 * vector ID.
 	 *
 	 * @param sessionId
 	 * @param replicaId
@@ -438,15 +437,13 @@ public interface GridIndexDao {
 	List<PendingValidation> getPendingValidation(String sessionId, Long replicaId, int limit);
 
 	/**
-	 * Record that the given rows were validated at the change they were read
-	 * with. The rows are locked until the caller's transaction ends.
+	 * Remove the given rows from the replica's pending rows. A row stays pending if
+	 * a patch changed it again since it was read.
 	 *
 	 * @param sessionId
 	 * @param replicaId
 	 * @param validated rows as read with {@link #getPendingValidation(String, Long, int)}
-	 * @return the vector IDs of the rows that changed again since they were read;
-	 *         they stay pending
 	 */
-	Set<LogicalTimestamp> markValidated(String sessionId, Long replicaId, List<PendingValidation> validated);
+	void removePendingValidation(String sessionId, Long replicaId, List<PendingValidation> validated);
 
 }

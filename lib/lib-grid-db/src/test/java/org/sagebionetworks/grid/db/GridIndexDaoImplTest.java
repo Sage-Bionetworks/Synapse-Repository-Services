@@ -15,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.json.JSONArray;
@@ -1317,12 +1316,12 @@ public class GridIndexDaoImplTest {
 		gridIndexDao.addPendingValidation(sessionIdOne, replicaIdOne, List.of(ids.get(1), sameReplicaLow), patchTwo);
 		gridIndexDao.addPendingValidation(sessionIdTwo, replicaIdTwo, List.of(ids.get(3), ids.get(4)), patchOne);
 
-		assertEquals(List.of(pending(ids.get(0), patchOne, false), pending(ids.get(1), patchTwo, false),
-				pending(ids.get(2), patchOne, false), pending(sameReplicaLow, patchTwo, false),
-				pending(sameReplicaHigh, patchOne, false)), gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
-		assertEquals(List.of(pending(ids.get(0), patchOne, false), pending(ids.get(1), patchTwo, false)),
+		assertEquals(List.of(pending(ids.get(0), patchOne), pending(ids.get(1), patchTwo),
+				pending(ids.get(2), patchOne), pending(sameReplicaLow, patchTwo),
+				pending(sameReplicaHigh, patchOne)), gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
+		assertEquals(List.of(pending(ids.get(0), patchOne), pending(ids.get(1), patchTwo)),
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 2));
-		assertEquals(List.of(pending(ids.get(3), patchOne, false), pending(ids.get(4), patchOne, false)),
+		assertEquals(List.of(pending(ids.get(3), patchOne), pending(ids.get(4), patchOne)),
 				gridIndexDao.getPendingValidation(sessionIdTwo, replicaIdTwo, 10));
 	}
 
@@ -1336,7 +1335,7 @@ public class GridIndexDaoImplTest {
 		// call under test
 		gridIndexDao.addPendingValidation(sessionIdOne, replicaIdOne, List.of(ids.get(1)), patchTwo);
 
-		assertEquals(List.of(pending(ids.get(0), patchOne, false), pending(ids.get(1), patchTwo, false)),
+		assertEquals(List.of(pending(ids.get(0), patchOne), pending(ids.get(1), patchTwo)),
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
 	}
 
@@ -1352,7 +1351,7 @@ public class GridIndexDaoImplTest {
 	}
 
 	@Test
-	public void testMarkValidated() {
+	public void testRemovePendingValidation() {
 		gridIndexDao.createReplicaIfNotExists(sessionIdOne, replicaIdOne);
 		gridIndexDao.createReplicaIfNotExists(sessionIdTwo, replicaIdTwo);
 		LogicalTimestamp patchOne = new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(1L);
@@ -1361,17 +1360,16 @@ public class GridIndexDaoImplTest {
 		List<PendingValidation> validated = gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 2);
 
 		// call under test
-		Set<LogicalTimestamp> changedSinceRead = gridIndexDao.markValidated(sessionIdOne, replicaIdOne, validated);
+		gridIndexDao.removePendingValidation(sessionIdOne, replicaIdOne, validated);
 
-		assertEquals(Set.of(), changedSinceRead);
-		assertEquals(List.of(pending(ids.get(2), patchOne, false)),
+		assertEquals(List.of(pending(ids.get(2), patchOne)),
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
-		assertEquals(List.of(pending(ids.get(0), patchOne, false)),
+		assertEquals(List.of(pending(ids.get(0), patchOne)),
 				gridIndexDao.getPendingValidation(sessionIdTwo, replicaIdTwo, 10));
 	}
 
 	@Test
-	public void testMarkValidatedWithRowChangedDuringValidation() {
+	public void testRemovePendingValidationWithRowChangedDuringValidation() {
 		gridIndexDao.createReplicaIfNotExists(sessionIdOne, replicaIdOne);
 		// the two patches differ only by replica, so a match on sequence alone would not tell them apart
 		LogicalTimestamp patchOne = new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(1L);
@@ -1382,11 +1380,9 @@ public class GridIndexDaoImplTest {
 		gridIndexDao.addPendingValidation(sessionIdOne, replicaIdOne, List.of(ids.get(1)), patchTwo);
 
 		// call under test
-		Set<LogicalTimestamp> changedSinceRead = gridIndexDao.markValidated(sessionIdOne, replicaIdOne, validated);
+		gridIndexDao.removePendingValidation(sessionIdOne, replicaIdOne, validated);
 
-		assertEquals(Set.of(ids.get(1)), changedSinceRead);
-		// it stays pending, as validated at an earlier change
-		assertEquals(List.of(pending(ids.get(1), patchTwo, true)),
+		assertEquals(List.of(pending(ids.get(1), patchTwo)),
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
 	}
 
@@ -1396,27 +1392,27 @@ public class GridIndexDaoImplTest {
 		LogicalTimestamp patchOne = new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(1L);
 		LogicalTimestamp patchTwo = new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(2L);
 		gridIndexDao.addPendingValidation(sessionIdOne, replicaIdOne, List.of(ids.get(0)), patchOne);
-		gridIndexDao.markValidated(sessionIdOne, replicaIdOne,
+		gridIndexDao.removePendingValidation(sessionIdOne, replicaIdOne,
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
 		assertEquals(List.of(), gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
 
 		// call under test
 		gridIndexDao.addPendingValidation(sessionIdOne, replicaIdOne, List.of(ids.get(0)), patchTwo);
 
-		assertEquals(List.of(pending(ids.get(0), patchTwo, true)),
+		assertEquals(List.of(pending(ids.get(0), patchTwo)),
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
 	}
 
 	@Test
-	public void testMarkValidatedWithEmptyList() {
+	public void testRemovePendingValidationWithEmptyList() {
 		gridIndexDao.createReplicaIfNotExists(sessionIdOne, replicaIdOne);
 		LogicalTimestamp patchOne = new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(1L);
 		gridIndexDao.addPendingValidation(sessionIdOne, replicaIdOne, List.of(ids.get(0)), patchOne);
 
 		// call under test
-		assertEquals(Set.of(), gridIndexDao.markValidated(sessionIdOne, replicaIdOne, List.of()));
+		gridIndexDao.removePendingValidation(sessionIdOne, replicaIdOne, List.of());
 
-		assertEquals(List.of(pending(ids.get(0), patchOne, false)),
+		assertEquals(List.of(pending(ids.get(0), patchOne)),
 				gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
 	}
 
@@ -1432,7 +1428,7 @@ public class GridIndexDaoImplTest {
 		gridIndexDao.clearReplicaData(sessionIdOne, replicaIdOne);
 
 		assertEquals(List.of(), gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
-		assertEquals(List.of(pending(ids.get(0), patchOne, false)),
+		assertEquals(List.of(pending(ids.get(0), patchOne)),
 				gridIndexDao.getPendingValidation(sessionIdTwo, replicaIdTwo, 10));
 	}
 
@@ -1448,13 +1444,12 @@ public class GridIndexDaoImplTest {
 		gridIndexDao.deleteReplica(sessionIdOne, replicaIdOne);
 
 		assertEquals(List.of(), gridIndexDao.getPendingValidation(sessionIdOne, replicaIdOne, 10));
-		assertEquals(List.of(pending(ids.get(0), patchOne, false)),
+		assertEquals(List.of(pending(ids.get(0), patchOne)),
 				gridIndexDao.getPendingValidation(sessionIdTwo, replicaIdTwo, 10));
 	}
 
-	private static PendingValidation pending(LogicalTimestamp vectorId, LogicalTimestamp changeId,
-			boolean validatedBefore) {
-		return new PendingValidation(vectorId, changeId, validatedBefore);
+	private static PendingValidation pending(LogicalTimestamp vectorId, LogicalTimestamp patchId) {
+		return new PendingValidation(vectorId, patchId);
 	}
 
 	/**

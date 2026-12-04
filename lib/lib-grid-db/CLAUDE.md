@@ -42,7 +42,7 @@ All tables are keyed by `(SESSION_ID, REPLICA_ID)` with cascading FK to `GRID_RE
 | `GRID_REPLICA_VEC` | Vector nodes — JSON array of constant references | `Grid-Vector-ddl.sql` |
 | `GRID_REPLICA_RGA` | RGA array elements — predecessor links, soft-delete tombstones | `Grid-Rga-ddl.sql` |
 | `GRID_REPLICA_MESSAGE` | Message chain tracking with TTL expiration | `Grid-Message-ddl.sql` |
-| `GRID_REPLICA_ROW_VALIDATION` | Each changed row's latest change (`CHANGED_*`) and the change it was last validated at (`VALIDATED_*`) | `Grid-Row-Validation-ddl.sql` |
+| `GRID_REPLICA_PENDING_VALIDATION` | Rows whose data changed since they were validated, with the latest patch that changed each | `Grid-Pending-Validation-ddl.sql` |
 
 DDL files are in `src/main/resources/schema/`.
 
@@ -69,17 +69,17 @@ GridIndexDao            (raw JDBC: batch inserts, RGA traversal, clock managemen
 3. `OperationDispatcher` routes each group to the matching `OperationHandler`
 4. Each handler persists nodes via `GridIndexDao` batch methods
 5. Replica clock is updated with the patch's logical timestamp
-6. Each changed `vec` (row data vector) gets the patch as its latest change in `GRID_REPLICA_ROW_VALIDATION`, in the patch's transaction
+6. Each changed `vec` (row data vector) is queued in `GRID_REPLICA_PENDING_VALIDATION` with the patch's ID, in the patch's transaction
 7. Returns `Map<IndexType, Set<LogicalTimestamp>>` of changed nodes
 
-### Row Validation State
+### Pending Validation
 
-`GRID_REPLICA_ROW_VALIDATION` is how the validation worker learns which rows to validate (PLFM-10037). `applyPatch` sets a row's `CHANGED_REP`/`CHANGED_SEQ` in the patch's transaction, so a committed change is never lost before it is validated. A row is pending (`IS_PENDING`, indexed) while its latest change differs from `VALIDATED_REP`/`VALIDATED_SEQ`, the change it was last validated at.
+`GRID_REPLICA_PENDING_VALIDATION` is how the validation worker learns which rows to validate (PLFM-10037). `applyPatch` queues each row it changes, with the patch's ID in `PATCH_REP`/`PATCH_SEQ`, in the patch's transaction, so a committed change is never lost before it is validated. A row changed again replaces its patch ID.
 
-The validation manager reads a batch with `getPendingValidation`, validates it, then calls `markValidated` in the same transaction before publishing the results. `markValidated` locks the rows, records the change each was read at, and returns the rows that changed since. Those get no result from their older data and stay pending. `PendingValidation.validatedBefore` tells the manager that a row was validated at an earlier change. Such a row is validated again whatever its current result's IDs, because those come from the VALIDATION replica's sequence and can exceed the IDs of an edit made while the result was computed. `clearReplicaData` empties the table, because a snapshot is followed by validating every row.
+The validation manager reads a batch with `getPendingValidation`, validates it and publishes the results, then calls `removePendingValidation`. That deletes each row only if its patch ID is still the one it was read with, so a row changed during validation stays queued. A result computed from the older data carries that data's hash (PLFM-10230), so it reads as stale until the row is validated again. `clearReplicaData` empties the table, because a snapshot is followed by validating every row.
 
-- **Do NOT delete a validated row from this table.** Its `VALIDATED_*` is what makes a later edit revalidate it regardless of IDs.
-- **Do NOT lock or update these rows in any order other than primary key order.** `applyPatch` upserts in that order, and a different order can deadlock with it.
+- **Do NOT delete a pending row without comparing its patch ID.** A patch that changed the row after it was read would otherwise never be validated.
+- **Do NOT insert or delete these rows in any order other than primary key order.** `addPendingValidation` and `removePendingValidation` both work in that order, so their batches cannot deadlock.
 
 ### Snapshot Import Flow
 

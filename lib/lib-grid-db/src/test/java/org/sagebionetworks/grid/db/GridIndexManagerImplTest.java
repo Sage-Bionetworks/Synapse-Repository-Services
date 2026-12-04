@@ -627,8 +627,8 @@ public class GridIndexManagerImplTest {
 	@Test
 	public void testGetPendingValidation() {
 		List<PendingValidation> pending = List.of(
-				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L), patch.getPatchId(), false),
-				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(9L), patch.getPatchId(), true));
+				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L), patch.getPatchId()),
+				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(9L), patch.getPatchId()));
 		when(mockDao.getPendingValidation(sessionId, replicaId, 10)).thenReturn(pending);
 
 		// call under test
@@ -636,14 +636,14 @@ public class GridIndexManagerImplTest {
 	}
 
 	@Test
-	public void testMarkValidated() {
+	public void testRemovePendingValidation() {
 		List<PendingValidation> validated = List.of(
-				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L), patch.getPatchId(), false));
-		Set<LogicalTimestamp> changed = Set.of(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L));
-		when(mockDao.markValidated(sessionId, replicaId, validated)).thenReturn(changed);
+				new PendingValidation(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L), patch.getPatchId()));
 
 		// call under test
-		assertEquals(changed, manager.markValidated(sessionId, replicaId, validated));
+		manager.removePendingValidation(sessionId, replicaId, validated);
+
+		verify(mockDao).removePendingValidation(sessionId, replicaId, validated);
 	}
 
 }
