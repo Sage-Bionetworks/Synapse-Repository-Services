@@ -255,7 +255,7 @@ The AI Grid Assistant binds to a grid session via `GridAgentSessionContext` (con
 
 ### Validation Worker
 
-A dedicated worker listens to grid changes via an SQS queue, validates each changed row against the bound **JSON Schema** (`GridRowValidator` + `ValidationSummaryAccumulator` in `grid/internal/replica/validation/`), and writes validation results back as CRDT patches to `rows[*].metadata.rowValidation`. For the replica/patch/validation internals, see `grid/internal/replica/CLAUDE.md`.
+A dedicated worker takes validation requests from `GRID_REPLICA_VALIDATION.fifo`, validates the internal replica's rows pending validation in batches against the bound **JSON Schema** (`GridRowValidator` + `ValidationSummaryAccumulator` in `grid/internal/replica/validation/`), and writes validation results back as CRDT patches to `rows[*].metadata.rowValidation`. For the replica/patch/validation internals, see `grid/internal/replica/CLAUDE.md`.
 
 ### Key REST APIs
 

@@ -8,6 +8,7 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.FilterElement;
+import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.grid.query.result.QueryResult;
 
 /**
@@ -96,5 +97,17 @@ public interface GridReplicaViewManager {
 	 * @return
 	 */
 	Iterator<RowView> getQueryIterator(GridHeader header, QueryElement query);
+
+	/**
+	 * Get the rows whose data vector has one of the given IDs, without reading the rest of the grid. Each row has
+	 * all columns, no position ({@link RowView#getRowIndex()} is null), no validation messages, and both data
+	 * hashes, as with {@link QueryElement#setIncludeDataHash(Boolean)}. Deleted rows and IDs with no row are left
+	 * out. The order is undefined.
+	 *
+	 * @param header
+	 * @param vectorIds
+	 * @return
+	 */
+	List<RowView> getRowsByVectorIds(GridHeader header, List<LogicalTimestamp> vectorIds);
 
 }

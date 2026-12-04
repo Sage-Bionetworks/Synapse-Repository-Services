@@ -12,5 +12,8 @@ CREATE TABLE IF NOT EXISTS GRID_REPLICA_RGA (
     IS_DELETED BOOLEAN NOT NULL DEFAULT FALSE, -- on delete, set to true, indicating that the node was deleted.
 	PRIMARY KEY (SESSION_ID, REPLICA_ID, CTR_REP, CTR_SEQ, NODE_REP, NODE_SEQ),
 	UNIQUE INDEX (SESSION_ID, REPLICA_ID, CTR_REP, CTR_SEQ, REF_REP, REF_SEQ),
+	-- Finds an object's nodes, so a row can be found from its vector ID (PLFM-10227). Not unique: a deleted node keeps
+	-- its data, and nothing in a patch stops two nodes holding the same object.
+	INDEX GRID_RGA_DATA (SESSION_ID, REPLICA_ID, DATA_REP, DATA_SEQ),
     CONSTRAINT `GRID_RGA_REPLICA_FK` FOREIGN KEY (SESSION_ID, REPLICA_ID) REFERENCES GRID_REPLICA(SESSION_ID, REPLICA_ID) ON DELETE CASCADE
 );

@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -29,11 +28,7 @@ import org.sagebionetworks.repo.model.grid.GridUtils;
 import org.sagebionetworks.repo.model.grid.internal.Connection;
 import org.sagebionetworks.repo.model.grid.message.JsonRxMessageType;
 import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
-
-import software.amazon.awssdk.services.sns.SnsClient;
-import software.amazon.awssdk.services.sns.model.PublishRequest;
 
 @ExtendWith(MockitoExtension.class)
 public class GridReplicaConnectionManagerImplTest {
@@ -43,7 +38,7 @@ public class GridReplicaConnectionManagerImplTest {
 	@Mock
 	private InternalReplicaToHubEventPublisher mockPublisher;
 	@Mock
-	private SnsClient mockSnsClient;
+	private GridValidationRequestPublisher mockValidationRequestPublisher;
 	@Mock
 	private TransactionSynchronizationProxy mockTransactionSynchronizationProxy;
 	@Captor
@@ -56,15 +51,12 @@ public class GridReplicaConnectionManagerImplTest {
 	private GridReplicaConnectionManagerImpl manager;
 
 	private String sessionId;
-	private String topicArn;
 	private Long userId;
 	private GridReplica validationReplica;
 
 	@BeforeEach
 	public void before() {
 		sessionId = GridUtils.gridSessionIdAsString(456L);
-		topicArn = "arn:aws:sns:us-east-1:123456789012:test-topic";
-		ReflectionTestUtils.setField(manager, "topicArn", topicArn);
 		userId = 987L;
 		validationReplica = new GridReplica().setReplicaId(222L);
 	}
@@ -123,29 +115,27 @@ public class GridReplicaConnectionManagerImplTest {
 	@Test
 	public void testPublishSchemaChangedEventWithActiveTransaction() {
 		when(mockTransactionSynchronizationProxy.isSynchronizationActive()).thenReturn(true);
-		doNothing().when(manager).sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
 
 		// call under test
 		manager.publishSchemaChangedEvent(sessionId);
 
 		// must not publish before the transaction commits
-		verify(manager, never()).sendChangesToTopic(any());
+		verify(mockValidationRequestPublisher, never()).publish(any());
 		verify(mockTransactionSynchronizationProxy).registerSynchronization(transactionSynchronizationCaptor.capture());
 
 		// simulate the transaction committing
 		transactionSynchronizationCaptor.getValue().afterCommit();
-		verify(manager).sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
+		verify(mockValidationRequestPublisher).publish(GridValidationRequest.schemaChanged(sessionId));
 	}
 
 	@Test
 	public void testPublishSchemaChangedEventWithoutActiveTransaction() {
 		when(mockTransactionSynchronizationProxy.isSynchronizationActive()).thenReturn(false);
-		doNothing().when(manager).sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
 
 		// call under test
 		manager.publishSchemaChangedEvent(sessionId);
 
-		verify(manager).sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
+		verify(mockValidationRequestPublisher).publish(GridValidationRequest.schemaChanged(sessionId));
 		verifyNoMoreInteractions(mockTransactionSynchronizationProxy);
 	}
 
@@ -156,14 +146,6 @@ public class GridReplicaConnectionManagerImplTest {
 			manager.publishSchemaChangedEvent(null);
 		}).getMessage();
 		assertEquals("sessionId is required.", message);
-		verifyNoMoreInteractions(mockTransactionSynchronizationProxy, mockSnsClient);
-	}
-
-	@Test
-	public void testSendChangesToTopic() {
-		// call under test
-		manager.sendChangesToTopic(ReplicaChangeSet.fromSchemaChange(sessionId));
-		verify(mockSnsClient).publish(PublishRequest.builder().targetArn(topicArn)
-				.message(ReplicaChangeSet.fromSchemaChange(sessionId).toJson()).build());
+		verifyNoMoreInteractions(mockTransactionSynchronizationProxy, mockValidationRequestPublisher);
 	}
 }

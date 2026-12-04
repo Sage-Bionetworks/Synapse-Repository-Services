@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +34,7 @@ import org.sagebionetworks.repo.manager.grid.PatchRowHandler;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowData;
+import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowDataHash;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowMetadata;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowObject;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidation;
@@ -484,6 +487,64 @@ public class GridReplicaViewManagerImplAutowireTest {
 		assertEquals(validation, fourUpdated.getRowValidationResults());
 	}
 
+	@Test
+	public void testQuerySinglePageWithIncludeDataHash() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		List<RowView> allRows = gridViewManager.querySinglePage(header, 100L, 0L);
+
+		RowView four = allRows.get(4);
+		ValidationResults validation = new ValidationResults().setIsValid(true);
+		setValidationResult(four, JDOSecondaryPropertyUtils.createJSONObjectForEntity(validation)
+				.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+
+		// Select only "b", to show that the hash still covers the whole data vector.
+		QueryElement query = new QueryElement()
+				.setSelect(new SelectByNameElement(new SelectByName().setColumnName("b")))
+				.setIncludeDataHash(true).setLimit(100L).setOffset(0L);
+
+		// call under test
+		List<RowView> page = gridViewManager.querySinglePage(header, query);
+
+		assertEquals(allRows.size(), page.size());
+		for (int i = 0; i < page.size(); i++) {
+			assertEquals(expectedDataHash(allRows.get(i)), page.get(i).getRowObject().getData().getDataHash());
+		}
+		assertEquals("0123456789abcdef", page.get(4).getRowMetadata().getRowValidation().getDataHash());
+		assertEquals(validation, page.get(4).getRowValidationResults());
+		assertNull(page.get(3).getRowMetadata().getRowValidation().getDataHash());
+	}
+
+	@Test
+	public void testQuerySinglePageWithoutIncludeDataHash() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		RowView four = gridViewManager.querySinglePage(header, 100L, 0L).get(4);
+		setValidationResult(four, JDOSecondaryPropertyUtils
+				.createJSONObjectForEntity(new ValidationResults().setIsValid(true))
+				.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+
+		// call under test
+		RowView fourUpdated = gridViewManager.querySinglePage(header, 100L, 0L).get(4);
+
+		assertNull(fourUpdated.getRowObject().getData().getDataHash());
+		assertNull(fourUpdated.getRowMetadata().getRowValidation().getDataHash());
+	}
+
+	/**
+	 * The hash of a row read with every column selected, in vector index order.
+	 */
+	static String expectedDataHash(RowView row) {
+		ConstantNode[] nodes = row.getRowObject().getData().getNodes();
+		Map<Integer, LogicalTimestamp> cellIds = new HashMap<>();
+		for (int i = 0; i < nodes.length; i++) {
+			if (nodes[i] != null) {
+				cellIds.put(i, nodes[i].getId());
+			}
+		}
+		return RowDataHash.of(cellIds);
+	}
+
 	/**
 	 * Helper to set the validation results for a row.
 	 * 
@@ -491,10 +552,19 @@ public class GridReplicaViewManagerImplAutowireTest {
 	 * @param validation
 	 */
 	void setValidationResult(RowView row, ValidationResults validation) {
+		setValidationResult(row, JDOSecondaryPropertyUtils.createJSONObjectForEntity(validation));
+	}
+
+	/**
+	 * Helper to set the validation result constant of a row.
+	 * 
+	 * @param row
+	 * @param validationJson
+	 */
+	void setValidationResult(RowView row, JSONObject validationJson) {
 		Patch patch = new Patch()
 				.setPatchId(LogicalTimestamp.newIncrement(gridIndexManger.getClock(sessionId, replicaId).get(0), 1));
 
-		JSONObject validationJson = JDOSecondaryPropertyUtils.createJSONObjectForEntity(validation);
 		LogicalTimestamp metadataRef = patch.addNewOperation(Operations.newObject());
 		LogicalTimestamp rowObjectRef = row.getRowObject().getObjectId();
 		patch.addNewOperation(
@@ -1623,6 +1693,180 @@ public class GridReplicaViewManagerImplAutowireTest {
 				throw new RuntimeException(e);
 			}
 		});
+	}
+
+	@Test
+	public void testGetRowsByVectorIds() throws IOException {
+		schema = List.of(new ColumnModel().setName("a").setColumnType(ColumnType.STRING),
+				new ColumnModel().setName("b").setColumnType(ColumnType.INTEGER),
+				new ColumnModel().setName("c").setColumnType(ColumnType.STRING));
+		rows = TableModelTestUtils.createRows(schema, 12);
+		// a missing value leaves no entry in the row's vector
+		rows.get(7).getValues().set(1, null);
+		rows.get(8).getValues().set(2, null);
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		List<RowView> allRows = gridViewManager.querySinglePage(header,
+				new QueryElement().setIncludeDataHash(true).setLimit(100L).setOffset(0L));
+
+		// a result with a stored data hash, which is read with the row
+		setValidationResult(allRows.get(1), JDOSecondaryPropertyUtils
+				.createJSONObjectForEntity(new ValidationResults().setIsValid(true))
+				.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+		setValidationResult(allRows.get(2), new ValidationResults().setIsValid(false)
+				.setValidationErrorMessage("bad").setAllValidationMessages(List.of("bad", "worse")));
+		setSynapseRow(allRows.get(3));
+		setEmptyMetadata(allRows.get(4));
+		setValidationResult(allRows.get(5), new ValidationResults().setIsValid(true));
+		deleteRows(header, List.of(allRows.get(0), allRows.get(5), allRows.get(11)));
+		// rows 6 to 10 have no metadata
+
+		List<LogicalTimestamp> vectorIds = allRows.stream().map(r -> r.getRowObject().getData().getVectorId()).toList();
+		List<RowView> expected = sortedByVectorId(withoutRowIndex(gridViewManager.querySinglePage(header,
+				new QueryElement().setWhere(List.of(new VectorIdFilterElement(vectorIds))).setIncludeDataHash(true)
+						.setLimit(100L).setOffset(0L))));
+		assertEquals(9, expected.size());
+		LogicalTimestamp hashedVectorId = allRows.get(1).getRowObject().getData().getVectorId();
+		assertEquals("0123456789abcdef", expected.stream()
+				.filter(r -> hashedVectorId.equals(r.getRowObject().getData().getVectorId())).findFirst().get()
+				.getRowMetadata().getRowValidation().getDataHash());
+
+		// call under test
+		List<RowView> actual = sortedByVectorId(gridViewManager.getRowsByVectorIds(header, vectorIds));
+
+		assertEquals(expected, actual);
+		assertSameCellNodes(expected, actual);
+	}
+
+	@Test
+	public void testGetRowsByVectorIdsWithSubset() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		List<RowView> allRows = gridViewManager.querySinglePage(header,
+				new QueryElement().setIncludeDataHash(true).setLimit(100L).setOffset(0L));
+		List<RowView> expected = withoutRowIndex(List.of(allRows.get(2), allRows.get(5), allRows.get(9)));
+
+		// call under test
+		List<RowView> actual = gridViewManager.getRowsByVectorIds(header,
+				expected.stream().map(r -> r.getRowObject().getData().getVectorId()).toList());
+
+		assertEquals(sortedByVectorId(expected), sortedByVectorId(actual));
+	}
+
+	@Test
+	public void testGetRowsByVectorIdsWithIdsThatAreNotRows() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		LogicalTimestamp unknownId = new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(999_999L);
+
+		// call under test
+		List<RowView> actual = gridViewManager.getRowsByVectorIds(header,
+				List.of(unknownId, header.getColumnNamesVecId()));
+
+		assertEquals(List.of(), actual);
+	}
+
+	@Test
+	public void testGetRowsByVectorIdsWithOtherSession() throws IOException {
+		String otherSessionId = GridUtils.gridSessionIdAsString(456L);
+		writeRowsAsPatches(rows, otherSessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		List<RowView> allRows = gridViewManager.querySinglePage(header,
+				new QueryElement().setIncludeDataHash(true).setLimit(100L).setOffset(0L));
+		// both sessions have rows with these vector IDs, but only this session's remaining row is found
+		deleteRows(header, allRows.subList(1, allRows.size()));
+		List<LogicalTimestamp> vectorIds = allRows.stream().map(r -> r.getRowObject().getData().getVectorId()).toList();
+
+		// call under test
+		List<RowView> actual = gridViewManager.getRowsByVectorIds(header, vectorIds);
+
+		assertEquals(withoutRowIndex(List.of(allRows.get(0))), actual);
+	}
+
+	@Test
+	public void testGetRowsByVectorIdsWithEmptyList() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+
+		// call under test
+		assertEquals(List.of(), gridViewManager.getRowsByVectorIds(header, List.of()));
+	}
+
+	@Test
+	public void testGetRowsByVectorIdsWithNullHeader() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			gridViewManager.getRowsByVectorIds(null, List.of());
+		}).getMessage();
+		assertEquals("header is required.", message);
+	}
+
+	@Test
+	public void testGetRowsByVectorIdsWithNullVectorIds() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			gridViewManager.getRowsByVectorIds(header, null);
+		}).getMessage();
+		assertEquals("vectorIds is required.", message);
+	}
+
+	Patch nextPatch() {
+		return new Patch()
+				.setPatchId(LogicalTimestamp.newIncrement(gridIndexManger.getClock(sessionId, replicaId).get(0), 1));
+	}
+
+	void setSynapseRow(RowView row) {
+		Patch patch = nextPatch();
+		LogicalTimestamp metadataRef = patch.addNewOperation(Operations.newObject());
+		LogicalTimestamp synapseRowRef = patch.addNewOperation(Operations.newConstant()
+				.setValue(new ConValue(ConType.JSON_ARRAY, new JSONArray().put(111L).put(333L).put("etag88"))));
+		patch.addNewOperation(
+				Operations.insertObject().setObjectId(metadataRef).setMap(Map.of("synapseRow", synapseRowRef)));
+		patch.addNewOperation(Operations.insertObject().setObjectId(row.getRowObject().getObjectId())
+				.setMap(Map.of("metadata", metadataRef)));
+		gridIndexManger.applyPatch(sessionId, replicaId, patch);
+	}
+
+	void setEmptyMetadata(RowView row) {
+		Patch patch = nextPatch();
+		LogicalTimestamp metadataRef = patch.addNewOperation(Operations.newObject());
+		patch.addNewOperation(Operations.insertObject().setObjectId(row.getRowObject().getObjectId())
+				.setMap(Map.of("metadata", metadataRef)));
+		gridIndexManger.applyPatch(sessionId, replicaId, patch);
+	}
+
+	void deleteRows(GridHeader header, List<RowView> rowsToDelete) {
+		Patch patch = nextPatch();
+		patch.addNewOperation(Operations.delete().setNodeId(header.getRowsId())
+				.setTimespans(rowsToDelete.stream().map(r -> new Timespan(r.getArrNodeId(), 1L)).toList()));
+		gridIndexManger.applyPatch(sessionId, replicaId, patch);
+	}
+
+	/**
+	 * RowData.equals ignores the cell nodes, and validation compares their IDs.
+	 */
+	static void assertSameCellNodes(List<RowView> expected, List<RowView> actual) {
+		assertEquals(expected.size(), actual.size());
+		for (int i = 0; i < expected.size(); i++) {
+			assertArrayEquals(expected.get(i).getRowObject().getData().getNodes(),
+					actual.get(i).getRowObject().getData().getNodes());
+		}
+	}
+
+	static List<RowView> withoutRowIndex(List<RowView> rowViews) {
+		rowViews.forEach(r -> r.setRowIndex(null));
+		return rowViews;
+	}
+
+	static List<RowView> sortedByVectorId(List<RowView> rowViews) {
+		List<RowView> sorted = new ArrayList<>(rowViews);
+		sorted.sort(Comparator.comparing((RowView r) -> r.getRowObject().getData().getVectorId().getReplicaId())
+				.thenComparing(r -> r.getRowObject().getData().getVectorId().getSequenceNumber()));
+		return sorted;
 	}
 
 }

@@ -3,25 +3,21 @@ package org.sagebionetworks.grid.workers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
-import java.util.Collections;
-import java.util.Map;
-import java.util.Set;
-
-import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.sagebionetworks.repo.manager.grid.internal.replica.ReplicaChangeSet;
+import org.sagebionetworks.repo.manager.grid.internal.replica.GridValidationRequest;
+import org.sagebionetworks.repo.manager.grid.internal.replica.GridValidationRequestPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.GridReplicaValidationManager;
 import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
-import org.sagebionetworks.repo.model.grid.node.IndexType;
-import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.util.progress.ProgressCallback;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 import org.sagebionetworks.workers.util.semaphore.LockType;
@@ -35,6 +31,8 @@ public class GridReplicaValidationWorkerTest {
 	@Mock
 	private GridReplicaValidationManager mockValidationManager;
 	@Mock
+	private GridValidationRequestPublisher mockRequestPublisher;
+	@Mock
 	private ProgressCallback mockCallback;
 
 	@InjectMocks
@@ -42,141 +40,133 @@ public class GridReplicaValidationWorkerTest {
 
 	private String sessionId;
 	private Long replicaId;
-	private String connectionId;
-	private GridConnectionInfo connectionInfo;
-	private LogicalTimestamp vectorId;
-	private ReplicaChangeSet changeSet;
-	private Message messageFromTopic;
-	private Message message;
+	private GridConnectionInfo connection;
 
 	@BeforeEach
 	public void before() {
 		sessionId = "session434";
 		replicaId = 2L;
-		connectionId = "con123";
-		connectionInfo = new GridConnectionInfo().setConnectionId(connectionId).setReplicaId(replicaId)
-				.setSessionId(sessionId);
-		vectorId = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L);
-		Map<IndexType, Set<LogicalTimestamp>> changes = Map.of(IndexType.arr,
-				Set.of(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L)), IndexType.vec, Set.of(vectorId));
-		changeSet = ReplicaChangeSet.fromPatch(connectionInfo, changes);
-		message = new Message().withBody(changeSet.toJson());
-		JSONObject topicBody = new JSONObject();
-		topicBody.put("TopicArn", "topic-arn");
-		topicBody.put("Message", changeSet.toJson());
-		messageFromTopic = new Message().withBody(topicBody.toString());
+		connection = new GridConnectionInfo().setConnectionId("con123").setReplicaId(replicaId).setSessionId(sessionId);
+	}
+
+	private static Message message(GridValidationRequest request) {
+		return new Message().withBody(request.toJson());
 	}
 
 	@Test
-	public void testRunWithMessage() throws RecoverableMessageException, Exception {
+	public void testRunWithRowsChanged() throws Exception {
+		when(mockValidationManager.validateNextPendingBatch(sessionId, replicaId)).thenReturn(true, true, false);
 
 		// call under test
-		worker.run(mockCallback, message);
-		verify(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+		worker.run(mockCallback, message(GridValidationRequest.rowsChanged(connection)));
+
+		// validates batches until none are pending
+		verify(mockValidationManager, times(3)).validateNextPendingBatch(sessionId, replicaId);
+		verifyNoMoreInteractions(mockValidationManager, mockRequestPublisher);
 	}
 
 	@Test
-	public void testRunWithMessageFromTopic() throws RecoverableMessageException, Exception {
+	public void testRunWithRowsChangedAndNonePending() throws Exception {
+		when(mockValidationManager.validateNextPendingBatch(sessionId, replicaId)).thenReturn(false);
 
 		// call under test
-		worker.run(mockCallback, messageFromTopic);
-		verify(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+		worker.run(mockCallback, message(GridValidationRequest.rowsChanged(connection)));
+
+		verify(mockValidationManager).validateNextPendingBatch(sessionId, replicaId);
+		verifyNoMoreInteractions(mockValidationManager, mockRequestPublisher);
 	}
 
 	@Test
-	public void testRunWithNoVectorChanges() throws RecoverableMessageException, Exception {
-		changeSet = ReplicaChangeSet.fromPatch(connectionInfo, Map.of(IndexType.arr, Set.of(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L))));
-		message = new Message().withBody(changeSet.toJson());
+	public void testRunWithRowsChangedAndMoreThanTheBatchLimit() throws Exception {
+		when(mockValidationManager.validateNextPendingBatch(sessionId, replicaId)).thenReturn(true);
+
 		// call under test
-		worker.run(mockCallback, message);
-		verifyNoMoreInteractions(mockValidationManager);
+		worker.run(mockCallback, message(GridValidationRequest.rowsChanged(connection)));
+
+		// stops at the limit and queues the rest, releasing the worker for other sessions
+		verify(mockValidationManager, times(GridReplicaValidationWorker.MAX_BATCHES_PER_REQUEST))
+				.validateNextPendingBatch(sessionId, replicaId);
+		verify(mockRequestPublisher).publish(GridValidationRequest.rowsChanged(connection));
 	}
 
 	@Test
-	public void testRunWithNoChanges() throws RecoverableMessageException, Exception {
-		changeSet = ReplicaChangeSet.fromPatch(connectionInfo, Collections.emptyMap());
-		message = new Message().withBody(changeSet.toJson());
-		// call under test
-		worker.run(mockCallback, message);
-		verifyNoMoreInteractions(mockValidationManager);
-	}
-
-	@Test
-	public void testRunWithNullChanges() throws RecoverableMessageException, Exception {
-		changeSet = ReplicaChangeSet.fromPatch(connectionInfo, null);
-		message = new Message().withBody(changeSet.toJson());
-		// call under test
-		worker.run(mockCallback, message);
-		verifyNoMoreInteractions(mockValidationManager);
-	}
-
-	@Test
-	public void testRunWithMessageWithRecoverableException() throws RecoverableMessageException, Exception {
-		RecoverableMessageException e = new RecoverableMessageException("now now");
-		doThrow(e).when(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+	public void testRunWithRowsChangedAndFailure() throws Exception {
+		IllegalStateException failure = new IllegalStateException("broken");
+		doThrow(failure).when(mockValidationManager).validateNextPendingBatch(sessionId, replicaId);
 
 		RecoverableMessageException thrown = assertThrows(RecoverableMessageException.class, () -> {
 			// call under test
-			worker.run(mockCallback, message);
+			worker.run(mockCallback, message(GridValidationRequest.rowsChanged(connection)));
 		});
-		assertEquals(e, thrown);
 
-		verify(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+		// the rows stay pending, so the request is retried
+		assertEquals(failure, thrown.getCause());
+		verifyNoMoreInteractions(mockRequestPublisher);
 	}
 
 	@Test
-	public void testRunWithMessageWithLockUnavailableException() throws RecoverableMessageException, Exception {
-		LockUnavilableException e = new LockUnavilableException(LockType.Write, "key", "context");
-		doThrow(e).when(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+	public void testRunWithRowsChangedAndLockUnavailable() throws Exception {
+		LockUnavilableException exception = new LockUnavilableException(LockType.Read, "key", "context");
+		doThrow(exception).when(mockValidationManager).validateNextPendingBatch(sessionId, replicaId);
 
 		RecoverableMessageException thrown = assertThrows(RecoverableMessageException.class, () -> {
 			// call under test
-			worker.run(mockCallback, message);
+			worker.run(mockCallback, message(GridValidationRequest.rowsChanged(connection)));
 		});
-		assertEquals(e, thrown.getCause());
-
-		verify(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+		assertEquals(exception, thrown.getCause());
 	}
 
 	@Test
-	public void testRunWithMessageWithException() throws RecoverableMessageException, Exception {
-		IllegalArgumentException e = new IllegalArgumentException("not");
-		doThrow(e).when(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+	public void testRunWithRowsChangedAndRecoverableException() throws Exception {
+		RecoverableMessageException exception = new RecoverableMessageException("connecting");
+		doThrow(exception).when(mockValidationManager).validateNextPendingBatch(sessionId, replicaId);
 
-		// call under test
-		worker.run(mockCallback, message);
-		verify(mockValidationManager).validateChanges(sessionId, replicaId, Set.of(vectorId));
+		RecoverableMessageException thrown = assertThrows(RecoverableMessageException.class, () -> {
+			// call under test
+			worker.run(mockCallback, message(GridValidationRequest.rowsChanged(connection)));
+		});
+		assertEquals(exception, thrown);
 	}
 
 	@Test
-	public void testRunWithSnapshotMessage() throws RecoverableMessageException, Exception {
-		changeSet = ReplicaChangeSet.fromSnapshot(connectionInfo);
-		message = new Message().withBody(changeSet.toJson());
+	public void testRunWithSnapshotApplied() throws Exception {
 		// call under test
-		worker.run(mockCallback, message);
+		worker.run(mockCallback, message(GridValidationRequest.snapshotApplied(connection)));
+
 		verify(mockValidationManager).validateAllRows(sessionId, replicaId);
+		verifyNoMoreInteractions(mockValidationManager, mockRequestPublisher);
 	}
 
 	@Test
-	public void testRunWithSchemaChangedMessage() throws RecoverableMessageException, Exception {
-		changeSet = ReplicaChangeSet.fromSchemaChange(sessionId);
-		message = new Message().withBody(changeSet.toJson());
+	public void testRunWithSnapshotAppliedAndFailure() throws Exception {
+		IllegalStateException failure = new IllegalStateException("broken");
+		doThrow(failure).when(mockValidationManager).validateAllRows(sessionId, replicaId);
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			worker.run(mockCallback, message(GridValidationRequest.snapshotApplied(connection)));
+		});
+		assertEquals(failure, thrown);
+	}
+
+	@Test
+	public void testRunWithSchemaChanged() throws Exception {
 		// call under test
-		worker.run(mockCallback, message);
+		worker.run(mockCallback, message(GridValidationRequest.schemaChanged(sessionId)));
+
 		verify(mockValidationManager).validateAfterSchemaChange(sessionId);
+		verifyNoMoreInteractions(mockValidationManager, mockRequestPublisher);
 	}
 
 	@Test
-	public void testRunWithSchemaChangedMessagePropagatesRecoverableException() throws RecoverableMessageException, Exception {
-		changeSet = ReplicaChangeSet.fromSchemaChange(sessionId);
-		message = new Message().withBody(changeSet.toJson());
-		RecoverableMessageException e = new RecoverableMessageException("pending validation connection");
-		doThrow(e).when(mockValidationManager).validateAfterSchemaChange(sessionId);
+	public void testRunWithSchemaChangedAndRecoverableException() throws Exception {
+		RecoverableMessageException exception = new RecoverableMessageException("not yet");
+		doThrow(exception).when(mockValidationManager).validateAfterSchemaChange(sessionId);
 
 		RecoverableMessageException thrown = assertThrows(RecoverableMessageException.class, () -> {
 			// call under test
-			worker.run(mockCallback, message);
+			worker.run(mockCallback, message(GridValidationRequest.schemaChanged(sessionId)));
 		});
-		assertEquals(e, thrown);
+		assertEquals(exception, thrown);
 	}
 }

@@ -8,7 +8,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -108,13 +110,20 @@ public class GridIndexDaoImpl implements GridIndexDao {
 				.setMethod(rs.getString("METHOD_NAME")).setCreatedOn(rs.getTimestamp("CREATED_ON"));
 	};
 
+	/**
+	 * The primary key order of a replica's rows in GRID_REPLICA_PENDING_VALIDATION.
+	 */
+	private static final Comparator<LogicalTimestamp> PENDING_VALIDATION_KEY_ORDER = Comparator
+			.comparing(LogicalTimestamp::getReplicaId).thenComparing(LogicalTimestamp::getSequenceNumber);
+
 	public GridIndexDaoImpl(@Qualifier("gridDatabaseJdbcTemplate") JdbcTemplate gridDatabaseJdbcTemplate,
 			@Qualifier("gridDatabaseNamedParameterJdbcTemplate") NamedParameterJdbcTemplate gridDatabaseNamedParameterJdbcTemplate) {
 		this.jdbcTemplate = gridDatabaseJdbcTemplate;
 		this.namedTemplate = gridDatabaseNamedParameterJdbcTemplate;
 		createTables(List.of("schema/Grid-Replica-ddl.sql", "schema/Grid-Clock-ddl.sql", "schema/Grid-Index-ddl.sql",
 				"schema/Grid-Rga-ddl.sql", "schema/Grid-Vector-ddl.sql", "schema/Grid-Object-ddl.sql",
-				"schema/Grid-Constant-ddl.sql", "schema/Grid-Value-ddl.sql", "schema/Grid-Message-ddl.sql"));
+				"schema/Grid-Constant-ddl.sql", "schema/Grid-Value-ddl.sql", "schema/Grid-Message-ddl.sql",
+				"schema/Grid-Pending-Validation-ddl.sql"));
 	}
 
 	/**
@@ -184,6 +193,8 @@ public class GridIndexDaoImpl implements GridIndexDao {
 		jdbcTemplate.update("DELETE FROM GRID_REPLICA_CON WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId, replicaId);
 		jdbcTemplate.update("DELETE FROM GRID_REPLICA_INDEX WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId, replicaId);
 		jdbcTemplate.update("DELETE FROM GRID_REPLICA_CLOCK WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId, replicaId);
+		jdbcTemplate.update("DELETE FROM GRID_REPLICA_PENDING_VALIDATION WHERE SESSION_ID = ? AND REPLICA_ID = ?", sessionId,
+				replicaId);
 	}
 
 	@Override
@@ -875,6 +886,86 @@ public class GridIndexDaoImpl implements GridIndexDao {
 						.setReplicaId(rs.getLong("NODE_REP"))
 						.setSequenceNumber(rs.getLong("NODE_SEQ")),
 				sessionId, replicaId);
+	}
+
+	@Override
+	@GridTransaction(readOnly = false)
+	public void addPendingValidation(String sessionIdString, Long replicaId, Collection<LogicalTimestamp> vectorIds,
+			LogicalTimestamp patchId) {
+		Long sessionId = validateReplica(sessionIdString, replicaId);
+		ValidateArgument.required(vectorIds, "vectorIds");
+		ValidateArgument.required(patchId, "patchId");
+		if (vectorIds.isEmpty()) {
+			return;
+		}
+		// In primary key order, the order removePendingValidation deletes in, so the two cannot deadlock.
+		List<LogicalTimestamp> ids = vectorIds.stream().sorted(PENDING_VALIDATION_KEY_ORDER).toList();
+		jdbcTemplate.batchUpdate("INSERT INTO GRID_REPLICA_PENDING_VALIDATION"
+				+ " (SESSION_ID, REPLICA_ID, VEC_REP, VEC_SEQ, PATCH_REP, PATCH_SEQ) VALUES (?,?,?,?,?,?)"
+				+ " ON DUPLICATE KEY UPDATE PATCH_REP = VALUES(PATCH_REP), PATCH_SEQ = VALUES(PATCH_SEQ)",
+				new BatchPreparedStatementSetter() {
+					@Override
+					public void setValues(PreparedStatement ps, int i) throws SQLException {
+						LogicalTimestamp id = ids.get(i);
+						ps.setLong(1, sessionId);
+						ps.setLong(2, replicaId);
+						ps.setLong(3, id.getReplicaId());
+						ps.setLong(4, id.getSequenceNumber());
+						ps.setLong(5, patchId.getReplicaId());
+						ps.setLong(6, patchId.getSequenceNumber());
+					}
+
+					@Override
+					public int getBatchSize() {
+						return ids.size();
+					}
+				});
+	}
+
+	@Override
+	public List<PendingValidation> getPendingValidation(String sessionIdString, Long replicaId, int limit) {
+		Long sessionId = validateReplica(sessionIdString, replicaId);
+		return jdbcTemplate.query(
+				"SELECT VEC_REP, VEC_SEQ, PATCH_REP, PATCH_SEQ FROM GRID_REPLICA_PENDING_VALIDATION"
+						+ " WHERE SESSION_ID = ? AND REPLICA_ID = ? ORDER BY VEC_REP, VEC_SEQ LIMIT ?",
+				(ResultSet rs, int rowNum) -> new PendingValidation(
+						new LogicalTimestamp().setReplicaId(rs.getLong("VEC_REP")).setSequenceNumber(rs.getLong("VEC_SEQ")),
+						new LogicalTimestamp().setReplicaId(rs.getLong("PATCH_REP"))
+								.setSequenceNumber(rs.getLong("PATCH_SEQ"))),
+				sessionId, replicaId, limit);
+	}
+
+	@Override
+	@GridTransaction(readOnly = false)
+	public void removePendingValidation(String sessionIdString, Long replicaId, List<PendingValidation> validated) {
+		Long sessionId = validateReplica(sessionIdString, replicaId);
+		ValidateArgument.required(validated, "validated");
+		if (validated.isEmpty()) {
+			return;
+		}
+		// In primary key order, the order addPendingValidation upserts in, so the two cannot deadlock.
+		List<PendingValidation> inKeyOrder = validated.stream()
+				.sorted(Comparator.comparing(PendingValidation::vectorId, PENDING_VALIDATION_KEY_ORDER)).toList();
+		// A row whose patch ID changed since it was read stays, so its newer change is validated too.
+		jdbcTemplate.batchUpdate("DELETE FROM GRID_REPLICA_PENDING_VALIDATION"
+				+ " WHERE SESSION_ID = ? AND REPLICA_ID = ? AND VEC_REP = ? AND VEC_SEQ = ? AND PATCH_REP = ? AND PATCH_SEQ = ?",
+				new BatchPreparedStatementSetter() {
+					@Override
+					public void setValues(PreparedStatement ps, int i) throws SQLException {
+						PendingValidation row = inKeyOrder.get(i);
+						ps.setLong(1, sessionId);
+						ps.setLong(2, replicaId);
+						ps.setLong(3, row.vectorId().getReplicaId());
+						ps.setLong(4, row.vectorId().getSequenceNumber());
+						ps.setLong(5, row.patchId().getReplicaId());
+						ps.setLong(6, row.patchId().getSequenceNumber());
+					}
+
+					@Override
+					public int getBatchSize() {
+						return inKeyOrder.size();
+					}
+				});
 	}
 
 }
