@@ -18,13 +18,13 @@ Only a live save triggers a snapshot. Migration copies `GRID_PATCH` rows, and th
 
 After saving a snapshot on the production stack (`ProdDetector`), the export deletes the session's snapshots superseded more than `SUPERSEDED_SNAPSHOT_RETENTION_MS` (7 days) ago, rows first, then their S3 files. Only `getLatestSnapshot` reads snapshots, so a superseded snapshot only matters to a client still holding its presigned URL or to the staging stack, which shares the snapshot bucket and serves the latest snapshot it has migrated.
 
-## Validation currency
+## Validation freshness
 
 A row's validation result is current when the `dataHash` stored in its `rowValidation` constant equals the `RowDataHash` of the row's whole data vector (PLFM-10230). The browser makes the same check, so the hash format in `RowDataHash` is shared with synapse-react-client. A view query reads both hashes only when it sets `QueryElement.setIncludeDataHash`, which validation does. A result without `dataHash` falls back to comparing logical timestamps, so that results written before the hash still count as current and a staging rebuild does not validate every row again.
 
 ## Anti-Patterns — Do NOT
 
-- **Do NOT decide whether a validation result is current by comparing logical timestamps.** A result's ID comes from the VALIDATION replica's sequence, so it can be higher than an edit the result never saw. Compare `dataHash` (see Validation currency); timestamps are only for results that have none.
+- **Do NOT decide whether a validation result is current by comparing logical timestamps.** A result's ID comes from the VALIDATION replica's sequence, so it can be higher than an edit the result never saw. Compare `dataHash` (see Validation freshness); timestamps are only for results that have none.
 - **Do NOT change the `RowDataHash` format without changing the browser's copy.** Every hash that doesn't match counts as stale, so a one-sided change makes every row look pending in the browser.
 - **Do NOT skip re-applying validation results when they are unchanged.** `GridReplicaValidationManagerImpl` re-applies results unconditionally so the client can detect staleness from the result, and to avoid an infinite snapshot-triggered revalidation loop (evidence: `validation/GridReplicaValidationManagerImpl.java:196`, PLFM-9342). "Optimizing" this to skip no-op writes reintroduces both bugs.
 - **Do NOT run long-running work while handling a message from `GRID_INTERNAL_EVENT.fifo`.** Each internal replica's messages (patches, validation, queries) are handled one at a time in its message group, so every one waits behind the slowest. Queue the work on its own queue and worker, as snapshot exports do through `GridSnapshotExportPublisher`.
