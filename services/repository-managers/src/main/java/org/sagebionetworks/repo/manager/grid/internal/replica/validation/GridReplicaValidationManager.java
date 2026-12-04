@@ -1,21 +1,23 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica.validation;
 
-import java.util.Collection;
-
-import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 
 public interface GridReplicaValidationManager {
 
 	/**
-	 * Validate the row changes associated with the provided vector IDs.
-	 * 
+	 * Validate the next batch of the replica's rows pending validation, publish
+	 * their results, and remove them from the pending rows. A row that changes
+	 * while it is validated stays pending. Call until it returns false to validate
+	 * every pending row.
+	 *
 	 * @param sessionId
 	 * @param replicaId
-	 * @param connectionId
-	 * @param changedVectorIds
+	 * @return false if no rows were pending
+	 * @throws RecoverableMessageException if the session's VALIDATION replica
+	 *                                     connection is still being established;
+	 *                                     the rows stay pending
 	 */
-	void validateChanges(String sessionId, Long replicaId, Collection<LogicalTimestamp> changedVectorIds);
+	boolean validateNextPendingBatch(String sessionId, Long replicaId) throws RecoverableMessageException;
 
 	/**
 	 * Validates the changes across all rows.
