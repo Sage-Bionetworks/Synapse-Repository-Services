@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,16 +22,23 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.java_websocket.WebSocket;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.apache.http.entity.ContentType;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.sagebionetworks.AsynchronousJobWorkerHelper;
 import org.sagebionetworks.grid.db.GridIndexManager;
+import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.UserManager;
+import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.GridManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
+import org.sagebionetworks.repo.model.Project;
+import org.sagebionetworks.repo.model.RecordSet;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.grid.CreateGridPresignedUrlRequest;
 import org.sagebionetworks.repo.model.grid.CreateGridRequest;
 import org.sagebionetworks.repo.model.grid.CreateGridResponse;
@@ -42,6 +50,7 @@ import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.grid.patch.Patch;
 import org.sagebionetworks.repo.model.grid.patch.compact.LogicalTimestampCompactSerializable;
 import org.sagebionetworks.repo.model.grid.patch.compact.PatchCompactSerializable;
+import org.sagebionetworks.repo.service.EntityService;
 import org.sagebionetworks.repo.service.GridService;
 import org.sagebionetworks.util.Pair;
 import org.sagebionetworks.util.TimeUtils;
@@ -73,6 +82,12 @@ public class GridLargePatchIntegrationTest {
 	private GridManager gridManager;
 	@Autowired
 	private GridIndexManager gridIndexManager;
+	@Autowired
+	private EntityService entityService;
+	@Autowired
+	private EntityManager entityManager;
+	@Autowired
+	private FileHandleManager fileHandleManager;
 
 	private UserInfo admin;
 	private HttpClient httpClient;
@@ -81,6 +96,11 @@ public class GridLargePatchIntegrationTest {
 	public void before() {
 		admin = userManager.getUserInfo(BOOTSTRAP_PRINCIPAL.THE_ADMIN_USER.getPrincipalId());
 		httpClient = HttpClient.newHttpClient();
+	}
+
+	@AfterEach
+	public void after() {
+		entityManager.truncateAll();
 	}
 
 	/**
@@ -92,7 +112,14 @@ public class GridLargePatchIntegrationTest {
 
 	@Test
 	public void testLargePatchSyncWithMixedHistory() throws Exception {
-		GridSession session = asynchronousJobWorkerHelper.assertJobResponse(admin, new CreateGridRequest(),
+		// Only a grid created from a source has an internal replica, so the grid is created from a small RecordSet.
+		Project project = entityService.createEntity(admin.getId(), new Project().setName("LargePatch"), null);
+		S3FileHandle fileHandle = fileHandleManager.createFileFromByteArray(admin.getId().toString(), new Date(),
+				"id\n1\n".getBytes(StandardCharsets.UTF_8), "data.csv", ContentType.create("text/csv"), null);
+		RecordSet recordSet = entityService.createEntity(admin.getId(), new RecordSet().setParentId(project.getId())
+				.setName("recordSet").setDataFileHandleId(fileHandle.getId()).setUpsertKey(List.of("id")), null);
+		GridSession session = asynchronousJobWorkerHelper.assertJobResponse(admin,
+				new CreateGridRequest().setRecordSetId(recordSet.getId()),
 				(CreateGridResponse response) -> assertNotNull(response.getGridSession()), MAX_WAIT_MS).getResponse()
 				.getGridSession();
 		String sessionId = session.getSessionId();
