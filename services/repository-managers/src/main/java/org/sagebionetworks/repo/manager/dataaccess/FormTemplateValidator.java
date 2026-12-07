@@ -298,7 +298,7 @@ public class FormTemplateValidator {
 	 * Recovers the property name that a single token of an RFC 6901 pointer addresses. The token
 	 * '~01' addresses the property named '~1'.
 	 */
-	private static String unescapeJsonPointerToken(String token) {
+	static String unescapeJsonPointerToken(String token) {
 		// '~1' is unescaped before '~0' because doing it the other way round would reduce the '~01'
 		// that encodes a literal '~1' to a '/'.
 		return token.replace("~1", "/").replace("~0", "~");

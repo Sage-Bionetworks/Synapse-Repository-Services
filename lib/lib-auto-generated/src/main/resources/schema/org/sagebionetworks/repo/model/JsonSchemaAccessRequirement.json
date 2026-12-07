@@ -26,6 +26,10 @@
 			"$ref": "org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateReference",
 			"description": "Reference to the FormTemplate version used to render the form for this AR. The template's pinned schema is the AR's data contract. Multiple ARs may reference the same FormTemplate version.",
 			"required": true
+		},
+		"areApprovedSubmissionsPublic": {
+			"type": "boolean",
+			"description": "If true, the approved submissions to this access requirement are listed publicly through POST /accessRequirement/{requirementId}/publicSubmissionInfo, each with the answers its FormTemplate version marks isPublic. If not true, they are not listed at all. Default is false."
 		}
 	}
 }

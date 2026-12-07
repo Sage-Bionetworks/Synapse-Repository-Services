@@ -145,6 +145,8 @@ import org.sagebionetworks.repo.model.dataaccess.OpenSubmissionPage;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionOrder;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPage;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionSearchRequest;
@@ -3573,6 +3575,14 @@ public interface SynapseClient extends BaseClient {
 	 * @throws SynapseException
 	 */
 	SubmissionInfoPage listApprovedSubmissionInfo(String requirementId, String nextPageToken) throws SynapseException;
+
+	/**
+	 * List the publicly-disclosable information from the approved submissions to an access requirement.
+	 *
+	 * @param requirementId The ID of a JsonSchemaAccessRequirement or ManagedACTAccessRequirement.
+	 * @param nextPageToken The token of the page to get, or null for the first page.
+	 */
+	PublicSubmissionInfoPage listPublicSubmissionInfo(String requirementId, String nextPageToken) throws SynapseException;
 
 	/**
 	 * Retrieve the status for a given access requirement.

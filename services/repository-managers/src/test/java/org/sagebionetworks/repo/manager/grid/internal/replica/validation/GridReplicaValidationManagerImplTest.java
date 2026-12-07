@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
@@ -34,11 +33,13 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateMetad
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowData;
+import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowDataHash;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowMetadata;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowObject;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidation;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
+import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.FilterElement;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.VectorIdFilterElement;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
@@ -226,7 +227,7 @@ public class GridReplicaValidationManagerImplTest {
 		RowView rowToValidate = new RowView()
 				.setArrNodeId(new LogicalTimestamp().setReplicaId(9L).setSequenceNumber(10L));
 		Iterator<RowView> rowIterator = List.of(rowToValidate).iterator();
-		when(mockGridReplicaViewManager.getQueryIterator(eq(gridHeader), anyList())).thenReturn(rowIterator);
+		when(mockGridReplicaViewManager.getQueryIterator(gridHeader, new QueryElement().setIncludeDataHash(true))).thenReturn(rowIterator);
 
 		doReturn(true).when(manager).isDataNewerThanValidationResult(rowToValidate);
 		List<IntendedChange> changes = List.of(new UpdateMetadataChange()
@@ -291,7 +292,7 @@ public class GridReplicaValidationManagerImplTest {
 		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.of(gridHeader));
 
 		Iterator<RowView> emptyIterator = Collections.emptyIterator();
-		when(mockGridReplicaViewManager.getQueryIterator(eq(gridHeader), anyList())).thenReturn(emptyIterator);
+		when(mockGridReplicaViewManager.getQueryIterator(gridHeader, new QueryElement().setIncludeDataHash(true))).thenReturn(emptyIterator);
 
 		// call under test
 		manager.validateAllRows(sessionId, replicaId);
@@ -310,7 +311,7 @@ public class GridReplicaValidationManagerImplTest {
 		RowView olderRow = new RowView()
 				.setArrNodeId(new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L));
 		Iterator<RowView> rowIterator = List.of(newerRow, olderRow).iterator();
-		when(mockGridReplicaViewManager.getQueryIterator(eq(gridHeader), anyList())).thenReturn(rowIterator);
+		when(mockGridReplicaViewManager.getQueryIterator(gridHeader, new QueryElement().setIncludeDataHash(true))).thenReturn(rowIterator);
 
 		doReturn(true).when(manager).isDataNewerThanValidationResult(newerRow);
 		doReturn(false).when(manager).isDataNewerThanValidationResult(olderRow);
@@ -337,7 +338,7 @@ public class GridReplicaValidationManagerImplTest {
 		RowView olderRow = new RowView()
 				.setArrNodeId(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L));
 		Iterator<RowView> rowIterator = List.of(olderRow).iterator();
-		when(mockGridReplicaViewManager.getQueryIterator(eq(gridHeader), anyList())).thenReturn(rowIterator);
+		when(mockGridReplicaViewManager.getQueryIterator(gridHeader, new QueryElement().setIncludeDataHash(true))).thenReturn(rowIterator);
 
 		doReturn(false).when(manager).isDataNewerThanValidationResult(olderRow);
 
@@ -352,7 +353,8 @@ public class GridReplicaValidationManagerImplTest {
 		// call under test
 		manager.getRowsToValidate(gridHeader, changedVectorIds);
 		List<FilterElement> filter = List.of(new VectorIdFilterElement(changedVectorIds));
-		verify(mockGridReplicaViewManager).querySinglePage(gridHeader, filter, 3L, 0L);
+		verify(mockGridReplicaViewManager).querySinglePage(gridHeader,
+				new QueryElement().setWhere(filter).setLimit(3L).setOffset(0L).setIncludeDataHash(true));
 	}
 
 	@Test
@@ -394,22 +396,36 @@ public class GridReplicaValidationManagerImplTest {
 
 	@Test
 	public void testCreateChange() throws JSONObjectAdapterException {
+		row.getRowObject().getData().setDataHash("0123456789abcdef");
+		// call under test
+		IntendedChange change = manager.createChange(row, validationResult);
+		IntendedChange expected = new UpdateMetadataChange().setRowObjectId(row.getRowObject().getObjectId())
+				.setRowMetadataId(row.getRowMetadata().getObjectId())
+				.setValidationState(EntityFactory.createJSONObjectForEntity(validationResult)
+						.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+		assertEquals(expected, change);
+	}
+
+	@Test
+	public void testCreateChangeWithNoDataHash() throws JSONObjectAdapterException {
 		// call under test
 		IntendedChange change = manager.createChange(row, validationResult);
 		IntendedChange expected = new UpdateMetadataChange().setRowObjectId(row.getRowObject().getObjectId())
 				.setRowMetadataId(row.getRowMetadata().getObjectId())
 				.setValidationState(EntityFactory.createJSONObjectForEntity(validationResult));
-		assertEquals(change, expected);
+		assertEquals(expected, change);
 	}
 
 	@Test
 	public void testCreateChangeWithNullMeta() throws JSONObjectAdapterException {
 		row.getRowObject().setMetadata(null);
+		row.getRowObject().getData().setDataHash("0123456789abcdef");
 		// call under test
 		IntendedChange change = manager.createChange(row, validationResult);
 		IntendedChange expected = new UpdateMetadataChange().setRowObjectId(row.getRowObject().getObjectId())
-				.setRowMetadataId(null).setValidationState(EntityFactory.createJSONObjectForEntity(validationResult));
-		assertEquals(change, expected);
+				.setRowMetadataId(null).setValidationState(EntityFactory.createJSONObjectForEntity(validationResult)
+						.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+		assertEquals(expected, change);
 	}
 
 	@Test
@@ -516,6 +532,69 @@ public class GridReplicaValidationManagerImplTest {
 	}
 
 	@Test
+	public void testIsDataNewerThanValidationResultWithMatchingDataHash() {
+		RowView rowView = rowWithHashes("0123456789abcdef", "0123456789abcdef", 10L, 20L);
+
+		// call under test
+		boolean result = manager.isDataNewerThanValidationResult(rowView);
+
+		assertEquals(false, result);
+	}
+
+	@Test
+	public void testIsDataNewerThanValidationResultWithDifferentDataHashAndOlderResultId() {
+		RowView rowView = rowWithHashes("0123456789abcdef", "fedcba9876543210", 20L, 10L);
+
+		// call under test
+		boolean result = manager.isDataNewerThanValidationResult(rowView);
+
+		assertEquals(true, result);
+	}
+
+	@Test
+	public void testIsDataNewerThanValidationResultWithDifferentDataHashAndNewerResultId() {
+		// An edit made while the result was computed can have a lower ID than the result (PLFM-10230).
+		RowView rowView = rowWithHashes("0123456789abcdef", "fedcba9876543210", 10L, 20L);
+
+		// call under test
+		boolean result = manager.isDataNewerThanValidationResult(rowView);
+
+		assertEquals(true, result);
+	}
+
+	@Test
+	public void testIsDataNewerThanValidationResultWithMatchingDataHashAndOlderResultId() {
+		RowView rowView = rowWithHashes("0123456789abcdef", "0123456789abcdef", 20L, 10L);
+
+		// call under test
+		boolean result = manager.isDataNewerThanValidationResult(rowView);
+
+		assertEquals(false, result);
+	}
+
+	@Test
+	public void testIsDataNewerThanValidationResultWithStoredDataHashAndNoCurrentDataHash() {
+		RowView rowView = rowWithHashes(null, "0123456789abcdef", 10L, 20L);
+
+		// call under test
+		boolean result = manager.isDataNewerThanValidationResult(rowView);
+
+		assertEquals(true, result);
+	}
+
+	/**
+	 * A row with one cell at the given sequence and a validation result at the given sequence.
+	 */
+	private static RowView rowWithHashes(String currentDataHash, String storedDataHash, Long cellSequence,
+			Long resultSequence) {
+		return new RowView().setRowObject(new RowObject()
+				.setData(new RowData().setDataHash(currentDataHash).setNodes(new ConstantNode[] { new ConstantNode()
+						.setId(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(cellSequence)) }))
+				.setMetadata(new RowMetadata().setRowValidation(new RowValidation().setDataHash(storedDataHash)
+						.setConstantId(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(resultSequence)))));
+	}
+
+	@Test
 	public void testValidateAfterSchemaChangeWithNoSession() {
 		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.empty());
 
@@ -584,7 +663,7 @@ public class GridReplicaValidationManagerImplTest {
 		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION)).thenReturn(Optional.of(validationConnection));
 		when(mockGridReplicaViewManager.readHeader(sessionId, internalConnection.getReplicaId()))
 				.thenReturn(Optional.of(gridHeader));
-		when(mockGridReplicaViewManager.getQueryIterator(eq(gridHeader), anyList()))
+		when(mockGridReplicaViewManager.getQueryIterator(gridHeader, new QueryElement().setIncludeDataHash(true)))
 				.thenReturn(Collections.emptyIterator());
 
 		// call under test
@@ -617,7 +696,7 @@ public class GridReplicaValidationManagerImplTest {
         assertFalse(manager.isDataNewerThanValidationResult(notStaleRow));
 
 		Iterator<RowView> rowIterator = List.of(notStaleRow).iterator();
-		when(mockGridReplicaViewManager.getQueryIterator(eq(gridHeader), anyList())).thenReturn(rowIterator);
+		when(mockGridReplicaViewManager.getQueryIterator(gridHeader, new QueryElement().setIncludeDataHash(true))).thenReturn(rowIterator);
 
 		List<IntendedChange> changes = List
 				.of(new UpdateMetadataChange().setRowMetadataId(new LogicalTimestamp().setReplicaId(7L).setSequenceNumber(8L)));
