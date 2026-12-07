@@ -77,7 +77,7 @@ public class GridReplicaViewManagerImpl implements GridReplicaViewManager {
 				}
 			}
 			return new RowView().setArrNodeId(readNullableTimestamp(rs, "AN_REP", "AN_SEQ"))
-					.setRowIndex(rs.getLong("INDEX"))
+					.setRowIndex(readNullableLong(rs, "INDEX"))
 					.setRowObject(new RowObject()
 							.setObjectId(readNullableTimestamp(rs, "RO_REP", "RO_SEQ"))
 							.setMetadata(new RowMetadata().setObjectId(readNullableTimestamp(rs, "MO_REP", "MO_SEQ"))
@@ -201,6 +201,84 @@ public class GridReplicaViewManagerImpl implements GridReplicaViewManager {
 				? createRowViewAggregationMapper.apply(columnNames)
 				: createRowViewMapper(query, columnNames);
 		return gridIndexDao.query(sql, new MapSqlParameterSource(params), mapper);
+	}
+
+	@Override
+	public List<RowView> getRowsByVectorIds(GridHeader header, List<LogicalTimestamp> vectorIds) {
+		ValidateArgument.required(header, "header");
+		ValidateArgument.required(vectorIds, "vectorIds");
+		if (vectorIds.isEmpty()) {
+			return List.of();
+		}
+		MapSqlParameterSource params = new MapSqlParameterSource()
+				.addValue("sessionId", GridUtils.gridSessionIdAsLong(header.getSessionId()))
+				.addValue("replicaId", header.getReplicaId())
+				.addValue("arrayRep", header.getRowsId().getReplicaId())
+				.addValue("arraySeq", header.getRowsId().getSequenceNumber())
+				.addValue("vectorIds", vectorIds.stream()
+						.map(id -> new Object[] { id.getReplicaId(), id.getSequenceNumber() }).toList());
+
+		StringJoiner selectedValues = new StringJoiner(",");
+		header.getOrderedColumns().forEach(c -> selectedValues.add(String.format("JSON_EXTRACT(V1.VEC_VAL, '$.c%d')", c.getVectorIndex())));
+
+		/*
+		 * Starts from the vectors instead of walking the rows array, so the cost depends on the number of IDs, not
+		 * on the grid's size. A row's position is not known without the walk, so INDEX is null. Each join matches
+		 * the one in grid-index-view-template.sql. STRAIGHT_JOIN keeps the vectors first: with stale statistics,
+		 * MySQL can otherwise start from the rows array and read all of it.
+		 */
+		String sql = String.format("""
+				SELECT STRAIGHT_JOIN NULL AS `INDEX`,
+					R.NODE_REP AS AN_REP, R.NODE_SEQ AS AN_SEQ,
+					O1.OBJ_REP AS RO_REP, O1.OBJ_SEQ AS RO_SEQ,
+					V1.VEC_REP AS VEC_REP, V1.VEC_SEQ AS VEC_SEQ,
+					JSON_ARRAY(%s) AS SELECTED_VALS,
+					O2.OBJ_REP AS MO_REP, O2.OBJ_SEQ AS MO_SEQ,
+					O2.OBJ_VAL->>'$.synapseRow[0]' AS SRC_REP,
+					O2.OBJ_VAL->>'$.synapseRow[1]' AS SRC_SEQ,
+					O2.OBJ_VAL->>'$.rowValidation[0]' AS RVC_REP,
+					O2.OBJ_VAL->>'$.rowValidation[1]' AS RVC_SEQ,
+					CO1.CON_VAL->>'$[0]' AS VAL_RES,
+					CO1.CON_VAL->>'$[0].dataHash' AS VAL_DATA_HASH,
+					V1.VEC_VAL AS VEC_VAL,
+					CO2.CON_VAL->>'$[0]' AS SYN_ROW
+				FROM GRID_REPLICA_VEC V1
+				JOIN GRID_REPLICA_OBJ O1 ON (
+					O1.SESSION_ID = V1.SESSION_ID
+					AND O1.REPLICA_ID = V1.REPLICA_ID
+					AND O1.DATA_VEC_REP = V1.VEC_REP
+					AND O1.DATA_VEC_SEQ = V1.VEC_SEQ
+				) JOIN GRID_REPLICA_RGA R ON (
+					R.SESSION_ID = V1.SESSION_ID
+					AND R.REPLICA_ID = V1.REPLICA_ID
+					AND R.DATA_REP = O1.OBJ_REP
+					AND R.DATA_SEQ = O1.OBJ_SEQ
+					AND R.CTR_REP = :arrayRep
+					AND R.CTR_SEQ = :arraySeq
+					AND R.IS_DELETED IS FALSE
+				) LEFT JOIN GRID_REPLICA_OBJ O2 ON (
+					O2.SESSION_ID = V1.SESSION_ID
+					AND O2.REPLICA_ID = V1.REPLICA_ID
+					AND CAST(O1.OBJ_VAL->>'$.metadata[0]' AS UNSIGNED) = O2.OBJ_REP
+					AND CAST(O1.OBJ_VAL->>'$.metadata[1]' AS UNSIGNED) = O2.OBJ_SEQ
+				) LEFT JOIN GRID_REPLICA_CON CO1 ON (
+					CO1.SESSION_ID = V1.SESSION_ID
+					AND CO1.REPLICA_ID = V1.REPLICA_ID
+					AND CAST(O2.OBJ_VAL->>'$.rowValidation[0]' AS UNSIGNED) = CO1.CON_REP
+					AND CAST(O2.OBJ_VAL->>'$.rowValidation[1]' AS UNSIGNED) = CO1.CON_SEQ
+				) LEFT JOIN GRID_REPLICA_CON CO2 ON (
+					CO2.SESSION_ID = V1.SESSION_ID
+					AND CO2.REPLICA_ID = V1.REPLICA_ID
+					AND CAST(O2.OBJ_VAL->>'$.synapseRow[0]' AS UNSIGNED) = CO2.CON_REP
+					AND CAST(O2.OBJ_VAL->>'$.synapseRow[1]' AS UNSIGNED) = CO2.CON_SEQ
+				)
+				WHERE V1.SESSION_ID = :sessionId
+					AND V1.REPLICA_ID = :replicaId
+					AND (V1.VEC_REP, V1.VEC_SEQ) IN (:vectorIds)
+				""", selectedValues);
+
+		List<String> columnNames = header.getOrderedColumns().stream().map(Column::getName).toList();
+		return gridIndexDao.query(sql, params, createRowViewMapper(new QueryElement().setIncludeDataHash(true), columnNames));
 	}
 
 	@Override

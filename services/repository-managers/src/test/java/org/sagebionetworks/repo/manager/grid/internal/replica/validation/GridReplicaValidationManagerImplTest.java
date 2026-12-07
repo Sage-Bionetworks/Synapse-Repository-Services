@@ -5,13 +5,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Iterator;
@@ -22,10 +29,14 @@ import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.grid.db.GridIndexManager;
+import org.sagebionetworks.grid.db.PendingValidation;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSet;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
@@ -40,8 +51,6 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidatio
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
-import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.FilterElement;
-import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.VectorIdFilterElement;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
 import org.sagebionetworks.repo.model.grid.EventSource;
 import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
@@ -60,6 +69,8 @@ public class GridReplicaValidationManagerImplTest {
 	@Mock
 	private GridReplicaViewManager mockGridReplicaViewManager;
 	@Mock
+	private GridIndexManager mockGridIndexManager;
+	@Mock
 	private GridRowValidator mockGridRowValidator;
 	@Mock
 	private GridDao mockGridDao;
@@ -68,7 +79,6 @@ public class GridReplicaValidationManagerImplTest {
 
 	private String sessionId;
 	private Long replicaId;
-	private List<LogicalTimestamp> changedVectorIds;
 	private GridSession gridSession;
 	private String schemaId;
 	private List<Column> columns;
@@ -85,8 +95,6 @@ public class GridReplicaValidationManagerImplTest {
 	public void before() {
 		sessionId = "session123";
 		replicaId = 111L;
-		changedVectorIds = List.of(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L),
-				new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L));
 		schemaId = "some-schema";
 		gridSession = new GridSession().setGridJsonSchema$Id(schemaId).setSessionId(sessionId);
 		gridHeader = new GridHeader().setReplicaId(replicaId).setSessionId(sessionId).setOrderedColumns(columns);
@@ -109,112 +117,253 @@ public class GridReplicaValidationManagerImplTest {
 	@InjectMocks
 	private GridReplicaValidationManagerImpl manager;
 
-	@Test
-	public void testValidateChanges() {
+	/**
+	 * A pending row whose data, at the given data vector, has one cell with the
+	 * given constant ID, and whose current validation result, if any, has the
+	 * given constant ID.
+	 */
+	private static RowView pendingRow(long vectorSeq, String json, long dataConstantSeq, Long resultConstantSeq) {
+		RowMetadata metadata = new RowMetadata().setObjectId(new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(vectorSeq));
+		if (resultConstantSeq != null) {
+			metadata.setRowValidation(new RowValidation()
+					.setConstantId(new LogicalTimestamp().setReplicaId(9L).setSequenceNumber(resultConstantSeq)));
+		}
+		return new RowView().setRowObject(new RowObject()
+				.setObjectId(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(vectorSeq))
+				.setData(new RowData().setVectorId(vectorId(vectorSeq)).setRowJsonDocument(new JSONObject(json))
+						.setNodes(new ConstantNode[] {
+								new ConstantNode().setId(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(dataConstantSeq)) }))
+				.setMetadata(metadata));
+	}
+
+	private static LogicalTimestamp vectorId(long seq) {
+		return new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(seq);
+	}
+
+	private static PendingValidation pending(long vectorSeq) {
+		return new PendingValidation(vectorId(vectorSeq), new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(50L));
+	}
+
+	/**
+	 * Stub everything a batch needs. The validator finds a row valid when its
+	 * "key" is "good", so a row's result depends only on its own data.
+	 */
+	private void stubBatch(List<PendingValidation> batch, List<RowView> rowsFound) {
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
 		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
-		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION))
-				.thenReturn(Optional.of(validationConnection));
 		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.of(gridHeader));
-		List<RowView> rows = List
-				.of(new RowView().setArrNodeId(new LogicalTimestamp().setReplicaId(9L).setSequenceNumber(10L)));
-		doReturn(rows).when(manager).getRowsToValidate(gridHeader, changedVectorIds);
-		List<IntendedChange> changes = List.of(new UpdateMetadataChange()
-				.setRowMetadataId(new LogicalTimestamp().setReplicaId(7L).setSequenceNumber(8L)));
-		doReturn(changes).when(manager).validateRows(gridHeader, schemaId, rows);
-
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(
-				new IntendedChangeSet().setConnectionId(validationConnection.getConnectionId()).setChanges(changes)
-						.setReplicaId(replicaId).setSessionId(sessionId));
-	}
-	
-	@Test
-	public void testValidateChangesWithNoConnection() {
-		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
-		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION))
-				.thenReturn(Optional.empty());
-
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockGridReplicaViewManager, mockPatchBuilderPublisher);
-	}
-
-	@Test
-	public void testValidateChangesWithNullChanges() {
-		changedVectorIds = null;
-
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockPatchBuilderPublisher);
-	}
-
-	@Test
-	public void testValidateChangesWithEmptyChanges() {
-		changedVectorIds = Collections.emptyList();
-
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockPatchBuilderPublisher);
-	}
-
-	@Test
-	public void testValidateChangesWithNoSesion() {
-		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.empty());
-
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockPatchBuilderPublisher);
-	}
-
-	@Test
-	public void testValidateChangesWithNullHeader() {
-		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
 		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION))
 				.thenReturn(Optional.of(validationConnection));
-		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.empty());
+		when(mockGridReplicaViewManager.getRowsByVectorIds(gridHeader,
+				batch.stream().map(PendingValidation::vectorId).toList())).thenReturn(rowsFound);
+	}
 
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockPatchBuilderPublisher);
+	private void stubValidator() {
+		when(mockGridRowValidator.getValidationSchema(schemaId)).thenReturn(jsonSchema);
+		when(mockGridRowValidator.validateBatch(eq(jsonSchema), anyList())).thenAnswer(invocation -> {
+			List<JsonObjectSubject> subjects = invocation.getArgument(1);
+			return subjects.stream().map(subject -> "good".equals(subject.toJson().getString("key"))
+					? new ValidationResults().setIsValid(true)
+					: new ValidationResults().setIsValid(false).setValidationErrorMessage("bad key")).toList();
+		});
+	}
+
+	private List<IntendedChange> publishedChanges() {
+		ArgumentCaptor<IntendedChangeSet> captor = ArgumentCaptor.forClass(IntendedChangeSet.class);
+		verify(mockPatchBuilderPublisher, atLeast(0)).sendChangesToPatchBuilder(captor.capture());
+		return captor.getAllValues().stream().flatMap(set -> set.getChanges().stream()).toList();
 	}
 
 	@Test
-	public void testValidateChangesWithNoRows() {
-		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
-		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION))
-				.thenReturn(Optional.of(validationConnection));
-		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.of(gridHeader));
-		doReturn(Collections.emptyList()).when(manager).getRowsToValidate(gridHeader, changedVectorIds);
+	public void testValidateNextPendingBatch() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1), pending(2));
+		RowView good = pendingRow(1, "{\"key\":\"good\"}", 30, null);
+		RowView bad = pendingRow(2, "{\"key\":\"bad\"}", 31, null);
+		stubBatch(batch, List.of(good, bad));
+		stubValidator();
 
 		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockPatchBuilderPublisher);
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		// both results in one change set, published before the rows leave the pending rows
+		InOrder inOrder = inOrder(mockGridIndexManager, mockPatchBuilderPublisher);
+		inOrder.verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(new IntendedChangeSet()
+				.setSessionId(sessionId).setReplicaId(replicaId).setConnectionId(validationConnection.getConnectionId())
+				.setChanges(List.of(manager.createChange(good, new ValidationResults().setIsValid(true)),
+						manager.createChange(bad,
+								new ValidationResults().setIsValid(false).setValidationErrorMessage("bad key")))));
+		inOrder.verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
 	}
 
 	@Test
-	public void testValidateChangesWithNoChanges() {
-		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
-		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION))
-				.thenReturn(Optional.of(validationConnection));
-		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.of(gridHeader));
-		doReturn(rows).when(manager).getRowsToValidate(gridHeader, changedVectorIds);
-		doReturn(Collections.emptyList()).when(manager).validateRows(gridHeader, schemaId, rows);
+	public void testValidateNextPendingBatchWithSameResultsAsOneRowAtATime() throws Exception {
+		RowView good = pendingRow(1, "{\"key\":\"good\"}", 30, null);
+		RowView bad = pendingRow(2, "{\"key\":\"bad\"}", 31, null);
+		stubValidator();
 
-		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
-		verifyNoMoreInteractions(mockPatchBuilderPublisher);
+		List<List<IntendedChange>> runs = new ArrayList<>();
+		for (List<RowView> rowsOfRun : List.of(List.of(good, bad), List.of(good), List.of(bad))) {
+			clearInvocations(mockPatchBuilderPublisher);
+			stubBatch(rowsOfRun.stream().map(r -> pending(r.getRowObject().getData().getVectorId().getSequenceNumber()))
+					.toList(), rowsOfRun);
+			// call under test
+			manager.validateNextPendingBatch(sessionId, replicaId);
+			runs.add(publishedChanges());
+		}
+
+		List<IntendedChange> oneRowAtATime = new ArrayList<>(runs.get(1));
+		oneRowAtATime.addAll(runs.get(2));
+		assertEquals(2, runs.get(0).size());
+		assertEquals(oneRowAtATime, runs.get(0));
 	}
 
 	@Test
-	public void testValidateChangesWithNoSchema() {
+	public void testValidateNextPendingBatchWithResultFromOtherData() throws Exception {
+		// Both rows' results have higher IDs than their data. The first result's hash matches its row's data, so it is
+		// up to date. The second's does not, so it was computed from other data, whatever its IDs.
+		List<PendingValidation> batch = List.of(pending(1), pending(2));
+		RowView upToDate = pendingRow(1, "{\"key\":\"good\"}", 30, 40L);
+		upToDate.getRowObject().getData().setDataHash("1111111111111111");
+		upToDate.getRowObject().getMetadata().getRowValidation().setDataHash("1111111111111111");
+		RowView fromOtherData = pendingRow(2, "{\"key\":\"bad\"}", 31, 41L);
+		fromOtherData.getRowObject().getData().setDataHash("2222222222222222");
+		fromOtherData.getRowObject().getMetadata().getRowValidation().setDataHash("3333333333333333");
+		stubBatch(batch, List.of(upToDate, fromOtherData));
+		stubValidator();
+
+		// call under test
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		assertEquals(List.of(manager.createChange(fromOtherData,
+				new ValidationResults().setIsValid(false).setValidationErrorMessage("bad key"))), publishedChanges());
+		verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithAllRowsUpToDate() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1));
+		stubBatch(batch, List.of(pendingRow(1, "{\"key\":\"good\"}", 30, 40L)));
+
+		// call under test
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
+		verifyNoMoreInteractions(mockGridRowValidator, mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNonePending() throws Exception {
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(List.of());
+
+		// call under test
+		assertFalse(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		verify(mockGridIndexManager, never()).removePendingValidation(any(), any(), any());
+		verifyNoMoreInteractions(mockGridDao, mockGridReplicaViewManager, mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNoSchema() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1));
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
 		gridSession.setGridJsonSchema$Id(null);
 		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
 
 		// call under test
-		manager.validateChanges(sessionId, replicaId, changedVectorIds);
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		// nothing to validate against: binding a schema later validates every row
+		verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
+		verifyNoMoreInteractions(mockGridReplicaViewManager, mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNoSession() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1));
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
+		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.empty());
+
+		// call under test
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
+		verifyNoMoreInteractions(mockGridReplicaViewManager, mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNoHeader() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1));
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
+		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
+		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.empty());
+
+		// call under test
+		assertTrue(manager.validateNextPendingBatch(sessionId, replicaId));
+
+		verify(mockGridIndexManager).removePendingValidation(sessionId, replicaId, batch);
 		verifyNoMoreInteractions(mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithValidationConnectionPending() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1));
+		when(mockGridIndexManager.getPendingValidation(sessionId, replicaId,
+				GridReplicaValidationManagerImpl.PENDING_VALIDATION_BATCH_SIZE)).thenReturn(batch);
+		when(mockGridDao.getGridSession(sessionId)).thenReturn(Optional.of(gridSession));
+		when(mockGridReplicaViewManager.readHeader(sessionId, replicaId)).thenReturn(Optional.of(gridHeader));
+		when(mockGridDao.getSingletonConnection(sessionId, EventSource.VALIDATION)).thenReturn(Optional.empty());
+
+		String message = assertThrows(RecoverableMessageException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(sessionId, replicaId);
+		}).getMessage();
+
+		assertEquals("A VALIDATION replica connection is being established for sessionId: " + sessionId, message);
+		// the rows stay pending for the retry
+		verify(mockGridIndexManager, never()).removePendingValidation(any(), any(), any());
+		verifyNoMoreInteractions(mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithValidationFailure() throws Exception {
+		List<PendingValidation> batch = List.of(pending(1));
+		stubBatch(batch, List.of(pendingRow(1, "{\"key\":\"good\"}", 30, null)));
+		IllegalStateException failure = new IllegalStateException("schema unavailable");
+		when(mockGridRowValidator.getValidationSchema(schemaId)).thenThrow(failure);
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(sessionId, replicaId);
+		});
+
+		assertEquals(failure, thrown);
+		verify(mockGridIndexManager, never()).removePendingValidation(any(), any(), any());
+		verifyNoMoreInteractions(mockPatchBuilderPublisher);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNullSessionId() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(null, replicaId);
+		}).getMessage();
+		assertEquals("sessionId is required.", message);
+		verifyNoMoreInteractions(mockGridIndexManager);
+	}
+
+	@Test
+	public void testValidateNextPendingBatchWithNullReplicaId() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.validateNextPendingBatch(sessionId, null);
+		}).getMessage();
+		assertEquals("replicaId is required.", message);
+		verifyNoMoreInteractions(mockGridIndexManager);
 	}
 
 	@Test
@@ -350,11 +499,13 @@ public class GridReplicaValidationManagerImplTest {
 
 	@Test
 	public void testGetRowsToValidate() {
+		RowView stale = pendingRow(1, "{}", 30, 20L);
+		RowView upToDate = pendingRow(2, "{}", 30, 40L);
+		when(mockGridReplicaViewManager.getRowsByVectorIds(gridHeader, List.of(vectorId(1), vectorId(2))))
+				.thenReturn(List.of(stale, upToDate));
+
 		// call under test
-		manager.getRowsToValidate(gridHeader, changedVectorIds);
-		List<FilterElement> filter = List.of(new VectorIdFilterElement(changedVectorIds));
-		verify(mockGridReplicaViewManager).querySinglePage(gridHeader,
-				new QueryElement().setWhere(filter).setLimit(3L).setOffset(0L).setIncludeDataHash(true));
+		assertEquals(List.of(stale), manager.getRowsToValidate(gridHeader, List.of(vectorId(1), vectorId(2))));
 	}
 
 	@Test

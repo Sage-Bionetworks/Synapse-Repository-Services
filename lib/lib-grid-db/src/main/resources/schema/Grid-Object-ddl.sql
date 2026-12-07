@@ -4,6 +4,12 @@ CREATE TABLE IF NOT EXISTS GRID_REPLICA_OBJ (
     OBJ_REP BIGINT NOT NULL,
 	OBJ_SEQ BIGINT NOT NULL,
 	OBJ_VAL JSON NOT NULL,
+	-- The data vector a row object refers to, so a row can be found from its vector ID (PLFM-10227). NULL for every
+	-- other object. Named columns, because MySQL does not use a functional index on the expression in a join.
+	DATA_VEC_REP BIGINT AS (JSON_VALUE(OBJ_VAL, '$.data[0]' RETURNING SIGNED NULL ON EMPTY NULL ON ERROR)) VIRTUAL,
+	DATA_VEC_SEQ BIGINT AS (JSON_VALUE(OBJ_VAL, '$.data[1]' RETURNING SIGNED NULL ON EMPTY NULL ON ERROR)) VIRTUAL,
 	PRIMARY KEY (SESSION_ID, REPLICA_ID, OBJ_REP, OBJ_SEQ),
+	-- Not unique: a replica must apply every stored patch, and nothing in a patch stops two objects sharing a vector.
+	INDEX GRID_OBJ_DATA_VEC (SESSION_ID, REPLICA_ID, DATA_VEC_REP, DATA_VEC_SEQ),
     CONSTRAINT `GRID_OBJ_REPLICA_FK` FOREIGN KEY (SESSION_ID, REPLICA_ID) REFERENCES GRID_REPLICA(SESSION_ID, REPLICA_ID) ON DELETE CASCADE
 );

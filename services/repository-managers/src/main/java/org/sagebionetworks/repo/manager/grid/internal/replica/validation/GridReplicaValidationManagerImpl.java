@@ -2,7 +2,6 @@ package org.sagebionetworks.repo.manager.grid.internal.replica.validation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -13,7 +12,9 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONObject;
+import org.sagebionetworks.grid.db.GridIndexManager;
 import org.sagebionetworks.grid.db.GridTransaction;
+import org.sagebionetworks.grid.db.PendingValidation;
 import org.sagebionetworks.repo.manager.grid.PatchUtils;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangePublisher;
@@ -28,7 +29,6 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidatio
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
-import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.VectorIdFilterElement;
 import org.sagebionetworks.repo.manager.schema.JsonSubject;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
 import org.sagebionetworks.repo.model.grid.EventSource;
@@ -51,14 +51,23 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 
 	private static final Logger log = LogManager.getLogger(GridReplicaValidationManagerImpl.class);
 
+	/**
+	 * The most pending rows validated together (PLFM-10037). Finding a batch's rows costs in proportion to the batch
+	 * (PLFM-10227), so a smaller batch costs no more per row and keeps each batch's transaction short.
+	 */
+	public static final int PENDING_VALIDATION_BATCH_SIZE = 1_000;
+
 	private final GridReplicaViewManager gridReplicaViewManager;
+	private final GridIndexManager gridIndexManager;
 	private final GridDao gridDao;
 	private final GridRowValidator gridRowValidator;
 	private final PatchBuilderPublisher patchBuilderPublisher;
 
-	public GridReplicaValidationManagerImpl(GridReplicaViewManager gridReplicaViewManager, GridDao gridDao,
-			GridRowValidator gridRowValidator, PatchBuilderPublisher patchBuilderPublisher) {
+	public GridReplicaValidationManagerImpl(GridReplicaViewManager gridReplicaViewManager,
+			GridIndexManager gridIndexManager, GridDao gridDao, GridRowValidator gridRowValidator,
+			PatchBuilderPublisher patchBuilderPublisher) {
 		this.gridReplicaViewManager = gridReplicaViewManager;
+		this.gridIndexManager = gridIndexManager;
 		this.gridDao = gridDao;
 		this.gridRowValidator = gridRowValidator;
 		this.patchBuilderPublisher = patchBuilderPublisher;
@@ -197,56 +206,49 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		}
 	}
 
-	@GridTransaction(readOnly = true)
+	@GridTransaction(readOnly = false)
 	@Override
-	public void validateChanges(String sessionId, Long replicaId, Collection<LogicalTimestamp> changedVectorIds) {
+	public boolean validateNextPendingBatch(String sessionId, Long replicaId) throws RecoverableMessageException {
 		ValidateArgument.required(sessionId, "sessionId");
 		ValidateArgument.required(replicaId, "replicaId");
-
-		if (changedVectorIds == null || changedVectorIds.isEmpty()) {
-			log.info("No changed vector IDs provided, skipping validation for sessionId: {}, replicaId: {}",
-					sessionId, replicaId);
-			return;
+		List<PendingValidation> batch = gridIndexManager.getPendingValidation(sessionId, replicaId,
+				PENDING_VALIDATION_BATCH_SIZE);
+		if (batch.isEmpty()) {
+			return false;
 		}
 
 		Optional<GridSession> gridSession = resolveValidSession(sessionId, "validation");
-		if (gridSession.isEmpty()) {
-			return;
-		}
-
-		Optional<GridConnectionInfo> validationConnectionOpt = gridDao.getSingletonConnection(sessionId,
-				EventSource.VALIDATION);
-		if (validationConnectionOpt.isEmpty()) {
-			log.info("No validation connection found for sessionId: {}, skipping validation", sessionId);
-			return;
-		}
-
-		Optional<GridHeader> header = gridReplicaViewManager.readHeader(sessionId, replicaId);
+		Optional<GridHeader> header = gridSession.isPresent() ? gridReplicaViewManager.readHeader(sessionId, replicaId)
+				: Optional.empty();
 		if (header.isEmpty()) {
-			log.info("No grid header found for sessionId: {}, replicaId: {}, skipping validation", sessionId, replicaId);
+			// Nothing to validate the rows against. Binding a schema later validates every row.
+			log.info("Nothing to validate pending rows against for sessionId: {}, replicaId: {}", sessionId, replicaId);
+			gridIndexManager.removePendingValidation(sessionId, replicaId, batch);
+			return true;
+		}
+		GridConnectionInfo validationConnection = gridDao.getSingletonConnection(sessionId, EventSource.VALIDATION)
+				.orElseThrow(() -> new RecoverableMessageException(
+						"A VALIDATION replica connection is being established for sessionId: " + sessionId));
+
+		List<RowView> rowsToValidate = getRowsToValidate(header.get(),
+				batch.stream().map(PendingValidation::vectorId).toList());
+		if (!rowsToValidate.isEmpty()) {
+			publishChanges(validationConnection, header.get(),
+					validateRows(header.get(), gridSession.get().getGridJsonSchema$Id(), rowsToValidate));
+		}
+		// Removed after the results are published, so a failure leaves the rows pending. A row that changed while it
+		// was validated stays pending: its new result carries the older data's hash, so it reads as stale until then.
+		gridIndexManager.removePendingValidation(sessionId, replicaId, batch);
+		return true;
+	}
+
+	private void publishChanges(GridConnectionInfo validationConnection, GridHeader header, List<IntendedChange> changes) {
+		if (changes.isEmpty()) {
 			return;
 		}
-
-		List<RowView> rowsToValidate = getRowsToValidate(header.get(), changedVectorIds);
-		if (rowsToValidate.isEmpty()) {
-			log.info("No rows to validate for sessionId: {}, replicaId: {}", sessionId, replicaId);
-			return;
-		}
-
-		List<IntendedChange> intendedChanges = validateRows(header.get(), gridSession.get().getGridJsonSchema$Id(),
-				rowsToValidate);
-		if (intendedChanges.isEmpty()) {
-			log.info("No validation changes generated for sessionId: {}, replicaId: {}", sessionId, replicaId);
-			return;
-		}
-
-		try (IntendedChangePublisher publisher = new IntendedChangePublisher(
-				validationConnectionOpt.get(),
-				header.get().getClockSequenceMaximum(),
-				patchBuilderPublisher,
-				PatchUtils.MAX_CHANGE_SET_SIZE)) {
-
-			for (IntendedChange change : intendedChanges) {
+		try (IntendedChangePublisher publisher = new IntendedChangePublisher(validationConnection,
+				header.getClockSequenceMaximum(), patchBuilderPublisher, PatchUtils.MAX_CHANGE_SET_SIZE)) {
+			for (IntendedChange change : changes) {
 				publisher.publish(change);
 			}
 		} catch (Exception e) {
@@ -262,21 +264,18 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	 * Run a query to fetch the rows identified by the provided vector IDs.
 	 * 
 	 * @param header
-	 * @param changedVectorIds
+	 * @param vectorIds
 	 * @return
 	 */
-	List<RowView> getRowsToValidate(GridHeader header, Collection<LogicalTimestamp> changedVectorIds) {
-		List<LogicalTimestamp> vectorList = changedVectorIds.stream().collect(Collectors.toList());
-		Long limit = (long) (changedVectorIds.size() + 1);
-		List<RowView> rowsToValidate = gridReplicaViewManager.querySinglePage(header,
-				new QueryElement().setWhere(List.of(new VectorIdFilterElement(vectorList))).setLimit(limit)
-						.setOffset(0L).setIncludeDataHash(true));
+	List<RowView> getRowsToValidate(GridHeader header, List<LogicalTimestamp> vectorIds) {
+		List<RowView> rowsToValidate = gridReplicaViewManager.getRowsByVectorIds(header, vectorIds);
 
 		/*
 		 * Filter out rows whose validation result is up-to-date (see isDataNewerThanValidationResult).
 		 * This is necessary because:
 		 *   1. Snapshots may or may not contain validation information (it may be a "new" grid that is pending validation)
-		 *   2. Importing a snapshot triggers a change message for every node in the replica's document
+		 *   2. Importing a snapshot triggers a change message for every node in the replica's document, and a
+		 *      replica rebuilt from its patches (as on a staging stack) has every row pending
 		 *   3. We _cannot_ compare new validation results to the previous to opt out of an update, because we
 		 * 		 unconditionally update validation data on a change so the client can identify if validation information
 		 *       is up-to-date (PLFM-9342)
