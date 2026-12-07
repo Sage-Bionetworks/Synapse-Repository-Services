@@ -30,10 +30,12 @@ public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionMa
 	private static final Logger log = LogManager.getLogger(GridReplicaConnectionManagerImpl.class);
 
 	/**
-	 * The largest change set message published to SNS. SNS accepts 256 KiB per
-	 * message; the remainder leaves room for SNS's own envelope.
+	 * The most changed IDs in one change set message. At
+	 * {@link ReplicaChangeSet#MAX_ID_JSON_BYTES} each they fill at most 200 KiB;
+	 * SNS accepts 256 KiB per message, and the rest is room for the session,
+	 * replica, source and index type keys.
 	 */
-	public static final int MAX_REPLICA_CHANGE_SET_MESSAGE_BYTES = 200 * 1024;
+	public static final int MAX_IDS_PER_CHANGE_SET_MESSAGE = 200 * 1024 / ReplicaChangeSet.MAX_ID_JSON_BYTES;
 
 	private final GridDao gridDao;
 	private final InternalReplicaToHubEventPublisher publisher;
@@ -97,7 +99,7 @@ public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionMa
 
 	@Override
 	public void sendChangesToTopic(ReplicaChangeSet changeSet) {
-		for (ReplicaChangeSet part : changeSet.splitToMaxJsonBytes(MAX_REPLICA_CHANGE_SET_MESSAGE_BYTES)) {
+		for (ReplicaChangeSet part : changeSet.split(MAX_IDS_PER_CHANGE_SET_MESSAGE)) {
 			String message = part.toJson();
 			log.info("Publishing replica change set to topic: {} changeSet: {}", topicArn,
 					StringUtils.truncate(message, 1000));

@@ -37,6 +37,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.Answer;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.sagebionetworks.repo.model.grid.ClockTable;
 import org.sagebionetworks.repo.model.grid.encoding.IndexedNodeCodecMapper;
 import org.sagebionetworks.repo.model.grid.encoding.SeekingNodeReader;
@@ -150,6 +152,51 @@ public class GridIndexManagerImplTest {
 		verify(mockDao, times(1)).setClock(any(), any(), any());
 		verify(mockDao).setClock(sessionId, replicaId,
 				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(8L));
+	}
+
+	@Test
+	public void testApplyPatchWithAfterCommit() {
+		Map<IndexType, Set<LogicalTimestamp>> expected = Map.of(IndexType.con,
+				Set.of(new LogicalTimestamp().setReplicaId(7L).setSequenceNumber(8L)));
+		doReturn(expected).when(manager).applyPatch(sessionId, replicaId, patch);
+		List<Map<IndexType, Set<LogicalTimestamp>>> received = new ArrayList<>();
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			// call under test
+			manager.applyPatch(sessionId, replicaId, patch, received::add);
+
+			// nothing is passed on until the transaction commits
+			assertEquals(List.of(), received);
+			TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+			assertEquals(List.of(expected), received);
+		} finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+	}
+
+	@Test
+	public void testApplyPatchWithAfterCommitAndNoChanges() {
+		doReturn(Collections.emptyMap()).when(manager).applyPatch(sessionId, replicaId, patch);
+		List<Map<IndexType, Set<LogicalTimestamp>>> received = new ArrayList<>();
+		TransactionSynchronizationManager.initSynchronization();
+		try {
+			// call under test
+			manager.applyPatch(sessionId, replicaId, patch, received::add);
+
+			assertEquals(List.of(), TransactionSynchronizationManager.getSynchronizations());
+		} finally {
+			TransactionSynchronizationManager.clearSynchronization();
+		}
+		assertEquals(List.of(), received);
+	}
+
+	@Test
+	public void testApplyPatchWithNullAfterCommit() {
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.applyPatch(sessionId, replicaId, patch, null);
+		});
+		verify(manager, never()).applyPatch(any(), any(), any());
 	}
 
 	@Test

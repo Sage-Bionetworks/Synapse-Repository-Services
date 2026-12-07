@@ -10,10 +10,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -28,7 +25,6 @@ import org.sagebionetworks.repo.model.grid.EventType;
 import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
 import org.sagebionetworks.repo.model.grid.message.JsonRxMessage;
 import org.sagebionetworks.repo.model.grid.message.JsonRxMessageType;
-import org.sagebionetworks.repo.model.grid.node.IndexType;
 import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.grid.patch.Patch;
 import org.sagebionetworks.repo.model.grid.patch.compact.LogicalTimestampCompactSerializable;
@@ -87,34 +83,12 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	@Override
 	public void onApplyPatches(ProgressCallback callback, GridConnectionInfo connection, Integer messageId, List<Patch> patches) {
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
-		Map<IndexType, Set<LogicalTimestamp>> appliedChanges = new LinkedHashMap<>();
-		try {
-			patches.forEach(patch -> gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch)
-					.forEach((indexType, ids) -> appliedChanges.computeIfAbsent(indexType, k -> new LinkedHashSet<>()).addAll(ids)));
-		} catch (RuntimeException e) {
-			// Each patch commits in its own transaction, and re-applying a committed patch yields no changes, so the
-			// changes of the patches applied before the failure must be published now or validation never sees them.
-			publishAppliedChanges(connection, appliedChanges, e);
-			throw e;
-		}
-		publishAppliedChanges(connection, appliedChanges, null);
+		// Each patch commits in its own transaction and sends its changes once it does, so a later patch that fails
+		// cannot drop the changes of the patches committed before it.
+		patches.forEach(patch -> gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch,
+				changes -> gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes))));
 		List<LogicalTimestamp> clock = gridIndexManager.getClock(connection.getSessionId(), connection.getReplicaId());
 		sendClockMessage(messageId, connection.getConnectionId(), clock);
-	}
-
-	private void publishAppliedChanges(GridConnectionInfo connection, Map<IndexType, Set<LogicalTimestamp>> appliedChanges,
-			RuntimeException applyFailure) {
-		if (appliedChanges.isEmpty()) {
-			return;
-		}
-		try {
-			gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, appliedChanges));
-		} catch (RuntimeException e) {
-			if (applyFailure == null) {
-				throw e;
-			}
-			applyFailure.addSuppressed(e);
-		}
 	}
 
 	@Override

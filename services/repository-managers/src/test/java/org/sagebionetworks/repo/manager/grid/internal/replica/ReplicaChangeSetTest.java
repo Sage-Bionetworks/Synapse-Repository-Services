@@ -1,7 +1,7 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -94,113 +94,83 @@ public class ReplicaChangeSetTest {
 	}
 
 
-	private static int jsonBytes(ReplicaChangeSet changeSet) {
-		return changeSet.toJson().getBytes(StandardCharsets.UTF_8).length;
-	}
-
 	@Test
-	public void testSplitToMaxJsonBytesWithFittingChangeSet() {
+	public void testSplitWithAtMostMaxIds() {
 		ReplicaChangeSet rcs = ReplicaChangeSet.fromPatch(connection, map);
 		// call under test
-		assertEquals(List.of(rcs), rcs.splitToMaxJsonBytes(jsonBytes(rcs)));
+		assertEquals(List.of(rcs), rcs.split(5));
 	}
 
 	@Test
-	public void testSplitToMaxJsonBytesWithOneByteOver() {
+	public void testSplitWithMoreThanMaxIds() {
 		ReplicaChangeSet rcs = ReplicaChangeSet.fromPatch(connection, map);
-		int max = jsonBytes(rcs) - 1;
 
 		// call under test
-		List<ReplicaChangeSet> parts = rcs.splitToMaxJsonBytes(max);
+		List<ReplicaChangeSet> parts = rcs.split(2);
 
-		// without the empty obj set, every ID fits in one part
-		Map<IndexType, Set<LogicalTimestamp>> withoutEmpty = new LinkedHashMap<>(map);
-		withoutEmpty.remove(IndexType.obj);
-		assertEquals(List.of(ReplicaChangeSet.fromPatch(connection, withoutEmpty)), parts);
+		Map<IndexType, Set<LogicalTimestamp>> second = new LinkedHashMap<>();
+		second.put(IndexType.arr, Set.of(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(112L)));
+		second.put(IndexType.con, Set.of(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(113L)));
+		// a part can span index types, and the empty obj set is not carried
+		List<ReplicaChangeSet> expected = List.of(
+				ReplicaChangeSet.fromPatch(connection, Map.of(IndexType.arr, Set.of(
+						new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(110L),
+						new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(8L)))),
+				ReplicaChangeSet.fromPatch(connection, second),
+				ReplicaChangeSet.fromPatch(connection, Map.of(IndexType.con, Set.of(
+						new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(10L)))));
+		assertEquals(expected, parts);
+		// IDs keep their order across parts
+		List<LogicalTimestamp> expectedOrder = new ArrayList<>();
+		map.values().forEach(expectedOrder::addAll);
+		List<LogicalTimestamp> actualOrder = new ArrayList<>();
+		parts.forEach(part -> part.getChanges().values().forEach(actualOrder::addAll));
+		assertEquals(expectedOrder, actualOrder);
 	}
 
 	@Test
-	public void testSplitToMaxJsonBytesWithExactFitWithinType() {
-		map.remove(IndexType.obj);
-		Map<IndexType, Set<LogicalTimestamp>> first = new LinkedHashMap<>();
-		first.put(IndexType.arr, map.get(IndexType.arr));
-		first.put(IndexType.con, Set.of(new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(113L)));
-		Map<IndexType, Set<LogicalTimestamp>> second = Map.of(IndexType.con,
-				Set.of(new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(10L)));
-		int max = jsonBytes(ReplicaChangeSet.fromPatch(connection, first));
-
-		// call under test
-		List<ReplicaChangeSet> parts = ReplicaChangeSet.fromPatch(connection, map).splitToMaxJsonBytes(max);
-
-		// the first part fills the limit exactly
-		assertEquals(List.of(ReplicaChangeSet.fromPatch(connection, first), ReplicaChangeSet.fromPatch(connection, second)), parts);
-	}
-
-	@Test
-	public void testSplitToMaxJsonBytesWithExactFitAtTypeBoundary() {
-		map.remove(IndexType.obj);
-		Map<IndexType, Set<LogicalTimestamp>> first = Map.of(IndexType.arr, map.get(IndexType.arr));
-		Map<IndexType, Set<LogicalTimestamp>> second = Map.of(IndexType.con, map.get(IndexType.con));
-		int max = jsonBytes(ReplicaChangeSet.fromPatch(connection, first));
-
-		// call under test
-		List<ReplicaChangeSet> parts = ReplicaChangeSet.fromPatch(connection, map).splitToMaxJsonBytes(max);
-
-		assertEquals(List.of(ReplicaChangeSet.fromPatch(connection, first), ReplicaChangeSet.fromPatch(connection, second)), parts);
-	}
-
-	@Test
-	public void testSplitToMaxJsonBytesWithLimitBelowOneId() {
+	public void testSplitWithOneIdPerPart() {
 		map.remove(IndexType.obj);
 
 		// call under test
-		List<ReplicaChangeSet> parts = ReplicaChangeSet.fromPatch(connection, map).splitToMaxJsonBytes(1);
+		List<ReplicaChangeSet> parts = ReplicaChangeSet.fromPatch(connection, map).split(1);
 
-		// each ID gets a part of its own, in order
 		List<ReplicaChangeSet> expected = new ArrayList<>();
 		map.forEach((type, ids) -> ids.forEach(id -> expected.add(ReplicaChangeSet.fromPatch(connection, Map.of(type, Set.of(id))))));
 		assertEquals(expected, parts);
 	}
 
 	@Test
-	public void testSplitToMaxJsonBytesWithManyIds() {
-		Map<IndexType, Set<LogicalTimestamp>> large = new LinkedHashMap<>();
-		Set<LogicalTimestamp> expectedVecs = new LinkedHashSet<>();
-		Set<LogicalTimestamp> expectedCons = new LinkedHashSet<>();
-		for (long i = 0; i < 1000; i++) {
-			expectedVecs.add(new LogicalTimestamp().setReplicaId(65536L).setSequenceNumber(100_000L + i));
-			expectedCons.add(new LogicalTimestamp().setReplicaId(65537L).setSequenceNumber(200_000L + i));
-		}
-		large.put(IndexType.vec, expectedVecs);
-		large.put(IndexType.con, expectedCons);
-		ReplicaChangeSet rcs = ReplicaChangeSet.fromPatch(connection, large);
-		int max = 1024;
-
+	public void testSplitWithNullChanges() {
+		ReplicaChangeSet rcs = ReplicaChangeSet.fromSchemaChange("session444");
 		// call under test
-		List<ReplicaChangeSet> parts = rcs.splitToMaxJsonBytes(max);
-
-		assertTrue(parts.size() > 1);
-		Set<LogicalTimestamp> actualVecs = new LinkedHashSet<>();
-		Set<LogicalTimestamp> actualCons = new LinkedHashSet<>();
-		for (ReplicaChangeSet part : parts) {
-			assertTrue(jsonBytes(part) <= max, "part has " + jsonBytes(part) + " bytes");
-			assertEquals(part, new ReplicaChangeSet(part.toJson()));
-			assertEquals("session444", part.getSessionId());
-			assertEquals(2L, part.getReplicaId());
-			assertEquals(ReplicaChangeSet.ChangeSource.PATCH, part.getChangeSource());
-			actualVecs.addAll(part.getChanges().getOrDefault(IndexType.vec, Set.of()));
-			actualCons.addAll(part.getChanges().getOrDefault(IndexType.con, Set.of()));
-		}
-		// IDs keep their order across parts
-		assertEquals(List.copyOf(expectedVecs), List.copyOf(actualVecs));
-		assertEquals(List.copyOf(expectedCons), List.copyOf(actualCons));
+		assertEquals(List.of(rcs), rcs.split(1));
 	}
 
 	@Test
-	public void testSplitToMaxJsonBytesWithNullChanges() {
-		ReplicaChangeSet rcs = ReplicaChangeSet.fromSchemaChange("session444");
-		// call under test
-		assertEquals(List.of(rcs), rcs.splitToMaxJsonBytes(1));
+	public void testSplitWithZeroMaxIds() {
+		ReplicaChangeSet rcs = ReplicaChangeSet.fromPatch(connection, map);
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			rcs.split(0);
+		});
+	}
+
+	@Test
+	public void testMaxIdJsonBytesWithLongestId() {
+		LogicalTimestamp longest = new LogicalTimestamp().setReplicaId(Long.MIN_VALUE).setSequenceNumber(Long.MIN_VALUE);
+		LogicalTimestamp other = new LogicalTimestamp().setReplicaId(Long.MIN_VALUE).setSequenceNumber(Long.MIN_VALUE + 1);
+		Set<LogicalTimestamp> one = new LinkedHashSet<>(List.of(longest));
+		Set<LogicalTimestamp> two = new LinkedHashSet<>(List.of(longest, other));
+
+		int oneBytes = jsonBytes(ReplicaChangeSet.fromPatch(connection, Map.of(IndexType.vec, one)));
+		int twoBytes = jsonBytes(ReplicaChangeSet.fromPatch(connection, Map.of(IndexType.vec, two)));
+
+		assertEquals(ReplicaChangeSet.MAX_ID_JSON_BYTES, twoBytes - oneBytes);
+	}
+
+	private static int jsonBytes(ReplicaChangeSet changeSet) {
+		return changeSet.toJson().getBytes(StandardCharsets.UTF_8).length;
 	}
 
 }

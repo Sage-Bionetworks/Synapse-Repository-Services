@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -181,9 +181,9 @@ public class GridReplicaConnectionManagerImplTest {
 	public void testSendChangesToTopicWithChangeSetLargerThanOneMessage() {
 		GridConnectionInfo connection = new GridConnectionInfo().setConnectionId("con1").setReplicaId(2L).setSessionId(sessionId);
 		Set<LogicalTimestamp> vecs = new LinkedHashSet<>();
-		// ~20 bytes per ID, so 30,000 IDs need more than one 200 KiB message
-		for (long i = 0; i < 30_000; i++) {
-			vecs.add(new LogicalTimestamp().setReplicaId(65536L).setSequenceNumber(1_000_000L + i));
+		for (long i = 0; i < GridReplicaConnectionManagerImpl.MAX_IDS_PER_CHANGE_SET_MESSAGE + 1; i++) {
+			// IDs at their longest JSON
+			vecs.add(new LogicalTimestamp().setReplicaId(Long.MIN_VALUE).setSequenceNumber(Long.MIN_VALUE + i));
 		}
 		ReplicaChangeSet changeSet = ReplicaChangeSet.fromPatch(connection, Map.of(IndexType.vec, vecs));
 
@@ -191,11 +191,11 @@ public class GridReplicaConnectionManagerImplTest {
 		manager.sendChangesToTopic(changeSet);
 
 		ArgumentCaptor<PublishRequest> captor = ArgumentCaptor.forClass(PublishRequest.class);
-		verify(mockSnsClient, atLeast(2)).publish(captor.capture());
+		verify(mockSnsClient, times(2)).publish(captor.capture());
 		Set<LogicalTimestamp> published = new LinkedHashSet<>();
 		for (PublishRequest request : captor.getAllValues()) {
 			assertEquals(topicArn, request.targetArn());
-			assertTrue(request.message().getBytes(StandardCharsets.UTF_8).length <= GridReplicaConnectionManagerImpl.MAX_REPLICA_CHANGE_SET_MESSAGE_BYTES);
+			assertTrue(request.message().getBytes(StandardCharsets.UTF_8).length <= 256 * 1024);
 			published.addAll(new ReplicaChangeSet(request.message()).getChanges().get(IndexType.vec));
 		}
 		assertEquals(vecs, published);
