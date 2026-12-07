@@ -13,6 +13,7 @@ public class RowData {
     private ConstantNode[] nodes;
     private LogicalTimestamp vectorId;
     private JSONObject rowJsonDocument;
+    private String dataHash;
 
     /**
      * The row's CRDT cell nodes, indexed by the cell's position in the query's selected columns. A
@@ -54,9 +55,21 @@ public class RowData {
         return this;
     }
 
+    /**
+     * The {@link RowDataHash} of the row's whole data vector, or null when the query did not ask for it.
+     */
+    public String getDataHash() {
+        return dataHash;
+    }
+
+    public RowData setDataHash(String dataHash) {
+        this.dataHash = dataHash;
+        return this;
+    }
+
     @Override
     public int hashCode() {
-        return Objects.hash(rowJsonDocument, vectorId);
+        return Objects.hash(dataHash, rowJsonDocument, vectorId);
     }
 
     @Override
@@ -68,6 +81,9 @@ public class RowData {
         if (getClass() != obj.getClass())
             return false;
         RowData other = (RowData) obj;
+        if (!Objects.equals(dataHash, other.dataHash)) {
+            return false;
+        }
         if (vectorId == null) {
             if (other.vectorId != null)
                 return false;
@@ -86,7 +102,8 @@ public class RowData {
 
     @Override
     public String toString() {
-        return "RowData [nodes=" + Arrays.toString(nodes) + ", vectorId=" + vectorId + ", rowJsonDocument=" + rowJsonDocument + "]";
+        return "RowData [nodes=" + Arrays.toString(nodes) + ", vectorId=" + vectorId + ", rowJsonDocument=" + rowJsonDocument
+                + ", dataHash=" + dataHash + "]";
     }
 
 }

@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.json.JSONObject;
 import org.sagebionetworks.grid.db.GridTransaction;
 import org.sagebionetworks.repo.manager.grid.PatchUtils;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
@@ -20,10 +21,13 @@ import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilde
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateMetadataChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowData;
+import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowDataHash;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowMetadata;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowObject;
+import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidation;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowView;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
+import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.QueryElement;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.query.filter.VectorIdFilterElement;
 import org.sagebionetworks.repo.manager.schema.JsonSubject;
 import org.sagebionetworks.repo.model.dbo.grid.GridDao;
@@ -166,7 +170,8 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	 */
 	void validateRowsInBatches(GridSession gridSession, GridHeader header, GridConnectionInfo validationConnection,
 			Predicate<RowView> shouldValidate) {
-		Iterator<RowView> rowViewIterator = gridReplicaViewManager.getQueryIterator(header, List.of());
+		Iterator<RowView> rowViewIterator = gridReplicaViewManager.getQueryIterator(header,
+				new QueryElement().setIncludeDataHash(true));
 
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(
 				validationConnection,
@@ -263,10 +268,12 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	List<RowView> getRowsToValidate(GridHeader header, Collection<LogicalTimestamp> changedVectorIds) {
 		List<LogicalTimestamp> vectorList = changedVectorIds.stream().collect(Collectors.toList());
 		Long limit = (long) (changedVectorIds.size() + 1);
-		List<RowView> rowsToValidate = gridReplicaViewManager.querySinglePage(header, List.of(new VectorIdFilterElement(vectorList)), limit, 0L);
+		List<RowView> rowsToValidate = gridReplicaViewManager.querySinglePage(header,
+				new QueryElement().setWhere(List.of(new VectorIdFilterElement(vectorList))).setLimit(limit)
+						.setOffset(0L).setIncludeDataHash(true));
 
 		/*
-		 * Filter out rows where the validation result is up-to-date based on the timestamp IDs.
+		 * Filter out rows whose validation result is up-to-date (see isDataNewerThanValidationResult).
 		 * This is necessary because:
 		 *   1. Snapshots may or may not contain validation information (it may be a "new" grid that is pending validation)
 		 *   2. Importing a snapshot triggers a change message for every node in the replica's document
@@ -285,10 +292,11 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 	}
 
 	/**
-	 * Using the timestamp of the data and the validation results, determine if the data is newer than the validation results.
-	 * If so, we need to re-validate.
+	 * Determine if a row's data changed since its validation result was computed, so it needs to be validated
+	 * again. Requires a row read with {@link QueryElement#setIncludeDataHash(Boolean)}.
+	 * 
 	 * @param rowView
-	 * @return true if the data is newer than the validation results.
+	 * @return true if the row has no validation result, or its result was computed from other data.
 	 */
 	boolean isDataNewerThanValidationResult(RowView rowView) {
 		RowData rowData = rowView.getRowObject().getData();
@@ -297,13 +305,21 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 			// If there are no validation results, always validate.
 			return true;
 		}
-
-		// Otherwise, check all of the constant IDs in the validation results.
+		RowValidation rowValidation = metadata.getRowValidation();
+		if (rowValidation.getDataHash() != null) {
+			return !rowValidation.getDataHash().equals(rowData.getDataHash());
+		}
+		/*
+		 * A result written before results recorded their data hash (PLFM-10230). Its timestamp comparison can call a
+		 * result current when an edit was made while it was computed, because a result's ID comes from the VALIDATION
+		 * replica's sequence. Such a result is still trusted so that a stack rebuilt from migrated patches does not
+		 * validate every row again; any edit to the row replaces it with one that has a hash.
+		 */
+		LogicalTimestamp resultId = rowValidation.getConstantId();
 		return Arrays.stream(rowData.getNodes())
 				.filter(Objects::nonNull)
 				.map(ConstantNode::getId)
-				// If any are greater than the current validation timestamp, re-validate.
-				.anyMatch(id -> id != null && id.compareTo(metadata.getRowValidation().getConstantId()) > 0);
+				.anyMatch(id -> id != null && id.compareTo(resultId) > 0);
 	}
 
 
@@ -330,7 +346,7 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 			RowView row = rowsToValidate.get(i);
 
 			// Always apply the new validation results, even if the value did not change.
-			// The client uses the timestamp to determine if results are up-to-date with its local changes.
+			// The client uses the result's data hash to determine if results are up-to-date with its local changes.
 			changes.add(createChange(row, validationResults));
 		}
 
@@ -348,9 +364,13 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		try {
 			RowObject rowObject = rowView.getRowObject();
 			RowMetadata rowMetadata = rowView.getRowMetadata();
+			JSONObject validationState = EntityFactory.createJSONObjectForEntity(newValidationResults);
+			if (rowObject != null && rowObject.getData() != null && rowObject.getData().getDataHash() != null) {
+				validationState.put(RowDataHash.DATA_HASH_KEY, rowObject.getData().getDataHash());
+			}
 
 			return new UpdateMetadataChange()
-					.setValidationState(EntityFactory.createJSONObjectForEntity(newValidationResults))
+					.setValidationState(validationState)
 					.setRowObjectId(rowObject != null ? rowObject.getObjectId() : null)
 					.setRowMetadataId(rowMetadata != null ? rowMetadata.getObjectId() : null);
 		} catch (JSONObjectAdapterException e) {
