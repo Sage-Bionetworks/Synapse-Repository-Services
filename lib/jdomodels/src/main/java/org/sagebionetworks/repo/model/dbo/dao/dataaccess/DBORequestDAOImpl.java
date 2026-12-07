@@ -7,7 +7,6 @@ import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_A
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_NAME;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_ACCESS_REQUIREMENT_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_CREATED_BY;
-import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPE_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_ETAG;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_ID;
@@ -44,8 +43,8 @@ import org.sagebionetworks.repo.model.dataaccess.PrincipalInvestigator;
 import org.sagebionetworks.repo.model.dataaccess.Request;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionState;
-import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendment;
-import org.sagebionetworks.repo.model.dataaccess.internal.EDucAmendments;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucEnvelopeSnapshot;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucEnvelopeSnapshots;
 import org.sagebionetworks.repo.model.dbo.DBOBasicDao;
 import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.transactions.MandatoryWriteTransaction;
@@ -86,11 +85,6 @@ public class DBORequestDAOImpl implements RequestDAO {
 	public static final String SQL_GET_AR_ID_BY_ID = "SELECT " + COL_DATA_ACCESS_REQUEST_ACCESS_REQUIREMENT_ID
 			+ " FROM " + TABLE_DATA_ACCESS_REQUEST
 			+ " WHERE " + COL_DATA_ACCESS_REQUEST_ID + " = ?";
-
-	public static final String SQL_GET_CONTENT_HASH = "SELECT " + COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH
-			+ " FROM " + TABLE_DATA_ACCESS_REQUEST
-			+ " WHERE " + COL_DATA_ACCESS_REQUEST_ID + " = ?";
-
 
 	public static final String SQL_GET_FOR_UPDATE = SQL_GET_BY_ID + " FOR UPDATE";
 
@@ -162,12 +156,12 @@ public class DBORequestDAOImpl implements RequestDAO {
 	public RequestInterface update(RequestInterface toUpdate) throws NotFoundException {
 		DBORequest dbo = RequestUtils.toDbo(toUpdate);
 		dbo.setEtag(UUID.randomUUID().toString());
-		// The content hashes are server-managed and not carried on the request DTO. Preserve the
-		// existing values so a routine request edit does not clear them; only routing, correcting or
-		// cancelling an envelope changes them (via setEDucContentHashes).
-		dbo.setEDucContentHash(getEDucContentHash(toUpdate.getId()));
-		dbo.setEDucNonCollaboratorHash(getEDucNonCollaboratorHash(toUpdate.getId()));
-		dbo.setEDucAmendmentsJson(getEDucAmendmentsJson(toUpdate.getId()));
+		// The eDUC envelopes are server-managed, and change only through setEDucEnvelopes. The stored values
+		// are kept, whatever envelope id the DTO carries, so that the current envelope id column cannot drift
+		// from the top of the envelope stack.
+		DBORequest existing = getDbo(toUpdate.getId());
+		dbo.setEDucEnvelopeId(existing.getEDucEnvelopeId());
+		dbo.setEDucEnvelopesJson(existing.getEDucEnvelopesJson());
 		basicDao.update(dbo);
 		populateRequestUsers(toUpdate);
 		return getUserOwnCurrentRequest(toUpdate.getAccessRequirementId(), toUpdate.getCreatedBy());
@@ -193,9 +187,12 @@ public class DBORequestDAOImpl implements RequestDAO {
 
 	@Override
 	public RequestInterface get(String id) {
+		return RequestUtils.toDto(getDbo(id));
+	}
+
+	private DBORequest getDbo(String id) {
 		try {
-			DBORequest dbo = jdbcTemplate.queryForObject(SQL_GET_BY_ID, MAPPER, id);
-			return RequestUtils.toDto(dbo);
+			return jdbcTemplate.queryForObject(SQL_GET_BY_ID, MAPPER, id);
 		} catch (EmptyResultDataAccessException e) {
 			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, id));
 		}
@@ -212,60 +209,32 @@ public class DBORequestDAOImpl implements RequestDAO {
 
 	@WriteTransaction
 	@Override
-	public void setEDucContentHashes(String requestId, String contentHash, String nonCollaboratorHash) {
-		// The etag is rotated with the hashes so the row is seen to have changed: migration between stacks
-		// detects changed rows by etag alone, so a hash written without a new etag would never migrate.
-		jdbcTemplate.update("UPDATE DATA_ACCESS_REQUEST SET EDUC_CONTENT_HASH = ?, EDUC_NON_COLLABORATOR_HASH = ?,"
-				+ " ETAG = UUID() WHERE ID = ?", contentHash, nonCollaboratorHash, requestId);
+	public void setEDucEnvelopes(String requestId, List<EDucEnvelopeSnapshot> envelopes) {
+		boolean none = envelopes == null || envelopes.isEmpty();
+		String json = none ? null
+				: JDOSecondaryPropertyUtils.createJSONFromObject(new EDucEnvelopeSnapshots().setSnapshots(envelopes));
+		String currentEnvelopeId = none ? null : envelopes.get(envelopes.size() - 1).getEnvelopeId();
+		// The etag is rotated so the row is seen to have changed: migration between stacks detects changed rows by
+		// etag alone, so envelopes written without a new etag would never migrate.
+		jdbcTemplate.update("UPDATE DATA_ACCESS_REQUEST SET EDUC_ENVELOPES = ?, EDUC_ENVELOPE_ID = ?, ETAG = UUID()"
+				+ " WHERE ID = ?", json, currentEnvelopeId, requestId);
 	}
 
 	@Override
-	public String getEDucContentHash(String requestId) {
+	public List<EDucEnvelopeSnapshot> getEDucEnvelopes(String requestId) {
+		String json;
 		try {
-			return jdbcTemplate.queryForObject(SQL_GET_CONTENT_HASH, String.class, requestId);
-		} catch (EmptyResultDataAccessException e) {
-			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, requestId));
-		}
-	}
-
-	@Override
-	public String getEDucNonCollaboratorHash(String requestId) {
-		try {
-			return jdbcTemplate.queryForObject("SELECT EDUC_NON_COLLABORATOR_HASH FROM DATA_ACCESS_REQUEST WHERE ID = ?",
+			json = jdbcTemplate.queryForObject("SELECT EDUC_ENVELOPES FROM DATA_ACCESS_REQUEST WHERE ID = ?",
 					String.class, requestId);
 		} catch (EmptyResultDataAccessException e) {
 			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, requestId));
 		}
-	}
-
-	@WriteTransaction
-	@Override
-	public void setEDucAmendments(String requestId, List<EDucAmendment> amendments) {
-		String json = amendments == null || amendments.isEmpty() ? null
-				: JDOSecondaryPropertyUtils.createJSONFromObject(new EDucAmendments().setAmendments(amendments));
-		// The etag is rotated for the same reason as with the content hashes: so that the change migrates
-		jdbcTemplate.update("UPDATE DATA_ACCESS_REQUEST SET EDUC_AMENDMENTS = ?, ETAG = UUID() WHERE ID = ?", json,
-				requestId);
-	}
-
-	@Override
-	public List<EDucAmendment> getEDucAmendments(String requestId) {
-		String json = getEDucAmendmentsJson(requestId);
 		if (json == null) {
 			return List.of();
 		}
-		List<EDucAmendment> amendments = JDOSecondaryPropertyUtils.createObjectFromJSON(EDucAmendments.class, json)
-				.getAmendments();
-		return amendments == null ? List.of() : amendments;
-	}
-
-	private String getEDucAmendmentsJson(String requestId) {
-		try {
-			return jdbcTemplate.queryForObject("SELECT EDUC_AMENDMENTS FROM DATA_ACCESS_REQUEST WHERE ID = ?",
-					String.class, requestId);
-		} catch (EmptyResultDataAccessException e) {
-			throw new NotFoundException(String.format(DATA_ACCESS_REQUEST_DOES_NOT_EXIST, requestId));
-		}
+		List<EDucEnvelopeSnapshot> envelopes = JDOSecondaryPropertyUtils
+				.createObjectFromJSON(EDucEnvelopeSnapshots.class, json).getSnapshots();
+		return envelopes == null ? List.of() : envelopes;
 	}
 
 	@Override

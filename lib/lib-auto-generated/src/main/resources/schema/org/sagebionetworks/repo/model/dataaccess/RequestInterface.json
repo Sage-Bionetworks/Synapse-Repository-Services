@@ -79,12 +79,9 @@
 			"$ref": "org.sagebionetworks.repo.model.dataaccess.SigningOfficial",
 			"description": "Information about the institution's signing official."
 		},
-		"eDucSignatureEnvelopeIds": {
-			"type": "array",
-			"description": "Server-managed: the IDs of the eDUC signature envelopes routed for this request, oldest first. The last is the current envelope, which every eDUC operation on the request acts on. An envelope is added when the eDUC is routed, and again when the collaborators of a completed eDUC are amended; cancelling removes the last, reverting to the one before it.",
-			"items": {
-				"type": "string"
-			}
+		"eDucSignatureEnvelopeId": {
+			"type": "string",
+			"description": "Server-managed: the envelope ID of the request's current eDUC signature document, which every eDUC operation on the request acts on. When the collaborators of a completed eDUC are amended this is the amendment's envelope; cancelling the amendment reverts it to the envelope that was amended."
 		},
 		"schemaData": {
 			"type": "object",

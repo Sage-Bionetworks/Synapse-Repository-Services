@@ -547,8 +547,8 @@ public class DataAccessController {
 	}
 
 	/**
-	 * Get the status of the request's current eDUC envelope: the last listed in its
-	 * eDucSignatureEnvelopeIds, which is the latest amendment if the eDUC has been amended.
+	 * Get the status of the request's current eDUC envelope, its eDucSignatureEnvelopeId, which is
+	 * the latest amendment if the eDUC has been amended.
 	 *
 	 * @param userId    - The ID of the user who is making the request.
 	 * @param requestId - The ID of the data access request.

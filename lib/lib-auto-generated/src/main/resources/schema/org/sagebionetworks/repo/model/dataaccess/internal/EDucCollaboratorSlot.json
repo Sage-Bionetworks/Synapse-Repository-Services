@@ -1,0 +1,17 @@
+{
+	"description": "Internal, persistence only (never part of the REST API): a collaborator role on an eDUC document and the user it was given to.",
+	"properties": {
+		"role": {
+			"type": "string",
+			"description": "The template's collaborator role."
+		},
+		"userId": {
+			"type": "string",
+			"description": "The user the role was given to."
+		},
+		"struck": {
+			"type": "boolean",
+			"description": "True if an amendment has struck the user's fields through, removing them as a collaborator. The role stays taken, since its fields are still on the document."
+		}
+	}
+}

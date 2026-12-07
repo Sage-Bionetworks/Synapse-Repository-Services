@@ -40,7 +40,6 @@ import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.SigningOfficial;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionState;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestDAO;
-import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestUtils;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.RequestUserInfo;
 import org.sagebionetworks.repo.model.dbo.dao.dataaccess.SubmissionDAO;
 import org.sagebionetworks.repo.model.schema.JsonSchemaConstants;
@@ -169,9 +168,8 @@ public class RequestManagerImpl implements RequestManager{
 	 * flow and it's OK to attach the signed document.
 	 */
 	void validateEnvelopeCompletion(RequestInterface request) {
-		String envelopeId = RequestUtils.currentEnvelopeId(request);
-		if (request.getDucFileHandleId() != null && envelopeId != null) {
-			EnvelopeStatusResult envelopeResult = docuSignClient.getEnvelopeStatus(envelopeId);
+		if (request.getDucFileHandleId() != null && request.getEDucSignatureEnvelopeId() != null) {
+			EnvelopeStatusResult envelopeResult = docuSignClient.getEnvelopeStatus(request.getEDucSignatureEnvelopeId());
 			ValidateArgument.requirement(EDucStatusEnum.completed.equals(envelopeResult.status().getDucStatus()),
 					"Cannot set ducFileHandleId: the eDUC envelope has not been completed.");
 		}
@@ -305,12 +303,12 @@ public class RequestManagerImpl implements RequestManager{
 				SubmissionState.SUBMITTED),
 				"A submission has been created. User needs to cancel the created submission or wait for an ACT member to review it before create another submission.");
 
-		// The eDUC signature envelope ids are managed by the server (added when routing for signature
-		// or amending, removed when cancelling). Preserve the persisted values so a client editing the
-		// request cannot resurrect or change them from a stale copy. This must happen before
+		// The eDUC signature envelope id is managed by the server (set when routing for signature
+		// and cleared when cancelling). Preserve the persisted value so a client editing the
+		// request cannot resurrect or change it from a stale copy. This must happen before
 		// validateEnvelopeCompletion so the envelope-completion check runs against the authoritative
-		// envelope rather than whatever the client sent.
-		toUpdate.setEDucSignatureEnvelopeIds(original.getEDucSignatureEnvelopeIds());
+		// envelope id rather than whatever the client sent.
+		toUpdate.setEDucSignatureEnvelopeId(original.getEDucSignatureEnvelopeId());
 
 		// Server managed record of the version these answers were written against. Re-stamping on
 		// every save is what lets a client both raise a warning once the requirement moves on, and

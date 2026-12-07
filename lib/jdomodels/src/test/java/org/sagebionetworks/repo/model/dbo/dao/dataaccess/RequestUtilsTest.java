@@ -1,8 +1,6 @@
 package org.sagebionetworks.repo.model.dbo.dao.dataaccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,7 +45,7 @@ public class RequestUtilsTest {
 		dto.setInstitution("Sage Bionetworks");
 		dto.setPrincipalInvestigator(createPrincipalInvestigator());
 		dto.setSigningOfficial(createSigningOfficial());
-		dto.setEDucSignatureEnvelopeIds(Arrays.asList("envelope-base", "envelope-amendment", "envelope-current"));
+		dto.setEDucSignatureEnvelopeId("envelope-abc");
 		dto.setSchemaData(new JSONObject(SCHEMA_DATA));
 	}
 
@@ -88,7 +86,7 @@ public class RequestUtilsTest {
 		expected.setModifiedBy(505L);
 		expected.setModifiedOn(1700000100000L);
 		expected.setEtag("etag-1234");
-		expected.setEDucEnvelopeId("envelope-current");
+		expected.setEDucEnvelopeId("envelope-abc");
 		expected.setDucFileHandleId(9001L);
 		expected.setIrbFileHandleId(9002L);
 		expected.setAttachmentsJson("[\"9003\",\"9004\"]");
@@ -107,8 +105,7 @@ public class RequestUtilsTest {
 				.put("institution", "Sage Bionetworks")
 				.put("principalInvestigator", new JSONObject("{\"userId\":\"606\",\"name\":\"Ada PI\",\"institutionalEmail\":\"ada@sage.org\"}"))
 				.put("signingOfficial", new JSONObject("{\"name\":\"Sam Official\",\"institutionalEmail\":\"sam@sage.org\"}"))
-				.put("schemaData", new JSONObject(SCHEMA_DATA))
-				.put("eDucPreviousEnvelopeIds", new JSONArray("[\"envelope-base\",\"envelope-amendment\"]"));
+				.put("schemaData", new JSONObject(SCHEMA_DATA));
 	}
 
 	private static void assertDocument(JSONObject expected, DBORequest dbo) {
@@ -187,8 +184,7 @@ public class RequestUtilsTest {
 				.setPrincipalInvestigator(createPrincipalInvestigator())
 				.setSigningOfficial(createSigningOfficial())
 				.setAccessorChanges(createAccessorChanges())
-				.setSchemaData(dto.getSchemaData())
-				.setEDucPreviousEnvelopeIds(Arrays.asList("envelope-base", "envelope-amendment"));
+				.setSchemaData(dto.getSchemaData());
 
 		// call under test
 		RequestContent content = RequestUtils.toContent(dto);
@@ -207,7 +203,6 @@ public class RequestUtilsTest {
 				.setSigningOfficial(createSigningOfficial())
 				.setAccessorChanges(createAccessorChanges())
 				.setSchemaData(dto.getSchemaData())
-				.setEDucPreviousEnvelopeIds(Arrays.asList("envelope-base", "envelope-amendment"))
 				.setPublication("publication-link")
 				.setSummaryOfUse("summary of use");
 
@@ -293,55 +288,6 @@ public class RequestUtilsTest {
 		RequestInterface result = RequestUtils.toDto(dbo);
 
 		assertEquals(dto, result);
-	}
-
-	// Routed once: the only envelope is in the column and the document holds no list
-	@Test
-	public void testToDboWithSingleEnvelope() {
-		Request dto = RequestTestUtils.createNewRequest();
-		dto.setEDucSignatureEnvelopeIds(Arrays.asList("envelope-only"));
-
-		// call under test
-		DBORequest dbo = RequestUtils.toDbo(dto);
-
-		assertEquals("envelope-only", dbo.getEDucEnvelopeId());
-		assertFalse(new JSONObject(dbo.getRequestJson()).has("eDucPreviousEnvelopeIds"));
-		assertEquals(dto, RequestUtils.toDto(dbo));
-	}
-
-	@Test
-	public void testToDboWithEmptyEnvelopeList() {
-		Request dto = RequestTestUtils.createNewRequest();
-		dto.setEDucSignatureEnvelopeIds(List.of());
-
-		// call under test
-		DBORequest dbo = RequestUtils.toDbo(dto);
-
-		assertNull(dbo.getEDucEnvelopeId());
-		// An empty list is not distinguished from none: a request that is not routed reads back without a list
-		assertNull(RequestUtils.toDto(dbo).getEDucSignatureEnvelopeIds());
-	}
-
-	@Test
-	public void testCurrentEnvelopeIdWithStack() {
-		Request dto = RequestTestUtils.createNewRequest();
-		dto.setEDucSignatureEnvelopeIds(Arrays.asList("envelope-base", "envelope-current"));
-
-		// call under test
-		assertEquals("envelope-current", RequestUtils.currentEnvelopeId(dto));
-	}
-
-	@Test
-	public void testCurrentEnvelopeIdWithNone() {
-		Request dto = RequestTestUtils.createNewRequest();
-		dto.setEDucSignatureEnvelopeIds(null);
-
-		// call under test
-		assertNull(RequestUtils.currentEnvelopeId(dto));
-
-		dto.setEDucSignatureEnvelopeIds(List.of());
-		// call under test
-		assertNull(RequestUtils.currentEnvelopeId(dto));
 	}
 
 	@Test

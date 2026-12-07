@@ -1,9 +1,7 @@
 package org.sagebionetworks.repo.model.dbo.dao.dataaccess;
 
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 import org.sagebionetworks.repo.model.dataaccess.Renewal;
@@ -15,7 +13,7 @@ import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 public class RequestUtils {
 
 	/**
-	 * @return The row of the given request. The content hashes are not part of the request and are not set.
+	 * @return The row of the given request. The content hash is not part of the request and is not set.
 	 */
 	public static DBORequest toDbo(RequestInterface dto) {
 		DBORequest dbo = new DBORequest();
@@ -27,7 +25,7 @@ public class RequestUtils {
 		dbo.setModifiedBy(Long.parseLong(dto.getModifiedBy()));
 		dbo.setModifiedOn(dto.getModifiedOn().getTime());
 		dbo.setEtag(dto.getEtag());
-		dbo.setEDucEnvelopeId(currentEnvelopeId(dto));
+		dbo.setEDucEnvelopeId(dto.getEDucSignatureEnvelopeId());
 		dbo.setDucFileHandleId(toLong(dto.getDucFileHandleId()));
 		dbo.setIrbFileHandleId(toLong(dto.getIrbFileHandleId()));
 		dbo.setAttachmentsJson(JDOSecondaryPropertyUtils.writeStringListToJson(dto.getAttachments()));
@@ -46,8 +44,7 @@ public class RequestUtils {
 				.setPrincipalInvestigator(dto.getPrincipalInvestigator())
 				.setSigningOfficial(dto.getSigningOfficial())
 				.setAccessorChanges(dto.getAccessorChanges())
-				.setSchemaData(dto.getSchemaData())
-				.setEDucPreviousEnvelopeIds(previousEnvelopeIds(dto));
+				.setSchemaData(dto.getSchemaData());
 		if (dto instanceof Renewal renewal) {
 			content.setPublication(renewal.getPublication());
 			content.setSummaryOfUse(renewal.getSummaryOfUse());
@@ -69,7 +66,7 @@ public class RequestUtils {
 		dto.setModifiedBy(dbo.getModifiedBy().toString());
 		dto.setModifiedOn(new Date(dbo.getModifiedOn()));
 		dto.setEtag(dbo.getEtag());
-		dto.setEDucSignatureEnvelopeIds(envelopeIds(content.getEDucPreviousEnvelopeIds(), dbo.getEDucEnvelopeId()));
+		dto.setEDucSignatureEnvelopeId(dbo.getEDucEnvelopeId());
 		dto.setDucFileHandleId(toString(dbo.getDucFileHandleId()));
 		dto.setIrbFileHandleId(toString(dbo.getIrbFileHandleId()));
 		dto.setAttachments(JDOSecondaryPropertyUtils.readJsonToStringList(dbo.getAttachmentsJson()));
@@ -84,32 +81,6 @@ public class RequestUtils {
 			renewal.setSummaryOfUse(content.getSummaryOfUse());
 		}
 		return dto;
-	}
-
-	/**
-	 * @return The envelope the request's eDUC operations act on: the last one routed for it, or null if none has been
-	 */
-	public static String currentEnvelopeId(RequestInterface request) {
-		List<String> envelopeIds = request.getEDucSignatureEnvelopeIds();
-		return envelopeIds == null || envelopeIds.isEmpty() ? null : envelopeIds.get(envelopeIds.size() - 1);
-	}
-
-	// The envelopes beneath the current one, or null when there are none, so that a request routed once stores no list
-	private static List<String> previousEnvelopeIds(RequestInterface dto) {
-		List<String> envelopeIds = dto.getEDucSignatureEnvelopeIds();
-		if (envelopeIds == null || envelopeIds.size() < 2) {
-			return null;
-		}
-		return new ArrayList<>(envelopeIds.subList(0, envelopeIds.size() - 1));
-	}
-
-	private static List<String> envelopeIds(List<String> previousEnvelopeIds, String currentEnvelopeId) {
-		if (currentEnvelopeId == null) {
-			return null;
-		}
-		List<String> envelopeIds = previousEnvelopeIds == null ? new ArrayList<>() : new ArrayList<>(previousEnvelopeIds);
-		envelopeIds.add(currentEnvelopeId);
-		return envelopeIds;
 	}
 
 	private static RequestInterface newRequest(String concreteType) {
