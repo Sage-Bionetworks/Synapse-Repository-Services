@@ -7,12 +7,13 @@ Relational database persistence layer for the JSON-Joy CRDT grid. Stores CRDT pa
 ```
 org.sagebionetworks.grid.db
 ├── GridDatabaseConfig       # Spring @Configuration: DataSource, JdbcTemplate, transaction manager
-├── GridIndexDao / Impl      # Low-level JDBC operations against the 9 grid tables
+├── GridIndexDao / Impl      # Low-level JDBC operations against the 10 grid tables
 ├── GridIndexManager / Impl  # High-level patch/snapshot application with batching
 ├── OperationDispatcher/Impl # Routes operations to type-specific handlers
 ├── OperationHandler<T>      # Interface for operation-type handlers
 ├── GridTransaction          # Custom @Transactional annotation for grid transaction manager
 ├── MessageChain             # POJO for json-rx message chain tracking
+├── PendingValidation        # A row whose latest change is not validated yet
 ├── SeekingNodeReaderProvider # Factory for snapshot file readers (mockable)
 └── handler/                 # 9 OperationHandler implementations
     ├── NewConstantHandler   (new_con)
@@ -26,7 +27,7 @@ org.sagebionetworks.grid.db
     └── DeleteHandler        (del)
 ```
 
-## Database Tables (9 tables)
+## Database Tables (10 tables)
 
 All tables are keyed by `(SESSION_ID, REPLICA_ID)` with cascading FK to `GRID_REPLICA`.
 
@@ -41,6 +42,7 @@ All tables are keyed by `(SESSION_ID, REPLICA_ID)` with cascading FK to `GRID_RE
 | `GRID_REPLICA_VEC` | Vector nodes — JSON array of constant references | `Grid-Vector-ddl.sql` |
 | `GRID_REPLICA_RGA` | RGA array elements — predecessor links, soft-delete tombstones | `Grid-Rga-ddl.sql` |
 | `GRID_REPLICA_MESSAGE` | Message chain tracking with TTL expiration | `Grid-Message-ddl.sql` |
+| `GRID_REPLICA_PENDING_VALIDATION` | Rows whose data changed since they were validated, with the latest patch that changed each | `Grid-Pending-Validation-ddl.sql` |
 
 DDL files are in `src/main/resources/schema/`.
 
@@ -57,7 +59,7 @@ OperationHandler<T>     (one per OperationType, processes batch of typed operati
     ↓
 GridIndexDao            (raw JDBC: batch inserts, RGA traversal, clock management, streamed reads for snapshot export)
     ↓
-9 MySQL tables          (via JdbcTemplate / NamedParameterJdbcTemplate)
+10 MySQL tables         (via JdbcTemplate / NamedParameterJdbcTemplate)
 ```
 
 ### Patch Application Flow
@@ -67,7 +69,17 @@ GridIndexDao            (raw JDBC: batch inserts, RGA traversal, clock managemen
 3. `OperationDispatcher` routes each group to the matching `OperationHandler`
 4. Each handler persists nodes via `GridIndexDao` batch methods
 5. Replica clock is updated with the patch's logical timestamp
-6. Returns `Map<IndexType, Set<LogicalTimestamp>>` of changed nodes
+6. Each changed `vec` (row data vector) is queued in `GRID_REPLICA_PENDING_VALIDATION` with the patch's ID, in the patch's transaction
+7. Returns `Map<IndexType, Set<LogicalTimestamp>>` of changed nodes
+
+### Pending Validation
+
+`GRID_REPLICA_PENDING_VALIDATION` is how the validation worker learns which rows to validate (PLFM-10037). `applyPatch` queues each row it changes, with the patch's ID in `PATCH_REP`/`PATCH_SEQ`, in the patch's transaction, so a committed change is never lost before it is validated. A row changed again replaces its patch ID.
+
+The validation manager reads a batch with `getPendingValidation`, validates it and publishes the results, then calls `removePendingValidation`. That deletes each row only if its patch ID is still the one it was read with, so a row changed during validation stays queued. A result computed from the older data carries that data's hash (PLFM-10230), so it reads as stale until the row is validated again. `clearReplicaData` empties the table, because a snapshot is followed by validating every row.
+
+- **Do NOT delete a pending row without comparing its patch ID.** A patch that changed the row after it was read would otherwise never be validated.
+- **Do NOT insert or delete these rows in any order other than primary key order.** `addPendingValidation` and `removePendingValidation` both work in that order, so their batches cannot deadlock.
 
 ### Snapshot Import Flow
 
