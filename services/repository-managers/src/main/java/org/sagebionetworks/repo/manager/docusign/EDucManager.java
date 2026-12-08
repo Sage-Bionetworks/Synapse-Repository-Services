@@ -142,11 +142,7 @@ public class EDucManager {
 		Long userId = userInfo.getId();
 		Long arId = Long.parseLong(request.getAccessRequirementId());
 
-		long count = monthlyEnvelopeCount(userId, arId);
-		Optional<String> quotaRefusal = reasonQuotaExceeded(count);
-		if (quotaRefusal.isPresent()) {
-			throw new IllegalArgumentException(quotaRefusal.get());
-		}
+		long count = requireQuotaAvailable(userId, arId);
 
 		String envelopeId = createDraftEDuc(request);
 
@@ -173,10 +169,7 @@ public class EDucManager {
 		Long userId = Long.parseLong(request.getCreatedBy());
 		Long arId = Long.parseLong(request.getAccessRequirementId());
 
-		long nowMs = clock.currentTimeMillis();
-		long thirtyDaysAgoMs = nowMs - THIRTY_DAYS_IN_MS;
-
-		long count = eDucQuotaDao.getCount(userId, arId, thirtyDaysAgoMs, nowMs);
+		long count = monthlyEnvelopeCount(userId, arId);
 
 		EDucSignatureQuota result = new EDucSignatureQuota();
 		result.setQuota((long) MAX_ENVELOPES_PER_MONTH);
@@ -191,19 +184,25 @@ public class EDucManager {
 	}
 
 	/**
-	 * @param monthlyCount the user's {@link #monthlyEnvelopeCount}
-	 * @return why another envelope may not be routed now, or empty if it may
+	 * Checks that the user may route another envelope for the access requirement: they are within their monthly
+	 * quota, and the global daily limit has not been reached.
+	 *
+	 * @return the user's {@link #monthlyEnvelopeCount}, before the envelope is routed
+	 * @throws IllegalArgumentException (HTTP 400) saying which limit has been reached
 	 */
-	private Optional<String> reasonQuotaExceeded(long monthlyCount) {
+	private long requireQuotaAvailable(Long userId, Long arId) {
+		long monthlyCount = monthlyEnvelopeCount(userId, arId);
 		if (monthlyCount >= MAX_ENVELOPES_PER_MONTH) {
-			return Optional.of("User has exceeded their eDUC routing quota for the requested access requirement.");
+			throw new IllegalArgumentException(
+					"User has exceeded their eDUC routing quota for the requested access requirement.");
 		}
 		long nowMs = clock.currentTimeMillis();
 		long globalCount = eDucQuotaDao.getGlobalCount(nowMs - ONE_DAY_IN_MS, nowMs);
 		if (globalCount >= MAX_GLOBAL_ENVELOPES_PER_DAY) {
-			return Optional.of("The global daily eDUC routing limit has been reached. Please try again later.");
+			throw new IllegalArgumentException(
+					"The global daily eDUC routing limit has been reached. Please try again later.");
 		}
-		return Optional.empty();
+		return monthlyCount;
 	}
 
 	public EDucSignatureQuota resetQuota(UserInfo userInfo, String accessRequirementId, Long userId) {
@@ -561,10 +560,10 @@ public class EDucManager {
 					addedIds.size()));
 		}
 		if (quotaUserId != null) {
-			Optional<String> quotaRefusal = reasonQuotaExceeded(
-					monthlyEnvelopeCount(quotaUserId, Long.parseLong(request.getAccessRequirementId())));
-			if (quotaRefusal.isPresent()) {
-				return new Refusal(quotaRefusal.get());
+			try {
+				requireQuotaAvailable(quotaUserId, Long.parseLong(request.getAccessRequirementId()));
+			} catch (IllegalArgumentException e) {
+				return new Refusal(e.getMessage());
 			}
 		}
 
