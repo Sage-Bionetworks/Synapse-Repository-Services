@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Skip test classes that already passed when a GitHub workflow run is re-run.
 
-Every CodeBuild build of the Synapse repository belongs to one GitHub workflow run.
+Every CodeBuild build of the Synapse repository belongs to one GitHub workflow run,
+whose run id (`github.run_id`) stays the same on every attempt of the run.
 When a developer re-runs that workflow run, this script lets the new build leave out
 the test classes that already passed in an earlier build of the same run, and run
 everything else. See "CI re-runs" in CONTRIBUTING.md for the developer-facing view.
@@ -18,12 +19,14 @@ Commands:
 
 A build's record lives under `s3://<bucket>/reruns/<run id>/<CodeBuild build id>/`:
 
-    fingerprint.txt: The build inputs that can differ between builds of one run.
+    fingerprint.txt: The Stack Builder source key, FULL_BUILD and EXTRA_ARGS. "Re-run
+        all jobs" reads the repository variables and the Stack Builder branch head
+        again, so these can differ between builds of one run.
     passed.tsv: One line per passed top-level class: module dir, class name.
     failed.tsv: One line per failed top-level class, in the same format.
     no-coverage.txt: Modules whose tests ran without a JaCoCo agent (jacoco.skip).
     coverage/<module>.exec: The module's JaCoCo data from this build, if not empty.
-    summary.txt: Per-module counts and full class lists, for people.
+    summary.txt: Per-module counts and full class lists, human readable.
     complete: The time the record was finished; uploaded last.
 
 Any problem with the records makes the build run more tests, never fewer, and
@@ -46,8 +49,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
-# Files at the source root. The workflow writes the identity file into the source zip.
-IDENTITY_FILE = "rerun-identity.txt"
+# Written at the root of the build's working copy of the source; never uploaded.
 ARGS_FILE = "rerun-maven-args.txt"
 STATE_FILE = "rerun-state.json"
 
@@ -72,10 +74,16 @@ RECORD_FILES = (
 # Every environment variable that the pipeline passes to the BuildSynapseRepo build is
 # either part of the fingerprint or cannot change which tests pass. The self-check
 # fails when the CodePipeline template adds a variable that is in neither.
-FINGERPRINT_ENV = {"FULL_BUILD": "full_build", "EXTRA_ARGS": "extra_args"}
+FINGERPRINT_ENV = {
+    "STACK_BUILDER_SOURCE_KEY": "stack_builder_key",
+    "FULL_BUILD": "full_build",
+    "EXTRA_ARGS": "extra_args",
+}
 NOT_FINGERPRINTED_ENV = {
     "user",  # selects the pipeline and its bucket, so records never cross users
     "ARTIFACT_VERSION",  # a timestamp that changes on every develop re-run
+    "RUN_ID",  # names the run whose records are read and written
+    "SOURCE_BUCKET",  # the bucket that holds the records
 }
 FINGERPRINT_FIELDS = ("stack_builder_key", "full_build", "extra_args")
 
@@ -228,7 +236,7 @@ def report_outcome(path: Path) -> str:
 
     Returns:
         "failed" if the report shows a failure or an error or does not parse;
-        "passed" if at least one test ran; otherwise "disabled".
+        "passed" if no failures and at least one test ran; otherwise "disabled".
     """
     try:
         suite = ET.parse(path).getroot()
@@ -321,16 +329,16 @@ def prepare(
 ) -> None:
     """Runs the `prepare` command; never raises.
 
-    Without an identity file (local and Jenkins builds), the feature is off. On any
-    error the build runs the full suite with today's coverage path, and `record`
-    records nothing because no state file is written.
+    Without a RUN_ID (local builds), the feature is off. On any error the build runs
+    the full suite with today's coverage path, and `record` records nothing because
+    no state file is written.
 
     Arguments:
         root: The source root.
         env: The build's environment variables.
         download: Copies a run's S3 records to a local folder.
     """
-    if not (root / IDENTITY_FILE).exists():
+    if not env.get("RUN_ID"):
         (root / ARGS_FILE).write_text("")
         print("re-run records: off")
         return
@@ -365,11 +373,9 @@ def prepare_records(
     Raises:
         Exception: Any problem; `prepare` turns it into a full-suite build.
     """
-    identity = read_kv((root / IDENTITY_FILE).read_text())
-    run_id, bucket = identity["run_id"], identity["bucket"]
+    run_id, bucket = env["RUN_ID"], env["SOURCE_BUCKET"]
     build_id = env["CODEBUILD_BUILD_ID"]
-    fingerprint = {"stack_builder_key": identity["stack_builder_key"]}
-    fingerprint.update({f: env.get(var, "") for var, f in FINGERPRINT_ENV.items()})
+    fingerprint = {f: env.get(var, "") for var, f in FINGERPRINT_ENV.items()}
     modules = find_modules(root)
     excluded: dict[str, set[str]] = {module: set() for module in modules}
     not_used: list[str] = []
@@ -710,7 +716,14 @@ def selftest_prepare_and_record(tmp: Path) -> None:
     def restored(module: str) -> list[str]:
         return sorted(p.name for p in (root / module / COVERAGE_DIR).glob("*.exec"))
 
-    env = {"CODEBUILD_BUILD_ID": "proj:b9", "FULL_BUILD": "true", "EXTRA_ARGS": "-X"}
+    env = {
+        "CODEBUILD_BUILD_ID": "proj:b9",
+        "RUN_ID": "R",
+        "SOURCE_BUCKET": "B",
+        "STACK_BUILDER_SOURCE_KEY": "sb/abc.zip",
+        "FULL_BUILD": "true",
+        "EXTRA_ARGS": "-X",
+    }
     same = {
         "stack_builder_key": "sb/abc.zip",
         "full_build": "true",
@@ -718,9 +731,10 @@ def selftest_prepare_and_record(tmp: Path) -> None:
     }
     other = dict(same, extra_args="-Dfoo")
 
-    # Feature off without an identity file.
+    # Feature off without a run id, as in a local build.
     (root / "pom.xml").write_text("<project/>")
-    run_quietly(prepare, root, env, download)
+    out = run_quietly(prepare, root, {}, download)
+    assert out.startswith("re-run records: off"), out
     assert (root / ARGS_FILE).read_text() == ""
     assert not (root / STATE_FILE).exists()
 
@@ -728,8 +742,6 @@ def selftest_prepare_and_record(tmp: Path) -> None:
     for module in ("lib/a", "services/workers", "integration-test", "nosrc"):
         (root / module).mkdir(parents=True)
         (root / module / "pom.xml").write_text("<project/>")
-    identity = "run_id=R\nstack_builder_key=sb/abc.zip\nbucket=B\n"
-    (root / IDENTITY_FILE).write_text(identity)
     (root / "lib/a" / COVERAGE_DIR).mkdir()
     out = run_quietly(prepare, root, env, unreachable)
     assert (root / ARGS_FILE).read_text() == "", out

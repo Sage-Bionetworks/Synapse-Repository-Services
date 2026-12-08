@@ -199,12 +199,8 @@ jobs:
           # Resolve Stack Builder commit SHA
           STACK_BUILDER_SHA=$(git -C stack-builder rev-parse HEAD)
 
-          SYNAPSE_KEY="${{ github.repository_owner }}/Synapse-Repository-Services/${{ github.sha }}/${{ github.run_id }}/Synapse-Repository-Services.zip"
+          SYNAPSE_KEY="${{ github.repository_owner }}/Synapse-Repository-Services/${{ github.sha }}/Synapse-Repository-Services.zip"
           STACK_BUILDER_KEY="${{ needs.build_and_test.outputs.STACK_BUILDER_REPO_OWNER }}/Synapse-Stack-Builder/${STACK_BUILDER_SHA}/Synapse-Stack-Builder.zip"
-
-          # The run identity travels inside the source the build compiles, so the build's
-          # re-run records always belong to the source being built.
-          printf 'run_id=%s\nstack_builder_key=%s\nbucket=%s\n' "${{ github.run_id }}" "$STACK_BUILDER_KEY" "$BUCKET" > rerun-identity.txt
 
           # Zip and upload Synapse repo
           zip -qr /tmp/synapse.zip . -x '.git/*' 'stack-builder/*'
@@ -230,7 +226,7 @@ jobs:
     with:
       CODE_PIPELINE_CF_TEMPLATE: configuration/build/codepipeline_cf_template.yaml
       PIPELINE_NAME: Synapse-Build-${{ needs.build_and_test.outputs.USER }}
-      PIPELINE_PARAMETERS: "${{ needs.build_and_test.outputs.PIPELINE_PARAMETERS }},SourceBucket=${{ needs.upload_source.outputs.SOURCE_BUCKET }},SynapseSourceKey=${{ needs.upload_source.outputs.SYNAPSE_SOURCE_KEY }},StackBuilderSourceKey=${{ needs.upload_source.outputs.STACK_BUILDER_SOURCE_KEY }}"
+      PIPELINE_PARAMETERS: "${{ needs.build_and_test.outputs.PIPELINE_PARAMETERS }},SourceBucket=${{ needs.upload_source.outputs.SOURCE_BUCKET }},SynapseSourceKey=${{ needs.upload_source.outputs.SYNAPSE_SOURCE_KEY }},StackBuilderSourceKey=${{ needs.upload_source.outputs.STACK_BUILDER_SOURCE_KEY }},RunId=${{ github.run_id }}"
       ROLE_TO_ASSUME: arn:aws:iam::449435941126:role/sagebase-github-oidc-sage-bionetworks-synapse-build
       STATUS_REPO_OWNER: Sage-Bionetworks
       STATUS_REPOSITORY: Synapse-Repository-Services

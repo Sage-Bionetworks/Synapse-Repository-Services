@@ -15,7 +15,7 @@ These reuse the run's earlier results:
 These run the full suite:
 
 - The first attempt of every workflow run, so a new push always runs everything.
-- Local builds and Jenkins builds: the feature is off without the `rerun-identity.txt` file that the workflow puts in the source zip.
+- Local builds: the feature is off without the GitHub run id that the workflow passes to the pipeline.
 - A re-run whose build inputs changed since the earlier builds: the Stack Builder commit, `FULL_BUILD` or `EXTRA_ARGS`.
 
 To force a full suite on a run, push a new commit or change `EXTRA_ARGS`.
