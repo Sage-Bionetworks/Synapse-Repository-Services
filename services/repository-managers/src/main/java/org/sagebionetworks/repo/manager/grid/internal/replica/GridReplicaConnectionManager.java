@@ -54,7 +54,9 @@ public interface GridReplicaConnectionManager {
 	void publishSchemaChangedEvent(String sessionId);
 
 	/**
-	 * Publish a replica change set to the hub's SNS topic.
+	 * Publish a replica change set to the hub's SNS topic. A change set too large
+	 * for one SNS message is published as several messages that together hold
+	 * every changed ID.
 	 *
 	 * @param changeSet
 	 */

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.sagebionetworks.repo.model.grid.ClockTable;
 import org.sagebionetworks.repo.model.grid.node.IndexType;
@@ -23,6 +24,20 @@ public interface GridIndexManager {
 	 *         patch.
 	 */
 	Map<IndexType, Set<LogicalTimestamp>> applyPatch(String sessionId, Long replicaId, Patch patch);
+
+	/**
+	 * Apply the patch in a transaction and, once that transaction commits, pass
+	 * the node IDs it changed to {@code afterCommit}. A patch that changes nothing,
+	 * including one that was already applied, does not call {@code afterCommit}.
+	 * 
+	 * @param sessionId
+	 * @param replicaId
+	 * @param patch
+	 * @param afterCommit Receives the unique node ids, grouped by type, that the
+	 *                    patch changed.
+	 */
+	void applyPatch(String sessionId, Long replicaId, Patch patch,
+			Consumer<Map<IndexType, Set<LogicalTimestamp>>> afterCommit);
 
 	/**
 	 * Apply the snapshot in a transaction.

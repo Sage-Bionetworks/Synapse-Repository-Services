@@ -27,6 +27,7 @@ import org.sagebionetworks.repo.model.grid.patch.ConValue;
 import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.grid.patch.Patch;
 import org.sagebionetworks.repo.model.grid.encoding.SnapshotFileIndexBuilder;
+import org.sagebionetworks.repo.model.grid.node.IndexType;
 import org.sagebionetworks.repo.model.grid.patch.operation.builder.Operations;
 import org.sagebionetworks.util.FileProvider;
 import org.sagebionetworks.util.FileProviderImpl;
@@ -56,6 +57,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -119,6 +122,33 @@ public class GridIndexManagerAutowiredTest {
         }
     }
 
+
+    @Test
+    public void testApplyPatchWithAfterCommit() {
+        patch = new Patch().setPatchId(new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(0L));
+        LogicalTimestamp objRef = patch.addNewOperation(Operations.newObject());
+        patch.addNewOperation(Operations.insertValue()
+                .setValueId(new LogicalTimestamp().setReplicaId(0L).setSequenceNumber(0L)).setReferenceId(objRef));
+        List<Map<IndexType, Set<LogicalTimestamp>>> received = new ArrayList<>();
+        List<List<LogicalTimestamp>> clockSeenByOtherConnection = new ArrayList<>();
+
+        // call under test
+        gridIndexManager.applyPatch(sessionId, replicaId, patch, changes -> {
+            received.add(changes);
+            // another connection only sees the patch's clock once the patch has committed
+            clockSeenByOtherConnection.add(
+                    CompletableFuture.supplyAsync(() -> gridIndexManager.getClock(sessionId, replicaId)).join());
+        });
+
+        assertEquals(1, received.size());
+        assertEquals(Set.of(objRef), received.get(0).get(IndexType.obj));
+        assertEquals(List.of(gridIndexManager.getClock(sessionId, replicaId)), clockSeenByOtherConnection);
+        assertFalse(clockSeenByOtherConnection.get(0).isEmpty());
+
+        // re-applying the committed patch changes nothing, so nothing is passed on
+        gridIndexManager.applyPatch(sessionId, replicaId, patch, received::add);
+        assertEquals(1, received.size());
+    }
 
     @Test
     @Timeout(value = 5, unit = TimeUnit.MINUTES)

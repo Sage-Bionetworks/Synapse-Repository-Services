@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -38,6 +39,8 @@ import org.sagebionetworks.util.FileProvider;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.google.common.collect.Iterables;
 
@@ -107,6 +110,23 @@ public class GridIndexManagerImpl implements GridIndexManager {
 		 */
 		dao.setClock(sessionId, replicaId, patchClock);
 		return changes;
+	}
+
+	@Override
+	@GridTransaction(readOnly = false)
+	public void applyPatch(String sessionId, Long replicaId, Patch patch,
+			Consumer<Map<IndexType, Set<LogicalTimestamp>>> afterCommit) {
+		ValidateArgument.required(afterCommit, "afterCommit");
+		Map<IndexType, Set<LogicalTimestamp>> changes = applyPatch(sessionId, replicaId, patch);
+		if (changes.isEmpty()) {
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				afterCommit.accept(changes);
+			}
+		});
 	}
 
 	@Override

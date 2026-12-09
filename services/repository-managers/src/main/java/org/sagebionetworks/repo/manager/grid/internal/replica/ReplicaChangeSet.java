@@ -1,8 +1,10 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -13,6 +15,7 @@ import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
 import org.sagebionetworks.repo.model.grid.node.IndexType;
 import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.grid.patch.compact.LogicalTimestampCompactSerializable;
+import org.sagebionetworks.util.ValidateArgument;
 
 /**
  * Captures a set of changes to nodes that occurred when a patch or snapshot was
@@ -91,6 +94,50 @@ public class ReplicaChangeSet {
 			json.put("changes", changesObj);
 		}
 		return json.toString();
+	}
+
+	/**
+	 * The most bytes one changed ID adds to {@link #toJson()}:
+	 * {@code [<replicaId>,<sequenceNumber>],} with both longs at their longest
+	 * (20 characters, as in {@code -9223372036854775808}).
+	 */
+	public static final int MAX_ID_JSON_BYTES = 44;
+
+	/**
+	 * Split this change set into change sets of at most {@code maxIds} changed IDs
+	 * each. Each part keeps this change set's session, replica and source, and
+	 * together the parts hold every changed ID in order. Index types with no IDs
+	 * are not carried into the parts.
+	 *
+	 * @param maxIds
+	 * @return this change set alone when it holds at most {@code maxIds} IDs or no
+	 *         changes; otherwise, the parts in order
+	 */
+	public List<ReplicaChangeSet> split(int maxIds) {
+		ValidateArgument.requirement(maxIds > 0, "maxIds must be greater than zero");
+		if (changes == null || changes.values().stream().mapToInt(Set::size).sum() <= maxIds) {
+			return List.of(this);
+		}
+		List<ReplicaChangeSet> parts = new ArrayList<>();
+		Map<IndexType, Set<LogicalTimestamp>> current = new LinkedHashMap<>();
+		int count = 0;
+		for (Map.Entry<IndexType, Set<LogicalTimestamp>> entry : changes.entrySet()) {
+			for (LogicalTimestamp id : entry.getValue()) {
+				if (count == maxIds) {
+					parts.add(withChanges(current));
+					current = new LinkedHashMap<>();
+					count = 0;
+				}
+				current.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>()).add(id);
+				count++;
+			}
+		}
+		parts.add(withChanges(current));
+		return parts;
+	}
+
+	private ReplicaChangeSet withChanges(Map<IndexType, Set<LogicalTimestamp>> partChanges) {
+		return new ReplicaChangeSet(sessionId, replicaId, partChanges, changeSource);
 	}
 
 	public String getSessionId() {

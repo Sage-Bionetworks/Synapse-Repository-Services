@@ -5,10 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -25,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -127,50 +131,86 @@ public class GridReplicaManagerImplTest {
 						.setId(methodId).setBody(LogicalTimestampCompactSerializable.serializeClock(clock)));
 	}
 
+	/**
+	 * Stub applying the patch so its transaction commits and passes the changes to the after-commit callback.
+	 */
+	private void stubApplyPatchToCommit(Patch patch, Map<IndexType, Set<LogicalTimestamp>> patchChanges) {
+		doAnswer(invocation -> {
+			Consumer<Map<IndexType, Set<LogicalTimestamp>>> afterCommit = invocation.getArgument(3);
+			afterCommit.accept(patchChanges);
+			return null;
+		}).when(mockGridIndexManager).applyPatch(eq(sessionId), eq(replicaId), eq(patch), any());
+	}
+
 	@Test
 	public void testOnApplyPatchesSinglePatch() {
-		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(changes);
-
-		// Mock the gridIndexManager calls
+		stubApplyPatchToCommit(patch1, changes);
 		when(mockGridIndexManager.getClock(sessionId, replicaId)).thenReturn(clock);
 		doNothing().when(manager).sendClockMessage(methodId, connectionId, clock);
 
 		// call under test
 		manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1));
 
-		// verify interactions
-		verify(mockGridIndexManager).applyPatch(sessionId, replicaId, patch1);
+		verify(mockGridIndexManager).refreshMessageChain(sessionId, replicaId, methodId);
 		verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes));
 		verify(mockGridIndexManager).getClock(sessionId, replicaId);
 		verify(manager).sendClockMessage(methodId, connectionId, clock);
-		verify(mockGridIndexManager).refreshMessageChain(sessionId, replicaId, methodId);
 	}
 
 	@Test
-	public void testOnApplyMultiplePatches() {
+	public void testOnApplyPatchesMultiplePatches() {
 		Map<IndexType, Set<LogicalTimestamp>> changes2 = Map.of(IndexType.arr, Set.of(new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(77L)));
-		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch1)).thenReturn(changes);
-		when(mockGridIndexManager.applyPatch(sessionId, replicaId, patch2)).thenReturn(changes2);
-		Map<IndexType, Set<LogicalTimestamp>> expectedCumulativeChanges = Map.of(IndexType.arr, Set.of(
-				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(55L),
-				new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(77L)));
-
-		// Mock the gridIndexManager calls
+		stubApplyPatchToCommit(patch1, changes);
+		stubApplyPatchToCommit(patch2, changes2);
 		when(mockGridIndexManager.getClock(sessionId, replicaId)).thenReturn(clock);
 		doNothing().when(manager).sendClockMessage(methodId, connectionId, clock);
 
 		// call under test
 		manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1, patch2));
 
-		// verify patches are applied in sequence
+		// each patch sends its own changes once it commits
 		InOrder inOrder = inOrder(mockGridIndexManager, manager, mockGridReplicaConnectionManager);
 		inOrder.verify(mockGridIndexManager).refreshMessageChain(sessionId, replicaId, methodId);
-		inOrder.verify(mockGridIndexManager).applyPatch(sessionId, replicaId, patch1);
-		inOrder.verify(mockGridIndexManager).applyPatch(sessionId, replicaId, patch2);
-		inOrder.verify(mockGridReplicaConnectionManager)
-				.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, expectedCumulativeChanges));
+		inOrder.verify(mockGridIndexManager).applyPatch(eq(sessionId), eq(replicaId), eq(patch1), any());
+		inOrder.verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes));
+		inOrder.verify(mockGridIndexManager).applyPatch(eq(sessionId), eq(replicaId), eq(patch2), any());
+		inOrder.verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes2));
 		inOrder.verify(mockGridIndexManager).getClock(sessionId, replicaId);
 		inOrder.verify(manager).sendClockMessage(methodId, connectionId, clock);
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+	}
+
+	@Test
+	public void testOnApplyPatchesWithLaterPatchFailure() {
+		stubApplyPatchToCommit(patch1, changes);
+		IllegalStateException failure = new IllegalStateException("apply failed");
+		doThrow(failure).when(mockGridIndexManager).applyPatch(eq(sessionId), eq(replicaId), eq(patch2), any());
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1, patch2));
+		});
+		assertEquals(failure, thrown);
+
+		// the first patch committed, so its changes were sent
+		verify(mockGridReplicaConnectionManager).sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes));
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+		verify(mockGridIndexManager, never()).getClock(any(), any());
+		verify(manager, never()).sendClockMessage(any(), any(), any());
+	}
+
+	@Test
+	public void testOnApplyPatchesWithNoChanges() {
+		// the index manager does not call back for a patch that changes nothing
+		when(mockGridIndexManager.getClock(sessionId, replicaId)).thenReturn(clock);
+		doNothing().when(manager).sendClockMessage(methodId, connectionId, clock);
+
+		// call under test
+		manager.onApplyPatches(mockCallback, connection, methodId, List.of(patch1));
+
+		verify(mockGridIndexManager).applyPatch(eq(sessionId), eq(replicaId), eq(patch1), any());
+		verifyNoMoreInteractions(mockGridReplicaConnectionManager);
+		verify(manager).sendClockMessage(methodId, connectionId, clock);
 	}
 
 	@Test
