@@ -44,8 +44,10 @@ public interface GridReplicaManager {
 
 	/**
 	 * Called to apply the patches of a 'patch-urls' reply to an internal grid
-	 * replica. Every URL is downloaded before any patch is applied; the patches are
-	 * then applied in list order and the replica's clock is sent to the hub.
+	 * replica. Every URL is downloaded to disk before any patch is applied; the
+	 * patches are then decoded and applied one at a time, in list order, and the
+	 * replica's clock is sent to the hub. A patch that fails to decode or apply
+	 * leaves the patches before it applied.
 	 * <p>
 	 * When a URL is refused (403, typically expired), nothing is applied and the
 	 * clock is sent again so the hub replies with fresh URLs, at most

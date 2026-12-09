@@ -1,6 +1,9 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.http.HttpClient;
@@ -21,10 +24,12 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONArray;
+import org.json.JSONTokener;
 import org.sagebionetworks.grid.db.GridIndexManager;
 import org.sagebionetworks.grid.db.MessageChain;
 import org.sagebionetworks.repo.manager.grid.response.InternalReplicaToHubEventPublisher;
@@ -112,7 +117,8 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	@Override
 	public void onApplyPatches(ProgressCallback callback, GridConnectionInfo connection, Integer messageId, List<Patch> patches) {
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
-		applyPatchesAndSendClock(connection, messageId, patches);
+		patches.forEach(patch -> applyPatch(connection, patch));
+		finishApply(connection, messageId);
 	}
 
 	@Override
@@ -120,21 +126,34 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 			List<PatchUrl> patchUrls) {
 		ValidateArgument.required(patchUrls, "patchUrls");
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
-		List<Patch> patches;
+		List<PatchFile> patchFiles;
 		try {
-			patches = downloadPatches(patchUrls);
+			patchFiles = downloadPatchFiles(patchUrls);
 		} catch (DownloadForbiddenException e) {
 			requestFreshPatchUrls(connection, messageId, e);
 			return;
 		}
-		applyPatchesAndSendClock(connection, messageId, patches);
+		try {
+			// A reply can reference up to PatchUtils.MAX_PATCH_BYTES of patches, so they wait on disk and only one is
+			// decoded at a time.
+			for (PatchFile patchFile : patchFiles) {
+				applyPatch(connection, readPatch(patchFile));
+				deleteTempFile(patchFile.path());
+			}
+		} finally {
+			deleteTempFiles(patchFiles);
+		}
+		finishApply(connection, messageId);
 	}
 
-	private void applyPatchesAndSendClock(GridConnectionInfo connection, Integer messageId, List<Patch> patches) {
+	private void applyPatch(GridConnectionInfo connection, Patch patch) {
 		// Each patch commits in its own transaction and sends its changes once it does, so a later patch that fails
 		// cannot drop the changes of the patches committed before it.
-		patches.forEach(patch -> gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch,
-				changes -> gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes))));
+		gridIndexManager.applyPatch(connection.getSessionId(), connection.getReplicaId(), patch,
+				changes -> gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromPatch(connection, changes)));
+	}
+
+	private void finishApply(GridConnectionInfo connection, Integer messageId) {
 		expiredUrlAttempts.remove(connection.getConnectionId());
 		sendCurrentClock(connection, messageId);
 	}
@@ -157,26 +176,42 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	}
 
 	/**
-	 * Download and decode every patch, in parallel, before any is applied.
-	 *
-	 * @return the patches in the order of the URLs
-	 * @throws DownloadForbiddenException if any URL is refused
-	 * @throws IllegalArgumentException   if any URL is not found, does not decode
-	 *                                    as a compact patch, or holds a patch whose
-	 *                                    ID does not match its entry
+	 * A downloaded patch, waiting on disk to be decoded and applied.
 	 */
-	List<Patch> downloadPatches(List<PatchUrl> patchUrls) {
-		ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, Math.min(MAX_CONCURRENT_PATCH_DOWNLOADS, patchUrls.size())));
+	record PatchFile(PatchUrl source, Path path) {
+	}
+
+	/**
+	 * Download every patch, in parallel, to its own temp file.
+	 *
+	 * @return the files in the order of the URLs; the caller deletes them
+	 * @throws DownloadForbiddenException if any URL is refused
+	 * @throws IllegalArgumentException   if any URL is not found
+	 */
+	List<PatchFile> downloadPatchFiles(List<PatchUrl> patchUrls) {
+		List<PatchFile> patchFiles = new ArrayList<>(patchUrls.size());
 		try {
-			List<Future<Patch>> futures = new ArrayList<>(patchUrls.size());
 			for (PatchUrl patchUrl : patchUrls) {
-				futures.add(executor.submit(() -> downloadPatch(patchUrl)));
+				patchFiles.add(new PatchFile(patchUrl, createTempFile("grid-patch-", ".json")));
 			}
-			List<Patch> patches = new ArrayList<>(patchUrls.size());
-			for (Future<Patch> future : futures) {
-				patches.add(future.get());
+			downloadAll(patchFiles);
+			return patchFiles;
+		} catch (RuntimeException e) {
+			deleteTempFiles(patchFiles);
+			throw e;
+		}
+	}
+
+	private void downloadAll(List<PatchFile> patchFiles) {
+		ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, Math.min(MAX_CONCURRENT_PATCH_DOWNLOADS, patchFiles.size())));
+		try {
+			List<Future<?>> futures = new ArrayList<>(patchFiles.size());
+			for (PatchFile patchFile : patchFiles) {
+				futures.add(executor.submit(() -> downloadPatchFile(patchFile)));
 			}
-			return patches;
+			for (Future<?> future : futures) {
+				future.get();
+			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new RuntimeException("Interrupted while downloading patches", e);
@@ -187,27 +222,73 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 			throw new RuntimeException(e.getCause());
 		} finally {
 			executor.shutdownNow();
+			// The caller deletes the files once this returns, so no download may still be writing to one.
+			awaitTermination(executor);
 		}
 	}
 
-	Patch downloadPatch(PatchUrl patchUrl) {
-		byte[] bytes;
+	private static void awaitTermination(ExecutorService executor) {
 		try {
-			bytes = download(patchUrl.url(), HttpResponse.BodyHandlers.ofByteArray(), "patch");
+			if (!executor.awaitTermination(DOWNLOAD_ATTEMPT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
+				log.warn("Patch downloads did not stop within {}", DOWNLOAD_ATTEMPT_TIMEOUT);
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	void downloadPatchFile(PatchFile patchFile) {
+		try {
+			downloadToFile(patchFile.source().url(), patchFile.path(), "patch");
 		} catch (DownloadNotFoundException e) {
-			throw new IllegalArgumentException("Patch not found: " + patchUrl.id().toCompact(), e);
+			throw new IllegalArgumentException("Patch not found: " + patchFile.source().id().toCompact(), e);
 		}
+	}
+
+	/**
+	 * Decode a downloaded patch.
+	 *
+	 * @throws IllegalArgumentException if the file is not a compact patch, or holds a patch whose ID does not match
+	 *                                  its entry
+	 */
+	Patch readPatch(PatchFile patchFile) {
+		LogicalTimestamp expectedId = patchFile.source().id();
 		Patch patch;
-		try {
-			patch = PatchCompactSerializable.deserialize(new JSONArray(new String(bytes, StandardCharsets.UTF_8)));
+		// The reader replaces malformed UTF-8 instead of throwing, so a bad encoding fails as a patch that does not
+		// decode.
+		try (Reader reader = new BufferedReader(
+				new InputStreamReader(Files.newInputStream(patchFile.path()), StandardCharsets.UTF_8))) {
+			patch = PatchCompactSerializable.deserialize(new JSONArray(new JSONTokener(reader)));
+		} catch (IOException e) {
+			throw new RuntimeException("Failed to read downloaded patch: " + expectedId.toCompact(), e);
 		} catch (RuntimeException e) {
-			throw new IllegalArgumentException("Downloaded patch does not decode: " + patchUrl.id().toCompact(), e);
+			throw new IllegalArgumentException("Downloaded patch does not decode: " + expectedId.toCompact(), e);
 		}
-		if (!patchUrl.id().equals(patch.getPatchId())) {
+		if (!expectedId.equals(patch.getPatchId())) {
 			throw new IllegalArgumentException(String.format("Downloaded patch ID: %s does not match the expected ID: %s",
-					patch.getPatchId() == null ? null : patch.getPatchId().toCompact(), patchUrl.id().toCompact()));
+					patch.getPatchId() == null ? null : patch.getPatchId().toCompact(), expectedId.toCompact()));
 		}
 		return patch;
+	}
+
+	private static Path createTempFile(String prefix, String suffix) {
+		try {
+			return Files.createTempFile(prefix, suffix);
+		} catch (IOException e) {
+			throw new RuntimeException("Failed to create a temp file for a download", e);
+		}
+	}
+
+	private static void deleteTempFiles(List<PatchFile> patchFiles) {
+		patchFiles.forEach(patchFile -> deleteTempFile(patchFile.path()));
+	}
+
+	private static void deleteTempFile(Path file) {
+		try {
+			Files.deleteIfExists(file);
+		} catch (IOException e) {
+			log.warn("Failed to delete temp file: {}", file, e);
+		}
 	}
 
 	@Override
@@ -220,11 +301,7 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 			gridIndexManager.applySnapshot(connection.getSessionId(), connection.getReplicaId(), snapshotFile);
 		} finally {
 			if (snapshotFile != null) {
-				try {
-					Files.deleteIfExists(snapshotFile);
-				} catch (IOException e) {
-					log.warn("Failed to delete temp file: {}", snapshotFile, e);
-				}
+				deleteTempFile(snapshotFile);
 			}
 		}
 		expiredUrlAttempts.remove(connection.getConnectionId());
@@ -234,23 +311,24 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 
 	Path downloadSnapshotFile(URL snapshotPresignedUrl) {
 		ValidateArgument.required(snapshotPresignedUrl, "snapshotPresignedUrl");
-		Path tempFile;
+		Path tempFile = createTempFile("grid-snapshot-", ".cbor");
 		try {
-			tempFile = Files.createTempFile("grid-snapshot-", ".cbor");
-		} catch (IOException e) {
-			throw new RuntimeException("Failed to create a temp file for a snapshot", e);
-		}
-		try {
-			return download(snapshotPresignedUrl,
-					HttpResponse.BodyHandlers.ofFile(tempFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE), "snapshot");
+			return downloadToFile(snapshotPresignedUrl, tempFile, "snapshot");
 		} catch (RuntimeException e) {
-			try {
-				Files.deleteIfExists(tempFile);
-			} catch (IOException deleteFailure) {
-				e.addSuppressed(deleteFailure);
-			}
+			deleteTempFile(tempFile);
 			throw e;
 		}
+	}
+
+	/**
+	 * GET a presigned URL into an existing file, with the retries of
+	 * {@link #download(URL, HttpResponse.BodyHandler, String)}.
+	 */
+	Path downloadToFile(URL presignedUrl, Path file, String what) {
+		// Each attempt truncates the file, so a retried download never keeps bytes of an earlier error body. Without
+		// CREATE, a download that outlives its caller cannot recreate a file the caller has deleted.
+		return download(presignedUrl,
+				HttpResponse.BodyHandlers.ofFile(file, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING), what);
 	}
 
 	/**
