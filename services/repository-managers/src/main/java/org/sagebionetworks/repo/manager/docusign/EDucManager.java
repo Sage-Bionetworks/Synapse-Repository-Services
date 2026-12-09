@@ -512,6 +512,8 @@ public class EDucManager {
 					: new Correction(envelopes.get(0).getEnvelopeId());
 		}
 		if (EDucStatusEnum.completed.equals(status)) {
+			// in the case that we found an orphaned draft, hang on to it
+			// for later clean up
 			return planAmendment(request, envelopes, unsentDraftId, quotaUserId);
 		}
 		return new Refusal(reasonNotUpdatable(status).orElse(NOT_ROUTED));
