@@ -144,6 +144,7 @@ public class GridManagerImpl implements GridManager {
 	private final TransactionSynchronizationProxy transactionSynchronizationProxy;
 	private final GridReplicaSnapshotManager snapshotManager;
 	private final Clock clock;
+	private final PatchFileStore patchFileStore;
 
 	@Autowired
 	public GridManagerImpl(AwsCredentialsProvider awsCredentialsProvider, WebsocketApi websocketApi, GridDao gridDao,
@@ -154,7 +155,7 @@ public class GridManagerImpl implements GridManager {
 	   PatchBuilderPublisher patchBuilderPublisher, SetValueProcessorFactory setValueProcessorFactory,
 	   GridReplicaConnectionManager gridReplicaConnectionManager,
 	   TransactionSynchronizationProxy transactionSynchronizationProxy, GridReplicaSnapshotManager snapshotManager,
-	   Clock clock) {
+	   Clock clock, PatchFileStore patchFileStore) {
 		super();
 		this.awsCredentialsProvider = awsCredentialsProvider;
 		this.websocketApi = websocketApi;
@@ -176,6 +177,7 @@ public class GridManagerImpl implements GridManager {
 		this.transactionSynchronizationProxy = transactionSynchronizationProxy;
 		this.snapshotManager = snapshotManager;
 		this.clock = clock;
+		this.patchFileStore = patchFileStore;
 	}
 
 	@WriteTransaction
@@ -468,13 +470,42 @@ public class GridManagerImpl implements GridManager {
 			throw new UnauthorizedException("Patch replicaId does not match the connection replicaId.");
 		}
 		boolean isNew = savePatch(thisCon.getSessionId(), patchId, body);
+		logDuplicateFromServerSideWriter(thisCon, patchId, isNew);
+		return isNew;
+	}
+
+	@WriteTransaction
+	@Override
+	public boolean savePatchFile(EventContext context, String s3Key) {
+		ValidateArgument.required(context, "context");
+		ValidateArgument.required(s3Key, "s3Key");
+		GridConnectionInfo thisCon = getConnectionInfo(context.getConnectionId());
+		// A websocket client has no way to upload a patch file to the bucket until PLFM-10038.
+		if (EventSource.WEBSOCKET.equals(thisCon.getSource())) {
+			throw new UnauthorizedException("Only a server-side replica can register a patch file.");
+		}
+		if (!patchFileStore.isPatchKeyOf(s3Key, thisCon.getSessionId(), thisCon.getReplicaId())) {
+			throw new UnauthorizedException("The patch file was not uploaded for this connection's replica.");
+		}
+		long sizeBytes = patchFileStore.getPatchSizeBytes(s3Key);
+		validatePatchSize(sizeBytes, s3Key);
+		LogicalTimestamp patchId = patchFileStore.readPatchId(s3Key);
+		if (!Objects.equals(patchId.getReplicaId(), thisCon.getReplicaId())) {
+			throw new UnauthorizedException("Patch replicaId does not match the connection replicaId.");
+		}
+		boolean isNew = registerPatch(thisCon.getSessionId(), patchId, s3Key, sizeBytes);
+		logDuplicateFromServerSideWriter(thisCon, patchId, isNew);
+		return isNew;
+	}
+
+	private static void logDuplicateFromServerSideWriter(GridConnectionInfo thisCon, LogicalTimestamp patchId,
+			boolean isNew) {
 		if (!isNew && !EventSource.WEBSOCKET.equals(thisCon.getSource())) {
 			// Websocket clients resend patches after a reconnect, but a server-side writer issues each ID once
 			// (PLFM-10043). A duplicate here means its patch was dropped, unless SQS delivered the message twice.
 			log.warn("Dropped a duplicate patch: {}.{} from {} replica in session: {}", patchId.getReplicaId(),
 					patchId.getSequenceNumber(), thisCon.getSource(), thisCon.getSessionId());
 		}
-		return isNew;
 	}
 
 	@WriteTransaction
@@ -487,7 +518,17 @@ public class GridManagerImpl implements GridManager {
 		byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
 		s3Client.putObject(PutObjectRequest.builder().bucket(gridPatchBucket).key(s3Key).build(),
 				RequestBody.fromBytes(bodyBytes));
-		boolean isNew = gridDao.savePatch(sessionId, patchId, s3Key, bodyBytes.length);
+		return registerPatch(sessionId, patchId, s3Key, bodyBytes.length);
+	}
+
+	private static void validatePatchSize(long sizeBytes, String patchName) {
+		ValidateArgument.requirement(sizeBytes <= PatchUtils.MAX_PATCH_BYTES,
+				String.format("A patch must be at most %d bytes, but patch %s is %d bytes.", PatchUtils.MAX_PATCH_BYTES,
+						patchName, sizeBytes));
+	}
+
+	private boolean registerPatch(String sessionId, LogicalTimestamp patchId, String s3Key, long sizeBytes) {
+		boolean isNew = gridDao.savePatch(sessionId, patchId, s3Key, sizeBytes);
 		if (isNew) {
 			transactionalMessenger.sendMessageAfterCommit(
 					GridUtils.gridSessionIdAsLong(sessionId).toString(), ObjectType.GRID_SESSION,
@@ -880,7 +921,7 @@ public class GridManagerImpl implements GridManager {
 		Iterator<RowView> rows = gridReplicaViewManager.getQueryIterator(header,
 				new QueryElement().setWhere(filters).setLimit(update.getLimit()));
 		try (IntendedChangePublisher icp = new IntendedChangePublisher(publishingConnection,
-				header.getClockSequenceMaximum(), patchBuilderPublisher, PatchUtils.MAX_CHANGE_SET_SIZE)) {
+				header.getClockSequenceMaximum(), patchBuilderPublisher)) {
 			while (rows.hasNext()) {
 				List<ConValue> updates = new ArrayList<>();
 				List<Integer> finalIndex = new ArrayList<>();

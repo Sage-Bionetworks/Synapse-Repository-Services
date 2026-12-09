@@ -5,7 +5,6 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.sagebionetworks.repo.manager.grid.GridManager;
-import org.sagebionetworks.repo.manager.grid.PatchUtils;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangePublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
@@ -136,7 +135,6 @@ public class GridSynchronizationManagerImpl implements GridSynchronizationManage
 	IntendedChangePublisher newIntendedChangePublisher(CopyHandler copyHandler) {
 		GridHeader header = copyHandler.getHeader();
 		GridConnectionInfo connInfo = copyHandler.getConnectionInfo();
-		return new IntendedChangePublisher(connInfo, header.getClockSequenceMaximum(), patchBuilderPublisher,
-				PatchUtils.MAX_CHANGE_SET_SIZE);
+		return new IntendedChangePublisher(connInfo, header.getClockSequenceMaximum(), patchBuilderPublisher);
 	}
 }

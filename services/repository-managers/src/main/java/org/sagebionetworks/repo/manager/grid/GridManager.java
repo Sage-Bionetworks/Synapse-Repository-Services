@@ -173,6 +173,24 @@ public interface GridManager extends PatchStore {
 	boolean savePatch(EventContext context, LogicalTimestamp patchId, String body);
 
 	/**
+	 * Register a patch that a server-side replica has already uploaded to the
+	 * grid patch bucket through {@link PatchFileStore#putPatch}. The patch ID is
+	 * read from the file's header.
+	 * 
+	 * @param context the connection of the replica that wrote the patch
+	 * @param s3Key   the key of the uploaded patch
+	 * @return True if this is a new patch. False if this patch has been saved
+	 *         before.
+	 * @throws org.sagebionetworks.repo.model.UnauthorizedException if the connection is a websocket client,
+	 *                                  or the key or the patch ID belongs to
+	 *                                  another replica
+	 * @throws IllegalArgumentException if the file is larger than
+	 *                                  {@link PatchUtils#MAX_PATCH_BYTES} or
+	 *                                  does not start with a patch header
+	 */
+	boolean savePatchFile(EventContext context, String s3Key);
+
+	/**
 	 * List the active connections for a grid session.
 	 *
 	 * @param connectionId

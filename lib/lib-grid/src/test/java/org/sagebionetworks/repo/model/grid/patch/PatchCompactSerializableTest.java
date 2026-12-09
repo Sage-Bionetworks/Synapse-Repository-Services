@@ -2,8 +2,11 @@ package org.sagebionetworks.repo.model.grid.patch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -11,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,8 +25,6 @@ import org.sagebionetworks.repo.model.grid.patch.operation.InsertVector;
 import org.sagebionetworks.repo.model.grid.patch.operation.NewConstant;
 import org.sagebionetworks.repo.model.grid.patch.operation.Operation;
 import org.sagebionetworks.repo.model.grid.patch.operation.OperationType;
-import org.sagebionetworks.repo.model.grid.patch.operation.builder.InsertObjectBuilder;
-import org.sagebionetworks.repo.model.grid.patch.operation.builder.NewConstantBuilder;
 import org.sagebionetworks.repo.model.grid.patch.operation.builder.Operations;
 import org.sagebionetworks.util.ClasspathUtil;
 
@@ -206,32 +208,38 @@ public class PatchCompactSerializableTest {
 	}
 
 	@Test
-	public void testCalculateOperationSizeBytesWithConstantArray() {
-		JSONArray value = new JSONArray("[1,2,3,4,5,6]");
-		NewConstantBuilder builder = Operations.newConstant().setValue(new ConValue(ConType.JSON_ARRAY, value));
+	public void testPeekPatchIdWithReader() {
+		// Only the header is read, so what follows it is never parsed.
+		String patchJson = "[[[4,10],{\"key\":9}],[0] not JSON";
 		// call under test
-		int bytes = PatchCompactSerializable.calculateOperationSizeBytes(builder);
-		assertEquals(17, bytes);
+		LogicalTimestamp patchId = PatchCompactSerializable.peekPatchId(new StringReader(patchJson));
+		assertEquals(new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(10L), patchId);
 	}
 
 	@Test
-	public void testCalculateOperationSizeBytesWithConstantString() {
-		NewConstantBuilder builder = new NewConstantBuilder()
-				.setValue(new ConValue(ConType.STRING, "this is a small string but it still take up bytes"));
-		// call under test
-		int bytes = PatchCompactSerializable.calculateOperationSizeBytes(builder);
-		assertEquals(55, bytes);
+	public void testPeekPatchIdWithReaderAndNoArray() {
+		String message = assertThrows(JSONException.class, () -> {
+			// call under test
+			PatchCompactSerializable.peekPatchId(new StringReader("{\"a\":1}"));
+		}).getMessage();
+		assertTrue(message.startsWith("A patch must be a JSON array"), message);
 	}
 
 	@Test
-	public void testCalculateOperationSizeBytesWithInsertObject() {
-		InsertObjectBuilder builder = Operations.insertObject()
-				.setObjectId(new LogicalTimestamp().setReplicaId(99L).setSequenceNumber(Long.MAX_VALUE))
-				.setMap(Map.of("one", new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L), "two",
-						new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L)));
-		// call under test
-		int bytes = PatchCompactSerializable.calculateOperationSizeBytes(builder);
-		assertEquals(59, bytes);
+	public void testPeekPatchIdWithReaderAndNoHeader() {
+		String message = assertThrows(JSONException.class, () -> {
+			// call under test
+			PatchCompactSerializable.peekPatchId(new StringReader("[1,[0]]"));
+		}).getMessage();
+		assertTrue(message.startsWith("A patch must start with a header array"), message);
+	}
+
+	@Test
+	public void testPeekPatchIdWithReaderAndTruncatedHeader() {
+		assertThrows(JSONException.class, () -> {
+			// call under test
+			PatchCompactSerializable.peekPatchId(new StringReader("[[[4,10"));
+		});
 	}
 
 }

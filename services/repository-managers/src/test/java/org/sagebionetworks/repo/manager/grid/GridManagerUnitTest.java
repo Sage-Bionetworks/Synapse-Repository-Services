@@ -52,7 +52,9 @@ import org.sagebionetworks.repo.manager.grid.create.CreateGridHandler;
 import org.sagebionetworks.repo.manager.grid.create.CreateGridHandlerResult;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaConnectionManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaSnapshotManager;
-import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSet;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture.ChangeSet;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateRowChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
@@ -233,6 +235,9 @@ public class GridManagerUnitTest {
 	private PatchBuilderPublisher mockPatchBuilderPublisher;
 
 	@Mock
+	private PatchFileStore mockPatchFileStore;
+
+	@Mock
 	private SetValueProcessorFactory mockSetValueProcessorFactory;
 
 	@Mock
@@ -272,7 +277,8 @@ public class GridManagerUnitTest {
 			mockS3Client, mockSynapseS3Client, List.of(mockCreateGridHandler),
 			mockGridAuthManager, mockUserManager, mockApiGatewayClient, mockSnapshotStore,
 			mockTransactionalMessenger, mockGridReplicaViewManager, mockPatchBuilderPublisher, mockSetValueProcessorFactory,
-			mockGridReplicaConnectionManager, mockTransactionSynchronizationProxy, mockSnapshotManager, mockClock
+			mockGridReplicaConnectionManager, mockTransactionSynchronizationProxy, mockSnapshotManager, mockClock,
+			mockPatchFileStore
 		);
 		
 		gridManager = Mockito.spy(gridManager);
@@ -1090,6 +1096,122 @@ public class GridManagerUnitTest {
 			gridManager.savePatch(gridSessionId, patchId, null);
 		}).getMessage();
 		assertEquals("body is required.", message);
+	}
+
+	private GridConnectionInfo setupPatchFileConnection(EventSource source) {
+		GridConnectionInfo con = new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)
+				.setReplicaId(replicaId).setSource(source);
+		doReturn(con).when(gridManager).getConnectionInfo(connectionId);
+		return con;
+	}
+
+	@Test
+	public void testSavePatchFile() {
+		setupPatchFileConnection(EventSource.VALIDATION);
+		String key = gridSessionId + "/" + replicaId + "/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0.json";
+		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
+		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(1234L);
+		when(mockPatchFileStore.readPatchId(key)).thenReturn(patchId);
+		when(mockGridDao.savePatch(gridSessionId, patchId, key, 1234L)).thenReturn(true);
+
+		// call under test
+		assertTrue(gridManager.savePatchFile(eventContext, key));
+
+		verify(mockGridDao).savePatch(gridSessionId, patchId, key, 1234L);
+		verify(mockTransactionalMessenger).sendMessageAfterCommit(gridSessionIdLong.toString(),
+				org.sagebionetworks.repo.model.ObjectType.GRID_SESSION,
+				org.sagebionetworks.repo.model.message.ChangeType.UPDATE);
+		verify(mockTransactionSynchronizationProxy).registerSynchronization(synchronizationCaptor.capture());
+		synchronizationCaptor.getValue().afterCommit();
+		verify(mockSnapshotManager).requestSnapshotIfNeeded(gridSessionId);
+		// the patch is already in S3, so it is not uploaded again
+		verifyNoInteractions(mockS3Client);
+	}
+
+	@Test
+	public void testSavePatchFileWithDuplicate() {
+		setupPatchFileConnection(EventSource.VALIDATION);
+		String key = "some-key";
+		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
+		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(1234L);
+		when(mockPatchFileStore.readPatchId(key)).thenReturn(patchId);
+		when(mockGridDao.savePatch(gridSessionId, patchId, key, 1234L)).thenReturn(false);
+
+		// call under test
+		assertFalse(gridManager.savePatchFile(eventContext, key));
+
+		verify(mockTransactionalMessenger, never()).sendMessageAfterCommit(any(), any(), any());
+		verifyNoInteractions(mockTransactionSynchronizationProxy, mockSnapshotManager);
+	}
+
+	@Test
+	public void testSavePatchFileWithWebsocketSource() {
+		setupPatchFileConnection(EventSource.WEBSOCKET);
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			gridManager.savePatchFile(eventContext, "some-key");
+		}).getMessage();
+		assertEquals("Only a server-side replica can register a patch file.", message);
+		verifyNoInteractions(mockPatchFileStore);
+		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
+	}
+
+	@Test
+	public void testSavePatchFileWithKeyOfOtherReplica() {
+		setupPatchFileConnection(EventSource.VALIDATION);
+		String key = gridSessionId + "/" + (replicaId + 1) + "/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0.json";
+		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(false);
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			gridManager.savePatchFile(eventContext, key);
+		}).getMessage();
+		assertEquals("The patch file was not uploaded for this connection's replica.", message);
+		verify(mockPatchFileStore, never()).getPatchSizeBytes(any());
+		verify(mockPatchFileStore, never()).readPatchId(any());
+		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
+	}
+
+	@Test
+	public void testSavePatchFileWithTooLarge() {
+		setupPatchFileConnection(EventSource.VALIDATION);
+		String key = "some-key";
+		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
+		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(PatchUtils.MAX_PATCH_BYTES + 1L);
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			gridManager.savePatchFile(eventContext, key);
+		}).getMessage();
+		assertEquals(String.format("A patch must be at most %d bytes, but patch some-key is %d bytes.",
+				PatchUtils.MAX_PATCH_BYTES, PatchUtils.MAX_PATCH_BYTES + 1L), message);
+		verify(mockPatchFileStore, never()).readPatchId(any());
+		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
+	}
+
+	@Test
+	public void testSavePatchFileWithMismatchedPatchReplicaId() {
+		setupPatchFileConnection(EventSource.VALIDATION);
+		String key = "some-key";
+		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
+		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(1234L);
+		when(mockPatchFileStore.readPatchId(key))
+				.thenReturn(new LogicalTimestamp().setReplicaId(replicaId + 1).setSequenceNumber(777L));
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			gridManager.savePatchFile(eventContext, key);
+		}).getMessage();
+		assertEquals("Patch replicaId does not match the connection replicaId.", message);
+		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
+		verifyNoInteractions(mockTransactionalMessenger);
+	}
+
+	@Test
+	public void testSavePatchFileWithNullKey() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			gridManager.savePatchFile(eventContext, null);
+		}).getMessage();
+		assertEquals("s3Key is required.", message);
+		verifyNoInteractions(mockPatchFileStore, mockGridDao);
 	}
 
 	@Test
@@ -2627,14 +2749,18 @@ public class GridManagerUnitTest {
 				.thenReturn(rows.iterator());
 		when(mockSetValueProcessorFactory.createConValue(any(), any(), any()))
 				.thenReturn(Optional.of(new ConValue(ConType.STRING, "newValue")));
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 
 		// call under test
 		long count = gridManager.executeGridUpdate(header, connection, rawUpdate);
 
 		assertEquals(2L, count);
-		ArgumentCaptor<IntendedChangeSet> captor = ArgumentCaptor.forClass(IntendedChangeSet.class);
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(captor.capture());
-		assertEquals(2, captor.getValue().getChanges().size());
+		assertEquals(List.of(new ChangeSet(connection, 500L, List.of(
+				new UpdateRowChange(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L),
+						List.of(new ConValue(ConType.STRING, "newValue")), new Integer[] { 0 }),
+				new UpdateRowChange(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L),
+						List.of(new ConValue(ConType.STRING, "newValue")), new Integer[] { 0 })))),
+				capture.getChangeSets());
 	}
 
 	@Test
@@ -2670,7 +2796,7 @@ public class GridManagerUnitTest {
 		long count = gridManager.executeGridUpdate(header, connection, rawUpdate);
 
 		assertEquals(0L, count);
-		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any());
+		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any(), any(), any());
 	}
 
 	@Test
@@ -2726,7 +2852,7 @@ public class GridManagerUnitTest {
 		long count = gridManager.executeGridUpdate(header, connection, rawUpdate);
 
 		assertEquals(0L, count);
-		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any());
+		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any(), any(), any());
 	}
 
 	// ─── executeGridUpdatePreview ─────────────────────────────────────────────────
@@ -2751,7 +2877,7 @@ public class GridManagerUnitTest {
 		assertEquals("1.2", preview.get(1).getRowId());
 		assertEquals("newValue", ((JSONObject) preview.get(1).getData()).get("colA"));
 		// A preview must never publish a change.
-		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any());
+		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any(), any(), any());
 	}
 
 	@Test
