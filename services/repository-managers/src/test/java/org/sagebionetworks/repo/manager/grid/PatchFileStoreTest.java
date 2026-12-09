@@ -18,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,24 +28,22 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.repo.manager.grid.PatchFileStore.PatchFileHeader;
 import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.web.NotFoundException;
 
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.http.Abortable;
 import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
-import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
-import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 @ExtendWith(MockitoExtension.class)
-public class PatchFileStoreImplTest {
+public class PatchFileStoreTest {
 
 	private static final String BUCKET = "dev.grid.patch.sagebase.org";
 
@@ -62,7 +59,7 @@ public class PatchFileStoreImplTest {
 	@TempDir
 	private Path tempDir;
 
-	private PatchFileStoreImpl store;
+	private PatchFileStore store;
 	private String sessionId;
 	private Long replicaId;
 	private String uuid;
@@ -70,7 +67,7 @@ public class PatchFileStoreImplTest {
 	@BeforeEach
 	public void before() {
 		when(mockConfig.getStack()).thenReturn("dev");
-		store = new PatchFileStoreImpl(mockS3Client, mockConfig);
+		store = new PatchFileStore(mockS3Client, mockConfig);
 		sessionId = "123";
 		replicaId = 45L;
 		uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
@@ -187,59 +184,74 @@ public class PatchFileStoreImplTest {
 	}
 
 	@Test
-	public void testGetPatchSizeBytes() {
+	public void testReadPatchHeader() {
 		String key = "123/45/" + uuid + ".json";
-		when(mockS3Client.headObject(HeadObjectRequest.builder().bucket(BUCKET).key(key).build()))
-				.thenReturn(HeadObjectResponse.builder().contentLength(987L).build());
+		// only the first bytes of a large patch are returned
+		String start = "[[[45,101]],[0,\"" + "a".repeat(PatchFileStore.HEADER_READ_BYTES) + "\"]]";
+		when(mockS3Client.getObject(headerRequest(key)))
+				.thenReturn(responseOf(start.substring(0, PatchFileStore.HEADER_READ_BYTES), "bytes 0-1023/5000000"));
 		// call under test
-		assertEquals(987L, store.getPatchSizeBytes(key));
+		PatchFileHeader header = store.readPatchHeader(key);
+		assertEquals(new PatchFileHeader(new LogicalTimestamp().setReplicaId(45L).setSequenceNumber(101L), 5000000L),
+				header);
 	}
 
 	@Test
-	public void testGetPatchSizeBytesWithNoSuchKey() {
+	public void testReadPatchHeaderWithFileShorterThanRange() {
 		String key = "123/45/" + uuid + ".json";
-		when(mockS3Client.headObject(any(HeadObjectRequest.class))).thenThrow(NoSuchKeyException.builder().build());
-		assertThrows(NotFoundException.class, () -> {
-			// call under test
-			store.getPatchSizeBytes(key);
-		});
-	}
-
-	@Test
-	public void testReadPatchId() {
-		String key = "123/45/" + uuid + ".json";
-		AtomicBoolean aborted = new AtomicBoolean();
-		when(mockS3Client.getObject(GetObjectRequest.builder().bucket(BUCKET).key(key).build()))
-				.thenReturn(responseOf("[[[45,101]],[0,\"foo\"]]", () -> aborted.set(true)));
+		when(mockS3Client.getObject(headerRequest(key))).thenReturn(responseOf("[[[45,101]]]", "bytes 0-11/12"));
 		// call under test
-		LogicalTimestamp patchId = store.readPatchId(key);
-		assertEquals(new LogicalTimestamp().setReplicaId(45L).setSequenceNumber(101L), patchId);
-		// only the header is read
-		assertTrue(aborted.get());
+		PatchFileHeader header = store.readPatchHeader(key);
+		assertEquals(new PatchFileHeader(new LogicalTimestamp().setReplicaId(45L).setSequenceNumber(101L), 12L),
+				header);
 	}
 
 	@Test
-	public void testReadPatchIdWithBadHeader() {
+	public void testReadPatchHeaderWithBadHeader() {
 		String key = "123/45/" + uuid + ".json";
-		AtomicBoolean aborted = new AtomicBoolean();
-		when(mockS3Client.getObject(GetObjectRequest.builder().bucket(BUCKET).key(key).build()))
-				.thenReturn(responseOf("{\"not\":\"a patch\"}", () -> aborted.set(true)));
+		when(mockS3Client.getObject(headerRequest(key))).thenReturn(responseOf("{\"not\":\"a patch\"}", "bytes 0-16/17"));
 		String message = assertThrows(IllegalArgumentException.class, () -> {
 			// call under test
-			store.readPatchId(key);
+			store.readPatchHeader(key);
 		}).getMessage();
 		assertEquals("The patch file does not start with a patch header: " + key, message);
-		assertTrue(aborted.get());
 	}
 
 	@Test
-	public void testReadPatchIdWithNoSuchKey() {
+	public void testReadPatchHeaderWithNoContentRange() {
 		String key = "123/45/" + uuid + ".json";
-		when(mockS3Client.getObject(any(GetObjectRequest.class))).thenThrow(NoSuchKeyException.builder().build());
-		assertThrows(NotFoundException.class, () -> {
+		when(mockS3Client.getObject(headerRequest(key))).thenReturn(responseOf("[[[45,101]]]", null));
+		String message = assertThrows(IllegalStateException.class, () -> {
 			// call under test
-			store.readPatchId(key);
-		});
+			store.readPatchHeader(key);
+		}).getMessage();
+		assertEquals("No size in the Content-Range of patch file " + key + ": null", message);
+	}
+
+	@Test
+	public void testReadPatchHeaderWithContentRangeWithoutSize() {
+		String key = "123/45/" + uuid + ".json";
+		when(mockS3Client.getObject(headerRequest(key))).thenReturn(responseOf("[[[45,101]]]", "bytes 0-11"));
+		String message = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			store.readPatchHeader(key);
+		}).getMessage();
+		assertEquals("No size in the Content-Range of patch file " + key + ": bytes 0-11", message);
+	}
+
+	@Test
+	public void testReadPatchHeaderWithNoSuchKey() {
+		String key = "123/45/" + uuid + ".json";
+		when(mockS3Client.getObject(headerRequest(key))).thenThrow(NoSuchKeyException.builder().build());
+		String message = assertThrows(NotFoundException.class, () -> {
+			// call under test
+			store.readPatchHeader(key);
+		}).getMessage();
+		assertEquals("No object: " + key, message);
+	}
+
+	static GetObjectRequest headerRequest(String key) {
+		return GetObjectRequest.builder().bucket(BUCKET).key(key).range("bytes=0-1023").build();
 	}
 
 	@Test
@@ -252,9 +264,9 @@ public class PatchFileStoreImplTest {
 		verifyNoInteractions(mockS3Client);
 	}
 
-	static ResponseInputStream<GetObjectResponse> responseOf(String content, Abortable onAbort) {
+	static ResponseInputStream<GetObjectResponse> responseOf(String content, String contentRange) {
 		InputStream in = new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8));
-		return new ResponseInputStream<>(GetObjectResponse.builder().build(),
-				onAbort == null ? AbortableInputStream.create(in) : AbortableInputStream.create(in, onAbort));
+		return new ResponseInputStream<>(GetObjectResponse.builder().contentRange(contentRange).build(),
+				AbortableInputStream.create(in));
 	}
 }

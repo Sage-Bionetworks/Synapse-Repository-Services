@@ -19,4 +19,13 @@ public interface PatchBuilderPublisher {
 	 */
 	void sendChangesToPatchBuilder(GridConnectionInfo connection, Long clockSequenceMaximum, Path changeSetFile);
 
+	/**
+	 * The most bytes a patch that holds only the given change can have, so a
+	 * writer can reject a change the patch builder could never fit in a patch.
+	 * 
+	 * @param change
+	 * @return
+	 */
+	long getPatchBytes(IntendedChange change);
+
 }

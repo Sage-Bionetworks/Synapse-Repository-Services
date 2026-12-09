@@ -17,9 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -191,30 +189,41 @@ public class ChangePatchBuilderTest {
 
 	@Test
 	public void testCloseWithUnfinishedPatch() throws IOException {
-		String unique = UUID.randomUUID().toString();
-		Set<Path> before = listTempPatchFiles();
-		ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L);
+		// longer than the write buffer, so the operation reaches the file before the patch is finished
+		String unique = UUID.randomUUID().toString() + "x".repeat(10_000);
+		ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 100_000L);
 		builder.addOperationBuilder(constant(unique));
 		builder.endChange();
 		// the unfinished patch is written to a temp file, which close() must delete
-		List<Path> created = listTempPatchFiles().stream().filter(p -> !before.contains(p)).toList();
-		assertFalse(created.isEmpty());
+		List<Path> created = listTempPatchFilesContaining(unique);
+		assertEquals(1, created.size());
 
 		// call under test
 		builder.close();
 
-		for (Path p : created) {
-			assertFalse(Files.exists(p));
-		}
+		assertFalse(Files.exists(created.get(0)));
 		verifyNoInteractions(mockPatchPublisher);
 	}
 
-	static Set<Path> listTempPatchFiles() throws IOException {
+	/**
+	 * The patch files in the shared temp directory that contain the given value,
+	 * so that files of other builders are ignored.
+	 */
+	static List<Path> listTempPatchFilesContaining(String value) throws IOException {
 		try (Stream<Path> files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
 			return files.filter(p -> {
 				String name = p.getFileName().toString();
-				return name.startsWith("grid-patch") && name.endsWith(".json");
-			}).collect(Collectors.toSet());
+				return name.startsWith("grid-patch") && name.endsWith(".json") && contains(p, value);
+			}).toList();
+		}
+	}
+
+	static boolean contains(Path file, String value) {
+		try {
+			return Files.readString(file, StandardCharsets.UTF_8).contains(value);
+		} catch (IOException e) {
+			// another builder's file, deleted while the directory was listed
+			return false;
 		}
 	}
 }

@@ -50,6 +50,7 @@ import org.sagebionetworks.repo.manager.agent.handler.grid.SetValueProcessorFact
 import org.sagebionetworks.repo.manager.config.WebsocketApi;
 import org.sagebionetworks.repo.manager.grid.create.CreateGridHandler;
 import org.sagebionetworks.repo.manager.grid.create.CreateGridHandlerResult;
+import org.sagebionetworks.repo.manager.grid.PatchFileStore.PatchFileHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaConnectionManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaSnapshotManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture;
@@ -1110,8 +1111,7 @@ public class GridManagerUnitTest {
 		setupPatchFileConnection(EventSource.VALIDATION);
 		String key = gridSessionId + "/" + replicaId + "/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0.json";
 		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
-		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(1234L);
-		when(mockPatchFileStore.readPatchId(key)).thenReturn(patchId);
+		when(mockPatchFileStore.readPatchHeader(key)).thenReturn(new PatchFileHeader(patchId, 1234L));
 		when(mockGridDao.savePatch(gridSessionId, patchId, key, 1234L)).thenReturn(true);
 
 		// call under test
@@ -1133,8 +1133,7 @@ public class GridManagerUnitTest {
 		setupPatchFileConnection(EventSource.VALIDATION);
 		String key = "some-key";
 		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
-		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(1234L);
-		when(mockPatchFileStore.readPatchId(key)).thenReturn(patchId);
+		when(mockPatchFileStore.readPatchHeader(key)).thenReturn(new PatchFileHeader(patchId, 1234L));
 		when(mockGridDao.savePatch(gridSessionId, patchId, key, 1234L)).thenReturn(false);
 
 		// call under test
@@ -1166,8 +1165,7 @@ public class GridManagerUnitTest {
 			gridManager.savePatchFile(eventContext, key);
 		}).getMessage();
 		assertEquals("The patch file was not uploaded for this connection's replica.", message);
-		verify(mockPatchFileStore, never()).getPatchSizeBytes(any());
-		verify(mockPatchFileStore, never()).readPatchId(any());
+		verify(mockPatchFileStore, never()).readPatchHeader(any());
 		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
 	}
 
@@ -1176,14 +1174,14 @@ public class GridManagerUnitTest {
 		setupPatchFileConnection(EventSource.VALIDATION);
 		String key = "some-key";
 		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
-		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(PatchUtils.MAX_PATCH_BYTES + 1L);
+		when(mockPatchFileStore.readPatchHeader(key))
+				.thenReturn(new PatchFileHeader(patchId, PatchUtils.MAX_PATCH_BYTES + 1L));
 		String message = assertThrows(IllegalArgumentException.class, () -> {
 			// call under test
 			gridManager.savePatchFile(eventContext, key);
 		}).getMessage();
 		assertEquals(String.format("A patch must be at most %d bytes, but patch some-key is %d bytes.",
 				PatchUtils.MAX_PATCH_BYTES, PatchUtils.MAX_PATCH_BYTES + 1L), message);
-		verify(mockPatchFileStore, never()).readPatchId(any());
 		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
 	}
 
@@ -1192,9 +1190,8 @@ public class GridManagerUnitTest {
 		setupPatchFileConnection(EventSource.VALIDATION);
 		String key = "some-key";
 		when(mockPatchFileStore.isPatchKeyOf(key, gridSessionId, replicaId)).thenReturn(true);
-		when(mockPatchFileStore.getPatchSizeBytes(key)).thenReturn(1234L);
-		when(mockPatchFileStore.readPatchId(key))
-				.thenReturn(new LogicalTimestamp().setReplicaId(replicaId + 1).setSequenceNumber(777L));
+		when(mockPatchFileStore.readPatchHeader(key)).thenReturn(new PatchFileHeader(
+				new LogicalTimestamp().setReplicaId(replicaId + 1).setSequenceNumber(777L), 1234L));
 		String message = assertThrows(UnauthorizedException.class, () -> {
 			// call under test
 			gridManager.savePatchFile(eventContext, key);

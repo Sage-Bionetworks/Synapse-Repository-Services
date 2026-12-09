@@ -18,12 +18,15 @@ public class PatchBuilderPublisherImpl implements PatchBuilderPublisher {
 
 	private final SqsClient sqsClient;
 	private final PatchFileStore patchFileStore;
+	private final IntendedChangeHandlers handlers;
 	private final String queueUrl;
 
-	public PatchBuilderPublisherImpl(SqsClient sqsClient, PatchFileStore patchFileStore, StackConfiguration config) {
+	public PatchBuilderPublisherImpl(SqsClient sqsClient, PatchFileStore patchFileStore,
+			IntendedChangeHandlers handlers, StackConfiguration config) {
 		super();
 		this.sqsClient = sqsClient;
 		this.patchFileStore = patchFileStore;
+		this.handlers = handlers;
 		this.queueUrl = sqsClient.getQueueUrl(
 				GetQueueUrlRequest.builder().queueName(config.getQueueName("GRID_REPLICA_PATCH_BUILDER.fifo")).build())
 				.queueUrl();
@@ -48,6 +51,12 @@ public class PatchBuilderPublisherImpl implements PatchBuilderPublisher {
 		 */
 		sqsClient.sendMessage(SendMessageRequest.builder().queueUrl(queueUrl).messageGroupId(changeSet.getConnectionId())
 				.messageDeduplicationId(UUID.randomUUID().toString()).messageBody(body).build());
+	}
+
+	@Override
+	public long getPatchBytes(IntendedChange change) {
+		ValidateArgument.required(change, "change");
+		return handlers.getPatchBytes(change);
 	}
 
 }

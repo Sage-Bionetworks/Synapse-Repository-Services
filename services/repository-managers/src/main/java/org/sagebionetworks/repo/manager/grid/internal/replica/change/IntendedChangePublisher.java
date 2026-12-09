@@ -19,11 +19,12 @@ import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
 public class IntendedChangePublisher implements AutoCloseable {
 
 	private static final byte LINE_END = '\n';
+	private static final int LINE_END_BYTES = 1;
 
 	private final GridConnectionInfo connInfo;
 	private final Long maxClockSeq;
 	private final PatchBuilderPublisher publisher;
-	private final long maxChangeBytes;
+	private final long maxPatchBytes;
 	private final long maxChangeSetBytes;
 
 	private Path changeSetFile;
@@ -31,8 +32,9 @@ public class IntendedChangePublisher implements AutoCloseable {
 	private long changeSetBytes;
 
 	/**
-	 * A single change larger than {@link PatchUtils#MAX_PATCH_BYTES} is rejected,
-	 * and change sets are cut at {@link PatchUtils#MAX_CHANGE_SET_BYTES}.
+	 * A single change that does not fit in a patch of
+	 * {@link PatchUtils#MAX_PATCH_BYTES} is rejected, and change sets are cut at
+	 * {@link PatchUtils#MAX_CHANGE_SET_BYTES}.
 	 * 
 	 * @param connInfo    the connection of the replica that makes the changes
 	 * @param maxClockSeq the maximum clock sequence the writer has observed
@@ -43,11 +45,11 @@ public class IntendedChangePublisher implements AutoCloseable {
 	}
 
 	IntendedChangePublisher(GridConnectionInfo connInfo, Long maxClockSeq, PatchBuilderPublisher publisher,
-			long maxChangeBytes, long maxChangeSetBytes) {
+			long maxPatchBytes, long maxChangeSetBytes) {
 		this.connInfo = connInfo;
 		this.maxClockSeq = maxClockSeq;
 		this.publisher = publisher;
-		this.maxChangeBytes = maxChangeBytes;
+		this.maxPatchBytes = maxPatchBytes;
 		this.maxChangeSetBytes = maxChangeSetBytes;
 	}
 
@@ -55,20 +57,19 @@ public class IntendedChangePublisher implements AutoCloseable {
 	 * Add a change to the current change set.
 	 * 
 	 * @param change
-	 * @throws IllegalArgumentException if the change alone is larger than a patch
-	 *                                  may be
+	 * @throws IllegalArgumentException if the change alone does not fit in a
+	 *                                  patch
 	 */
 	public void publish(IntendedChange change) {
-		byte[] line = IntendedChangeSerializable.serialize(change).getBytes(StandardCharsets.UTF_8);
-		/*
-		 * A change is one row, and a row is never split across patches. Its serialized size stands in for the size
-		 * of the row's patch operations, so that an oversized row fails the writer, not the patch builder.
-		 */
-		if (line.length > maxChangeBytes) {
+		// A change is one row, and a row is never split across patches, so a row too large for a patch fails here.
+		long patchBytes = publisher.getPatchBytes(change);
+		if (patchBytes > maxPatchBytes) {
 			throw new IllegalArgumentException(String.format(
-					"A single change is %d bytes, more than the %d bytes a patch may hold.", line.length, maxChangeBytes));
+					"A single change needs a patch of %d bytes, more than the %d bytes a patch may hold.", patchBytes,
+					maxPatchBytes));
 		}
-		long lineBytes = line.length + 1;
+		byte[] line = IntendedChangeSerializable.serialize(change).getBytes(StandardCharsets.UTF_8);
+		long lineBytes = line.length + LINE_END_BYTES;
 		try {
 			if (changeSetOut != null && changeSetBytes + lineBytes > maxChangeSetBytes) {
 				sendChangeSet();

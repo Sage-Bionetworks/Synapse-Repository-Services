@@ -8,9 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -33,15 +31,15 @@ public class GridReplicaPatchBuilderManagerImpl implements GridReplicaPatchBuild
 	private final GridIndexDao gridIndexDao;
 	private final PatchPublisher patchPublisher;
 	private final PatchFileStore patchFileStore;
-	private final Map<IntendedChangeType, ChangeHandler<?>> handlers;
+	private final IntendedChangeHandlers handlers;
 
 	public GridReplicaPatchBuilderManagerImpl(GridDao gridDao, GridIndexDao gridIndexDao, PatchPublisher patchPublisher,
-			PatchFileStore patchFileStore, List<ChangeHandler<?>> handlers) {
+			PatchFileStore patchFileStore, IntendedChangeHandlers handlers) {
 		this.gridDao = gridDao;
 		this.gridIndexDao = gridIndexDao;
 		this.patchPublisher = patchPublisher;
 		this.patchFileStore = patchFileStore;
-		this.handlers = handlers.stream().collect(Collectors.toMap(ChangeHandler::getType, h -> h));
+		this.handlers = handlers;
 	}
 
 	@Override
@@ -107,11 +105,7 @@ public class GridReplicaPatchBuilderManagerImpl implements GridReplicaPatchBuild
 	}
 
 	void processChange(ChangePatchBuilder builder, IntendedChange change) {
-		ChangeHandler<?> handler = handlers.get(change.getType());
-		if (handler == null) {
-			throw new IllegalArgumentException("No handler for: " + change.getType());
-		}
-		((ChangeHandler<IntendedChange>) handler).handleChange(builder, change);
+		handlers.handle(builder, change);
 		builder.endChange();
 	}
 

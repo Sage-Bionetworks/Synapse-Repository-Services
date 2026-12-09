@@ -24,6 +24,7 @@ import org.sagebionetworks.grid.db.GridIndexDao;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
+import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.Project;
@@ -89,6 +90,8 @@ public class GridLargeImportIntegrationTest {
 	private GridDao gridDao;
 	@Autowired
 	private GridIndexDao gridIndexDao;
+	@Autowired
+	private GridReplicaViewManager gridReplicaViewManager;
 
 	private UserInfo admin;
 	private List<String> columnNames;
@@ -153,18 +156,44 @@ public class GridLargeImportIntegrationTest {
 		assertTrue(importPatch.getSizeBytes() > LARGE_PATCH_BYTES,
 				"The import patch is only " + importPatch.getSizeBytes() + " bytes");
 
-		// Most columns are typed as integer or boolean in the schema, so every imported row is invalid.
-		PatchInfo largestValidationPatch = TimeUtils.waitFor(MAX_WAIT_MS, 1000L, () -> {
+		// Most columns are typed as integer or boolean in the schema, so every row is invalid. Validation is done
+		// once the internal replica has applied every VALIDATION patch and shows every row as invalid.
+		Long internalReplicaId = internalConnection.getReplicaId();
+		int totalRowCount = IMPORT_ROW_COUNT + 1;
+		PatchInfo largestValidationPatch = TimeUtils.waitFor(MAX_WAIT_MS, 2000L, () -> {
 			Optional<GridConnectionInfo> validation = gridDao.getSingletonConnection(sessionId,
 					EventSource.VALIDATION);
-			Optional<PatchInfo> largest = validation
-					.flatMap(v -> listPatches(sessionId, v.getReplicaId()).stream()
-							.max((a, b) -> Long.compare(a.getSizeBytes(), b.getSizeBytes())));
-			System.out.println("Waiting for a large validation patch, largest so far: " + largest);
-			return Pair.create(largest.map(p -> p.getSizeBytes() > LARGE_PATCH_BYTES).orElse(false),
-					largest.orElse(null));
+			if (validation.isEmpty()) {
+				System.out.println("Waiting for the validation replica...");
+				return Pair.create(false, null);
+			}
+			Long validationReplicaId = validation.get().getReplicaId();
+			Optional<Long> highWater = gridDao.getReplicaSequenceHighWater(sessionId, validationReplicaId);
+			Optional<Long> internalClock = gridIndexDao.getClockSequenceNumber(sessionId, internalReplicaId,
+					validationReplicaId);
+			Optional<PatchInfo> largest = listPatches(sessionId, validationReplicaId).stream()
+					.max((a, b) -> Long.compare(a.getSizeBytes(), b.getSizeBytes()));
+			boolean applied = highWater.isPresent() && internalClock.isPresent()
+					&& internalClock.get() >= highWater.get();
+			boolean large = largest.map(p -> p.getSizeBytes() > LARGE_PATCH_BYTES).orElse(false);
+			// only count rows once the cheaper conditions hold
+			int invalidRows = applied && large ? countInvalidRows(sessionId, internalReplicaId, totalRowCount) : -1;
+			System.out.println(String.format(
+					"Waiting for validation: end=%s clock=%s largest patch=%s invalid rows=%d of %d", highWater,
+					internalClock, largest.map(PatchInfo::getSizeBytes), invalidRows, totalRowCount));
+			return Pair.create(invalidRows == totalRowCount, largest.orElse(null));
 		});
 		assertTrue(largestValidationPatch.getSizeBytes() > LARGE_PATCH_BYTES);
+	}
+
+	int countInvalidRows(String sessionId, Long internalReplicaId, int totalRowCount) {
+		return gridReplicaViewManager.readHeader(sessionId, internalReplicaId)
+				.map(header -> (int) gridReplicaViewManager
+						.querySinglePage(header, Long.valueOf(totalRowCount + 1), 0L).stream()
+						.filter(r -> r.getRowValidationResults() != null
+								&& !r.getRowValidationResults().getIsValid())
+						.count())
+				.orElse(0);
 	}
 
 	/**

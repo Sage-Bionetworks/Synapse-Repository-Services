@@ -30,6 +30,7 @@ import org.sagebionetworks.repo.manager.grid.create.CreateGridHandlerResult;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaConnectionManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.GridReplicaSnapshotManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangePublisher;
+import org.sagebionetworks.repo.manager.grid.PatchFileStore.PatchFileHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateRowChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
@@ -487,13 +488,13 @@ public class GridManagerImpl implements GridManager {
 		if (!patchFileStore.isPatchKeyOf(s3Key, thisCon.getSessionId(), thisCon.getReplicaId())) {
 			throw new UnauthorizedException("The patch file was not uploaded for this connection's replica.");
 		}
-		long sizeBytes = patchFileStore.getPatchSizeBytes(s3Key);
-		validatePatchSize(sizeBytes, s3Key);
-		LogicalTimestamp patchId = patchFileStore.readPatchId(s3Key);
+		PatchFileHeader header = patchFileStore.readPatchHeader(s3Key);
+		validatePatchSize(header.sizeBytes(), s3Key);
+		LogicalTimestamp patchId = header.patchId();
 		if (!Objects.equals(patchId.getReplicaId(), thisCon.getReplicaId())) {
 			throw new UnauthorizedException("Patch replicaId does not match the connection replicaId.");
 		}
-		boolean isNew = registerPatch(thisCon.getSessionId(), patchId, s3Key, sizeBytes);
+		boolean isNew = registerPatch(thisCon.getSessionId(), patchId, s3Key, header.sizeBytes());
 		logDuplicateFromServerSideWriter(thisCon, patchId, isNew);
 		return isNew;
 	}

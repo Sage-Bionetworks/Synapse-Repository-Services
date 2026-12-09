@@ -54,7 +54,7 @@ public class GridReplicaPatchBuilderManagerImplTest {
 	@Mock
 	private PatchFileStore mockPatchFileStore;
 	@Mock
-	private ChangeHandler<UpdateMetadataChange> mockChangeHandler;
+	private IntendedChangeHandlers mockHandlers;
 	@Mock
 	private BufferedPatchPublisher mockBufferedPatchPublisher;
 
@@ -90,10 +90,8 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		clock = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(4L);
 		currentClock = List.of(new LogicalTimestamp().setReplicaId(5L).setSequenceNumber(6L));
 		patchSpan = 333L;
-		when(mockChangeHandler.getType()).thenReturn(IntendedChangeType.update_row_metadata);
-
 		manager = Mockito.spy(new GridReplicaPatchBuilderManagerImpl(mockGridDao, mockGridIndexDao, mockPatchPublisher,
-				mockPatchFileStore, List.of(mockChangeHandler)));
+				mockPatchFileStore, mockHandlers));
 
 		validationConnection = new GridConnectionInfo().setConnectionId(connectionId).setSessionId(sessionId)
 				.setReplicaId(replicaId).setSource(EventSource.VALIDATION);
@@ -178,7 +176,7 @@ public class GridReplicaPatchBuilderManagerImplTest {
 				validationConnection, expectedPatchId);
 		when(mockPatchFileStore.openChangeSet(changesKey)).thenReturn(changeSetReader());
 		IllegalArgumentException failure = new IllegalArgumentException("A single change needs too much");
-		doThrow(failure).when(manager).processChange(mockChangePatchBuilder, changes.get(0));
+		doThrow(failure).when(mockHandlers).handle(mockChangePatchBuilder, changes.get(0));
 
 		IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> {
 			// call under test
@@ -186,7 +184,8 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		});
 		assertEquals(failure, thrown);
 
-		verify(manager, never()).processChange(mockChangePatchBuilder, changes.get(1));
+		verify(mockHandlers, never()).handle(mockChangePatchBuilder, changes.get(1));
+		verify(mockChangePatchBuilder, never()).endChange();
 		verify(mockChangePatchBuilder, never()).finish();
 		verify(mockChangePatchBuilder).close();
 		verify(mockBufferedPatchPublisher).close();
@@ -232,16 +231,15 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		doReturn(mockChangePatchBuilder).when(manager).createChangePatchBuilder(mockBufferedPatchPublisher,
 				validationConnection, expectedPatchId);
 		when(mockPatchFileStore.openChangeSet(changesKey)).thenReturn(changeSetReader());
-		for (UpdateMetadataChange change : changes) {
-			Mockito.doNothing().when(manager).processChange(mockChangePatchBuilder, change);
-		}
 	}
 
 	void verifyRangeReservedBeforePublish(long expectedHighWater) throws IOException {
-		InOrder inOrder = inOrder(manager, mockChangePatchBuilder, mockGridDao, mockBufferedPatchPublisher,
+		InOrder inOrder = inOrder(mockHandlers, mockChangePatchBuilder, mockGridDao, mockBufferedPatchPublisher,
 				mockPatchFileStore);
-		inOrder.verify(manager).processChange(mockChangePatchBuilder, changes.get(0));
-		inOrder.verify(manager).processChange(mockChangePatchBuilder, changes.get(1));
+		inOrder.verify(mockHandlers).handle(mockChangePatchBuilder, changes.get(0));
+		inOrder.verify(mockChangePatchBuilder).endChange();
+		inOrder.verify(mockHandlers).handle(mockChangePatchBuilder, changes.get(1));
+		inOrder.verify(mockChangePatchBuilder).endChange();
 		inOrder.verify(mockChangePatchBuilder).finish();
 		inOrder.verify(mockGridDao).setReplicaSequenceHighWater(sessionId, replicaId, expectedHighWater);
 		inOrder.verify(mockBufferedPatchPublisher).publishAll(mockPatchPublisher);
@@ -330,20 +328,20 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		// call under test
 		manager.processChange(mockChangePatchBuilder, changes.get(0));
 
-		InOrder inOrder = inOrder(mockChangeHandler, mockChangePatchBuilder);
-		inOrder.verify(mockChangeHandler).handleChange(mockChangePatchBuilder, changes.get(0));
+		InOrder inOrder = inOrder(mockHandlers, mockChangePatchBuilder);
+		inOrder.verify(mockHandlers).handle(mockChangePatchBuilder, changes.get(0));
 		inOrder.verify(mockChangePatchBuilder).endChange();
 	}
 
 	@Test
-	public void testProcessChangeWithNoHandler() {
-		IntendedChange change = new DeleteArrayNodeChange(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L),
-				new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(3L));
-		String message = assertThrows(IllegalArgumentException.class, () -> {
+	public void testProcessChangeWithHandlerFailure() {
+		IllegalArgumentException failure = new IllegalArgumentException("No handler for: update_row_metadata");
+		doThrow(failure).when(mockHandlers).handle(mockChangePatchBuilder, changes.get(0));
+		IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> {
 			// call under test
-			manager.processChange(mockChangePatchBuilder, change);
-		}).getMessage();
-		assertEquals("No handler for: " + change.getType(), message);
+			manager.processChange(mockChangePatchBuilder, changes.get(0));
+		});
+		assertEquals(failure, thrown);
 		verifyNoInteractions(mockChangePatchBuilder);
 	}
 

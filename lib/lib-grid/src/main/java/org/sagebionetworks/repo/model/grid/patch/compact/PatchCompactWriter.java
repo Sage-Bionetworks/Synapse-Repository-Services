@@ -26,6 +26,11 @@ public class PatchCompactWriter implements Closeable {
 	 */
 	public static final int OPERATION_OVERHEAD_BYTES = 1;
 
+	/**
+	 * The bytes {@link #close()} adds: the end of the patch array.
+	 */
+	private static final int CLOSE_BYTES = 1;
+
 	private final OutputStream out;
 	private long sizeBytes;
 
@@ -62,7 +67,7 @@ public class PatchCompactWriter implements Closeable {
 	 * @return
 	 */
 	public long getSizeBytes() {
-		return sizeBytes + 1;
+		return sizeBytes + CLOSE_BYTES;
 	}
 
 	/**
