@@ -74,6 +74,10 @@ import au.com.bytecode.opencsv.CSVReader;
  * content occurs. A keyless row in the latest revision is offered to the grid
  * only when the baseline does not account for it, so a keyless row the grid
  * already holds is not duplicated and one the user deleted stays deleted.
+ * <p>
+ * Columns follow the same rule as rows: a source column absent from the grid is
+ * treated as a user deletion when it is in the baseline and its values have not
+ * changed since (see {@link #isColumnDeletedByUser(String)}).
  */
 @Component
 @Scope("prototype")
@@ -95,6 +99,10 @@ public class RecordSetSourceHandler implements SourceHandler {
 	private Set<String> requiredColumnNames;
 	private Set<String> jsonSchemaColumnNames;
 	private Map<String, Translator> translators;
+	// The source columns a user deletion can apply to (all but JSON Schema
+	// properties, which the source always imports), each mapped to the value a blank
+	// cell in it translates to.
+	private Map<String, ConValue> blankValueByDeletableColumn;
 	private CsvTableDescriptor csvDescriptor;
 	private List<DiskPointer> diskPointers;
 	private File tempFile;
@@ -102,7 +110,7 @@ public class RecordSetSourceHandler implements SourceHandler {
 	// detect rows changed between the synced baseline and the latest revision.
 	private Map<String, byte[]> latestHashByKey;
 	private Map<String, byte[]> baselineHashByKey;
-	private boolean syncedToLatest;
+	private Set<String> columnsDeletedByUser;
 	private Long sourceVersion;
 	private SessionSchema sessionSchema;
 	private RecordSet recordSet;
@@ -149,8 +157,6 @@ public class RecordSetSourceHandler implements SourceHandler {
 		// keyless rows the grid already holds are imported again, since only a readable
 		// baseline shows which keyless rows the grid was already offered.
 		Optional<RecordSet> baseline = findBaselineRevision(recordSet.getId(), session.getSourceEntityVersionNumber());
-		this.syncedToLatest = isSyncedToLatest(baseline.isPresent(), session.getSourceEntityVersionNumber(),
-				sourceVersion);
 
 		FileHandle latestFileHandle = fileHandleManager.getRawFileHandleUnchecked(recordSet.getDataFileHandleId());
 
@@ -162,6 +168,10 @@ public class RecordSetSourceHandler implements SourceHandler {
 		this.jsonSchemaColumnNames = new HashSet<>(reconciled.getJsonSchemaColumnNames());
 		this.translators = schema.stream().collect(Collectors.toMap(ColumnModel::getName,
 				cm -> ColumnTypeToConType.lookUpType(cm.getColumnType()).getTranslator()));
+		this.blankValueByDeletableColumn = schema.stream().map(ColumnModel::getName)
+				.filter(name -> !jsonSchemaColumnNames.contains(name))
+				.collect(Collectors.toMap(name -> name,
+						name -> translators.get(name).translateLeniently("", requiredColumnNames.contains(name))));
 
 		/*
 		 * Stream the latest revision CSV to a disk-based index, keyed by upsertKey.
@@ -179,30 +189,49 @@ public class RecordSetSourceHandler implements SourceHandler {
 		this.diskPointers = new ArrayList<>();
 		this.latestHashByKey = new HashMap<>();
 		Set<String> keylessRowKeys = new HashSet<>();
+		ColumnValueDigests latestColumns;
 		try (CSVReader reader = csvFileHandleProvider.getCsvReader(latestFileHandle, csvDescriptor);
 				RowSourceItemWriter writer = new RowSourceItemWriter(fileProvider.createFileOutputStream(tempFile))) {
 			Map<String, Integer> headerIndex = readHeader(reader);
+			latestColumns = new ColumnValueDigests(headerIndex.keySet(), blankValueByDeletableColumn);
 			String[] row;
 			while ((row = reader.readNext()) != null) {
 				RowSourceItem synchRow = createSynchRow(row, headerIndex);
 				if (!hasCompleteUpsertKey(synchRow.getData())) {
-					if (syncedToLatest) {
-						continue;
-					}
 					keylessRowKeys.add(synchRow.getKey());
+					latestColumns.addRow(null, synchRow.getData());
 				} else {
 					// Record the hash of the first complete-key occurrence for change detection
 					// (putIfAbsent ensures duplicates do not overwrite the first occurrence's hash,
 					// which is the row matched during Phase 1 of the sync).
 					latestHashByKey.putIfAbsent(synchRow.getKey(), synchRow.getHash());
+					latestColumns.addRow(synchRow.getKey(), synchRow.getData());
 				}
 				diskPointers.add(writer.nextRow(synchRow));
 			}
 		}
 
-		SyncedBaseline synced = baseline.isPresent() ? loadBaseline(baseline.get()) : new SyncedBaseline();
+		SyncedBaseline synced = baseline.isPresent() ? loadBaseline(baseline.get(), latestHashByKey.keySet())
+				: SyncedBaseline.unreadable();
 		this.baselineHashByKey = synced.hashByKey;
 		removeKeylessRowsInBaseline(keylessRowKeys, synced);
+		this.columnsDeletedByUser = columnsDeletedByUser(blankValueByDeletableColumn.keySet(), synced.columns,
+				latestColumns);
+	}
+
+	/**
+	 * @param deletableColumnNames the source columns a user deletion can apply to
+	 * @param baseline             the columns of the synced baseline
+	 * @param latest               the columns of the latest revision
+	 * @return the deletable columns whose absence from the grid is a user deletion:
+	 *         those in the baseline that hold the same values in both revisions
+	 */
+	static Set<String> columnsDeletedByUser(Set<String> deletableColumnNames, ColumnValueDigests baseline,
+			ColumnValueDigests latest) {
+		return deletableColumnNames.stream()
+				.filter(baseline::hasColumn)
+				.filter(name -> baseline.hasSameValues(latest, name))
+				.collect(Collectors.toUnmodifiableSet());
 	}
 
 	/**
@@ -232,27 +261,6 @@ public class RecordSetSourceHandler implements SourceHandler {
 	void removeKeylessRowsInBaseline(Set<String> keylessRowKeys, SyncedBaseline baseline) {
 		diskPointers.removeIf(
 				pointer -> keylessRowKeys.contains(pointer.getKey()) && baseline.consumeKeylessRow(pointer.getHash()));
-	}
-
-	/**
-	 * @return true when the latest source revision is newer than the grid's synced
-	 *         baseline (or there is no baseline yet, i.e. the first sync)
-	 */
-	static boolean isNewerThanBaseline(Long baselineVersion, Long latestVersion) {
-		if (baselineVersion == null || latestVersion == null) {
-			return true;
-		}
-		return latestVersion > baselineVersion;
-	}
-
-	/**
-	 * @param baselineReadable whether the revision the grid synchronized to can
-	 *                         still be read
-	 * @return true when the grid already reflects the latest source revision: its
-	 *         baseline can still be read and is that revision
-	 */
-	static boolean isSyncedToLatest(boolean baselineReadable, Long baselineVersion, Long latestVersion) {
-		return baselineReadable && !isNewerThanBaseline(baselineVersion, latestVersion);
 	}
 
 	/**
@@ -318,27 +326,41 @@ public class RecordSetSourceHandler implements SourceHandler {
 	 * Load the synced baseline revision: the full-row content hash of each
 	 * complete-key row, keyed by the row's upsertKey (computed with the current key
 	 * columns and translators, so keys and hashes are comparable to the latest
-	 * revision), and the number of occurrences of each keyless row's content. When
-	 * the baseline contains duplicate keys, only the first occurrence's hash is
-	 * stored, consistent with how the latest revision is tracked.
+	 * revision), the number of occurrences of each keyless row's content, and the
+	 * values of each deletable column. When the baseline contains duplicate keys,
+	 * only the first occurrence's hash is stored, consistent with how the latest
+	 * revision is tracked.
+	 *
+	 * @param latestRowKeys the {@code upsertKey}s of the latest revision's
+	 *                      complete-key rows; only the baseline rows with one of
+	 *                      these keys count toward the column values
 	 */
-	SyncedBaseline loadBaseline(RecordSet baseline) throws IOException {
-		SyncedBaseline synced = new SyncedBaseline();
+	SyncedBaseline loadBaseline(RecordSet baseline, Set<String> latestRowKeys) throws IOException {
 		FileHandle baselineFileHandle = fileHandleManager.getRawFileHandleUnchecked(baseline.getDataFileHandleId());
 		CsvTableDescriptor baselineDescriptor = RecordSetCsvDescriptors.orDefault(baseline);
 		try (CSVReader reader = csvFileHandleProvider.getCsvReader(baselineFileHandle, baselineDescriptor)) {
 			Map<String, Integer> headerIndex = readHeader(reader);
+			SyncedBaseline synced = new SyncedBaseline(
+					new ColumnValueDigests(headerIndex.keySet(), blankValueByDeletableColumn));
 			String[] row;
 			while ((row = reader.readNext()) != null) {
 				RowSourceItem baselineRow = createSynchRow(row, headerIndex);
 				if (hasCompleteUpsertKey(baselineRow.getData())) {
 					synced.hashByKey.putIfAbsent(baselineRow.getKey(), baselineRow.getHash());
+					// A row removed from the source since the baseline holds no data the grid
+					// has not seen, so it does not count as a change to any column.
+					if (latestRowKeys.contains(baselineRow.getKey())) {
+						synced.columns.addRow(baselineRow.getKey(), baselineRow.getData());
+					}
 				} else {
 					synced.addKeylessRow(baselineRow.getHash());
+					// Without a key, a keyless row removed since the baseline cannot be told
+					// apart from one that was edited, so it counts as a change.
+					synced.columns.addRow(null, baselineRow.getData());
 				}
 			}
+			return synced;
 		}
-		return synced;
 	}
 
 	/**
@@ -350,6 +372,19 @@ public class RecordSetSourceHandler implements SourceHandler {
 		private final Map<String, byte[]> hashByKey = new HashMap<>();
 		// Keyed by the hex of the content hash; a keyless row has no other identity.
 		private final Map<String, Integer> keylessRowCounts = new HashMap<>();
+		private final ColumnValueDigests columns;
+
+		SyncedBaseline(ColumnValueDigests columns) {
+			this.columns = columns;
+		}
+
+		/**
+		 * @return a baseline with no rows and no columns, for a baseline that cannot be
+		 *         read
+		 */
+		static SyncedBaseline unreadable() {
+			return new SyncedBaseline(new ColumnValueDigests(Set.of(), Map.of()));
+		}
 
 		void addKeylessRow(byte[] contentHash) {
 			keylessRowCounts.merge(HexFormat.of().formatHex(contentHash), 1, Integer::sum);
@@ -468,7 +503,7 @@ public class RecordSetSourceHandler implements SourceHandler {
 		return true;
 	}
 
-	private static boolean isNullValue(ConValue value) {
+	static boolean isNullValue(ConValue value) {
 		return value == null || value.getValue() == null
 				|| ConType.NULL.equals(value.getType())
 				|| ConType.UNDEFINED.equals(value.getType());
@@ -510,20 +545,20 @@ public class RecordSetSourceHandler implements SourceHandler {
 
 	/**
 	 * A source column absent from the grid is treated as a user deletion when the
-	 * grid is fully synced to the latest source version (a readable
-	 * {@code baseline == latest}) and the column is not a JSON Schema property.
-	 * This prevents the engine from silently re-importing a column the user
-	 * intentionally removed. JSON Schema properties are always imported (new schema
-	 * properties are always added). When the source is newer than the baseline,
-	 * deletion-honoring is disabled so the user can first pull the latest data,
-	 * transform it, and re-delete columns before a subsequent PULL_PUSH. It is also
-	 * disabled when the baseline cannot be read, since the grid may then lack
-	 * columns the latest revision restored (e.g. after the synced revision was
-	 * deleted, making an older one the latest).
+	 * synced baseline can be read, the column is in the baseline, and the column
+	 * has no data the grid has not seen: each row the latest revision shares with
+	 * the baseline holds the same value in it, and no row added since has a value
+	 * in it. A cell has no value when it is empty or holds what an empty cell
+	 * translates to, such as false for a BOOLEAN column. A keyless row has no
+	 * identity, so one removed since the baseline also counts as new data. This
+	 * keeps the engine from re-importing a column the user removed, even after a
+	 * newer revision that leaves the column unchanged, while a column with new data
+	 * is imported so the user sees that data. JSON Schema properties are always
+	 * imported.
 	 */
 	@Override
 	public boolean isColumnDeletedByUser(String columnName) {
-		return syncedToLatest && !jsonSchemaColumnNames.contains(columnName);
+		return columnsDeletedByUser.contains(columnName);
 	}
 
 	@Override

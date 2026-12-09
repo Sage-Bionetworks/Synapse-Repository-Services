@@ -36,9 +36,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 /**
  * Shared polling and CRDT-patch helpers for grid synchronization integration
  * tests. Wraps a grid session's internal replica view
- * ({@link GridReplicaViewManager}) to wait for expected row state, and drives
- * user-attributed cell edits and row deletions over the grid's websocket
- * protocol so tests can simulate in-grid user changes.
+ * ({@link GridReplicaViewManager}) to wait for expected row and column state,
+ * and drives user-attributed cell edits and row and column deletions over the
+ * grid's websocket protocol so tests can simulate in-grid user changes.
  * <p>
  * Spring-managed (registered as a bean in {@code test-context.xml}); autowire
  * this into an integration test rather than constructing it directly.
@@ -182,6 +182,42 @@ public class GridIntegrationTestUtils {
 	}
 
 	/**
+	 * Delete columns from the grid over a websocket connection, so the deletion is
+	 * attributed to the given user replica.
+	 */
+	public void deleteColumnsAsUser(UserInfo admin, String sessionId, Long internalReplicaId, Long userReplicaId,
+			List<String> columnNames) throws Exception {
+		GridHeader header = gridViewManager.readHeader(sessionId, internalReplicaId).get();
+		List<Timespan> columnNodes = columnNames.stream().map(name -> columnByName(header, name))
+				.map(column -> new Timespan(column.getColumnOrderNodeIdAsLogical(), 1L)).collect(Collectors.toList());
+
+		Patch patch = new Patch()
+				.setPatchId(new LogicalTimestamp().setReplicaId(userReplicaId).setSequenceNumber(101L));
+		patch.addNewOperation(
+				Operations.delete().setNodeId(header.getColumnOrderArrId()).setTimespans(columnNodes));
+
+		sendUserPatch(admin, sessionId, userReplicaId, patch);
+	}
+
+	/**
+	 * Wait until the internal replica's columns are exactly
+	 * {@code expectedColumnNames}, in any order.
+	 */
+	public void waitForColumnNames(String sessionId, Long replicaId, List<String> expectedColumnNames)
+			throws Exception {
+		List<String> expected = expectedColumnNames.stream().sorted().collect(Collectors.toList());
+		TimeUtils.waitFor(MAX_WAIT_MS, POLL_INTERVAL_MS, () -> {
+			Optional<GridHeader> header = gridViewManager.readHeader(sessionId, replicaId);
+			if (header.isEmpty()) {
+				return Pair.create(false, null);
+			}
+			List<String> actual = header.get().getOrderedColumns().stream().map(Column::getName).sorted()
+					.collect(Collectors.toList());
+			return Pair.create(expected.equals(actual), null);
+		});
+	}
+
+	/**
 	 * Send a patch over a new websocket connection for the given user replica and
 	 * wait for the hub to acknowledge it.
 	 */
@@ -301,8 +337,12 @@ public class GridIntegrationTestUtils {
 	}
 
 	private int columnVectorIndex(GridHeader header, String columnName) {
+		return columnByName(header, columnName).getVectorIndex();
+	}
+
+	private Column columnByName(GridHeader header, String columnName) {
 		return header.getOrderedColumns().stream().filter(c -> columnName.equals(c.getName())).findFirst()
-				.map(Column::getVectorIndex).orElseThrow(() -> new IllegalStateException("No column: " + columnName));
+				.orElseThrow(() -> new IllegalStateException("No column: " + columnName));
 	}
 
 	private int columnPosition(GridHeader header, String columnName) {
