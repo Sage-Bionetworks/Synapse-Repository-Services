@@ -16,8 +16,8 @@ public class PatchUtils {
 
 	/**
 	 * The largest patch, as compact JSON in UTF-8, that the hub accepts from any
-	 * writer. Server-side writers fill each patch up to this size, and a single row
-	 * larger than this fails the write. It is also the most patch data that one
+	 * writer. Server-side writers fill each patch up to this size, splitting a row
+	 * across patches only when the row alone is larger. It is also the most patch data that one
 	 * 'patch-urls' reply may reference.
 	 */
 	public static final long MAX_PATCH_BYTES = 64L * 1024 * 1024;

@@ -165,17 +165,41 @@ public class ChangePatchBuilderTest {
 	}
 
 	@Test
-	public void testEndChangeWithSingleChangeTooBig() throws IOException {
+	public void testEndChangeWithChangeLargerThanPatch() throws IOException {
+		capturePublishedPatches();
+		// a 30 byte patch holds two of these constants
 		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 30L)) {
-			builder.addOperationBuilder(constant("d".repeat(20)));
-			String message = assertThrows(IllegalArgumentException.class, () -> {
-				// call under test
-				builder.endChange();
-			}).getMessage();
-			assertEquals("A single change makes a patch of 38 bytes, more than the 30 bytes a patch may hold.",
-					message);
+			for (String value : List.of("aa", "bb", "cc", "dd", "ee")) {
+				builder.addOperationBuilder(constant(value));
+			}
+			// call under test
+			builder.endChange();
+			builder.addOperationBuilder(constant("ff"));
+			// call under test
+			builder.endChange();
+			builder.finish();
 		}
-		verify(mockPatchPublisher, never()).publishPatch(any(), any(), anyLong());
+		// the large change is split between its operations; the next change still fills the last patch
+		assertEquals(List.of(new PublishedPatch(con, "[[[3,100]],[0,\"aa\"],[0,\"bb\"]]", 2L),
+				new PublishedPatch(con, "[[[3,102]],[0,\"cc\"],[0,\"dd\"]]", 2L),
+				new PublishedPatch(con, "[[[3,104]],[0,\"ee\"],[0,\"ff\"]]", 2L)), published);
+	}
+
+	@Test
+	public void testEndChangeWithOperationLargerThanPatch() throws IOException {
+		capturePublishedPatches();
+		String large = "d".repeat(20);
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 30L)) {
+			builder.addOperationBuilder(constant(large));
+			// call under test
+			builder.endChange();
+			builder.addOperationBuilder(constant("aa"));
+			builder.endChange();
+			builder.finish();
+		}
+		// an operation is never split, so it gets a patch of its own even over the limit
+		assertEquals(List.of(new PublishedPatch(con, "[[[3,100]],[0,\"" + large + "\"]]", 1L),
+				new PublishedPatch(con, "[[[3,101]],[0,\"aa\"]]", 1L)), published);
 	}
 
 	@Test

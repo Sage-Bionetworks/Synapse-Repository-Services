@@ -10,14 +10,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,7 +53,7 @@ public class IntendedChangePublisherTest {
 		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		// exactly fits two changes
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock,
-				mockPatchBuilderPublisher, 1000, LINE_BYTES * 2)) {
+				mockPatchBuilderPublisher, LINE_BYTES * 2)) {
 			// call under test
 			changes.subList(0, 2).forEach(publisher::publish);
 			verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any(), any(), any());
@@ -69,7 +65,7 @@ public class IntendedChangePublisherTest {
 	public void testPublishWithMultipleChangeSets() throws Exception {
 		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock,
-				mockPatchBuilderPublisher, 1000, LINE_BYTES * 3 - 1)) {
+				mockPatchBuilderPublisher, LINE_BYTES * 3 - 1)) {
 			// call under test
 			changes.forEach(publisher::publish);
 		}
@@ -91,65 +87,16 @@ public class IntendedChangePublisherTest {
 	}
 
 	@Test
-	public void testPublishWithPatchAtLimit() throws Exception {
-		when(mockPatchBuilderPublisher.getPatchBytes(changes.get(0))).thenReturn(500L);
+	public void testPublishWithChangeLargerThanChangeSet() throws Exception {
 		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock,
-				mockPatchBuilderPublisher, 500L, 1000)) {
+				mockPatchBuilderPublisher, LINE_BYTES - 1)) {
 			// call under test
-			publisher.publish(changes.get(0));
+			changes.subList(0, 2).forEach(publisher::publish);
 		}
-		assertEquals(List.of(new ChangeSet(connInfo, maxClock, changes.subList(0, 1))), capture.getChangeSets());
-	}
-
-	@Test
-	public void testPublishWithPatchTooBig() throws Exception {
-		// the first change fits exactly; the second is one byte over
-		when(mockPatchBuilderPublisher.getPatchBytes(changes.get(0))).thenReturn(500L);
-		when(mockPatchBuilderPublisher.getPatchBytes(changes.get(1))).thenReturn(501L);
-		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
-		try (IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock,
-				mockPatchBuilderPublisher, 500L, 1000)) {
-			publisher.publish(changes.get(0));
-			String message = assertThrows(IllegalArgumentException.class, () -> {
-				// call under test
-				publisher.publish(changes.get(1));
-			}).getMessage();
-			assertEquals("A single change needs a patch of 501 bytes, more than the 500 bytes a patch may hold.",
-					message);
-			verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any(), any(), any());
-		}
-		// the rejected change is not added to the change set
-		assertEquals(List.of(new ChangeSet(connInfo, maxClock, changes.subList(0, 1))), capture.getChangeSets());
-	}
-
-	@Test
-	public void testPublishWithSmallLineButPatchTooBig() throws Exception {
-		// the line is only 16 bytes, far under both limits, but its patch is not
-		when(mockPatchBuilderPublisher.getPatchBytes(changes.get(0))).thenReturn(1001L);
-		Set<Path> before = listTempChangeSetFiles();
-		IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock, mockPatchBuilderPublisher,
-				1000L, 1000L);
-		String message = assertThrows(IllegalArgumentException.class, () -> {
-			// call under test
-			publisher.publish(changes.get(0));
-		}).getMessage();
-		assertEquals("A single change needs a patch of 1001 bytes, more than the 1000 bytes a patch may hold.",
-				message);
-		publisher.close();
-		verify(mockPatchBuilderPublisher, never()).sendChangesToPatchBuilder(any(), any(), any());
-		Set<Path> created = listTempChangeSetFiles();
-		created.removeAll(before);
-		assertEquals(Set.of(), created);
-	}
-
-	static Set<Path> listTempChangeSetFiles() throws IOException {
-		try (Stream<Path> files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
-			return files.filter(p -> {
-				String name = p.getFileName().toString();
-				return name.startsWith("grid-change-set") && name.endsWith(".jsonl");
-			}).collect(Collectors.toSet());
-		}
+		// each change is larger than a change set may be, so each is sent on its own
+		assertEquals(List.of(new ChangeSet(connInfo, maxClock, changes.subList(0, 1)),
+				new ChangeSet(connInfo, maxClock, changes.subList(1, 2))), capture.getChangeSets());
 	}
 
 	@Test

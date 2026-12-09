@@ -175,7 +175,7 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		doReturn(mockChangePatchBuilder).when(manager).createChangePatchBuilder(mockBufferedPatchPublisher,
 				validationConnection, expectedPatchId);
 		when(mockPatchFileStore.openChangeSet(changesKey)).thenReturn(changeSetReader());
-		IllegalArgumentException failure = new IllegalArgumentException("A single change needs too much");
+		IllegalArgumentException failure = new IllegalArgumentException("handler failed");
 		doThrow(failure).when(mockHandlers).handle(mockChangePatchBuilder, changes.get(0));
 
 		IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> {

@@ -19,10 +19,10 @@ import org.sagebionetworks.repo.model.grid.patch.operation.builder.OperationBuil
 import org.sagebionetworks.util.ValidateArgument;
 
 /**
- * Builds patches from changes, writing each patch to a temporary file. The
- * operations of one change are kept together: a patch is only ever cut between
- * changes, and a patch is only cut when the next change would make it larger
- * than the limit.
+ * Builds patches from changes, writing each patch to a temporary file. A patch
+ * is cut only when the next change would make it larger than the limit, and
+ * then between changes, so a change's operations stay in one patch. Only a
+ * change too large for a patch of its own is split between its operations.
  * <p>
  * Call {@link #endChange()} after the operations of each change, then
  * {@link #finish()} to publish the last patch. {@link #close()} deletes a patch
@@ -40,8 +40,11 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 	private Path patchFile;
 	private PatchCompactWriter patchWriter;
 
-	// The serialized operations of the current change, not yet written to a patch.
-	private final List<byte[]> changeOperations = new ArrayList<>();
+	private record ChangeOperation(byte[] serialized, long span) {
+	}
+
+	// The operations of the current change, not yet written to a patch.
+	private final List<ChangeOperation> changeOperations = new ArrayList<>();
 	private long changeSpan;
 	private long changeBytes;
 
@@ -63,7 +66,7 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 		Operation operation = builder.build(LogicalTimestamp.newIncrement(patchId, patchSpan + changeSpan));
 		byte[] serialized = PatchCompactSerializable.serializeOperation(operation).toString()
 				.getBytes(StandardCharsets.UTF_8);
-		changeOperations.add(serialized);
+		changeOperations.add(new ChangeOperation(serialized, operation.getSpan()));
 		changeSpan += operation.getSpan();
 		changeBytes += serialized.length + PatchCompactWriter.OPERATION_OVERHEAD_BYTES;
 		return operation.getOperationId();
@@ -72,9 +75,6 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 	/**
 	 * Write the operations added since the last call to a patch, starting a new
 	 * patch first if they do not fit in the current one.
-	 * 
-	 * @throws IllegalArgumentException if the operations do not fit in an empty
-	 *                                  patch
 	 */
 	public void endChange() {
 		if (changeOperations.isEmpty()) {
@@ -86,23 +86,40 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 			}
 			if (patchWriter == null) {
 				startPatch();
-				long patchBytes = patchWriter.getSizeBytes() + changeBytes;
-				if (patchBytes > maxBytesPerPatch) {
-					throw new IllegalArgumentException(String.format(
-							"A single change makes a patch of %d bytes, more than the %d bytes a patch may hold.",
-							patchBytes, maxBytesPerPatch));
-				}
 			}
-			for (byte[] operation : changeOperations) {
-				patchWriter.writeOperation(operation);
+			if (patchWriter.getSizeBytes() + changeBytes <= maxBytesPerPatch) {
+				writeChange();
+			} else {
+				splitChange();
 			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
-		patchSpan += changeSpan;
 		changeOperations.clear();
 		changeSpan = 0;
 		changeBytes = 0;
+	}
+
+	private void writeChange() throws IOException {
+		for (ChangeOperation operation : changeOperations) {
+			patchWriter.writeOperation(operation.serialized());
+		}
+		patchSpan += changeSpan;
+	}
+
+	/**
+	 * Spread a change too large for one patch over as many patches as it needs.
+	 */
+	private void splitChange() throws IOException {
+		for (ChangeOperation operation : changeOperations) {
+			long operationBytes = operation.serialized().length + PatchCompactWriter.OPERATION_OVERHEAD_BYTES;
+			if (patchSpan > 0 && patchWriter.getSizeBytes() + operationBytes > maxBytesPerPatch) {
+				publishPatch();
+				startPatch();
+			}
+			patchWriter.writeOperation(operation.serialized());
+			patchSpan += operation.span();
+		}
 	}
 
 	/**

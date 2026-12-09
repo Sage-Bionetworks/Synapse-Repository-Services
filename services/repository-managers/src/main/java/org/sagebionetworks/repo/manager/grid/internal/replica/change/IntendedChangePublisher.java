@@ -24,7 +24,6 @@ public class IntendedChangePublisher implements AutoCloseable {
 	private final GridConnectionInfo connInfo;
 	private final Long maxClockSeq;
 	private final PatchBuilderPublisher publisher;
-	private final long maxPatchBytes;
 	private final long maxChangeSetBytes;
 
 	private Path changeSetFile;
@@ -32,24 +31,21 @@ public class IntendedChangePublisher implements AutoCloseable {
 	private long changeSetBytes;
 
 	/**
-	 * A single change that does not fit in a patch of
-	 * {@link PatchUtils#MAX_PATCH_BYTES} is rejected, and change sets are cut at
-	 * {@link PatchUtils#MAX_CHANGE_SET_BYTES}.
+	 * Change sets are cut at {@link PatchUtils#MAX_CHANGE_SET_BYTES}.
 	 * 
 	 * @param connInfo    the connection of the replica that makes the changes
 	 * @param maxClockSeq the maximum clock sequence the writer has observed
 	 * @param publisher
 	 */
 	public IntendedChangePublisher(GridConnectionInfo connInfo, Long maxClockSeq, PatchBuilderPublisher publisher) {
-		this(connInfo, maxClockSeq, publisher, PatchUtils.MAX_PATCH_BYTES, PatchUtils.MAX_CHANGE_SET_BYTES);
+		this(connInfo, maxClockSeq, publisher, PatchUtils.MAX_CHANGE_SET_BYTES);
 	}
 
 	IntendedChangePublisher(GridConnectionInfo connInfo, Long maxClockSeq, PatchBuilderPublisher publisher,
-			long maxPatchBytes, long maxChangeSetBytes) {
+			long maxChangeSetBytes) {
 		this.connInfo = connInfo;
 		this.maxClockSeq = maxClockSeq;
 		this.publisher = publisher;
-		this.maxPatchBytes = maxPatchBytes;
 		this.maxChangeSetBytes = maxChangeSetBytes;
 	}
 
@@ -57,17 +53,8 @@ public class IntendedChangePublisher implements AutoCloseable {
 	 * Add a change to the current change set.
 	 * 
 	 * @param change
-	 * @throws IllegalArgumentException if the change alone does not fit in a
-	 *                                  patch
 	 */
 	public void publish(IntendedChange change) {
-		// A change is one row, and a row is never split across patches, so a row too large for a patch fails here.
-		long patchBytes = publisher.getPatchBytes(change);
-		if (patchBytes > maxPatchBytes) {
-			throw new IllegalArgumentException(String.format(
-					"A single change needs a patch of %d bytes, more than the %d bytes a patch may hold.", patchBytes,
-					maxPatchBytes));
-		}
 		byte[] line = IntendedChangeSerializable.serialize(change).getBytes(StandardCharsets.UTF_8);
 		long lineBytes = line.length + LINE_END_BYTES;
 		try {
