@@ -102,7 +102,6 @@ import com.amazonaws.services.s3.model.GeneratePresignedUrlRequest;
 
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.http.ContentStreamProvider;
 import software.amazon.awssdk.services.apigatewaymanagementapi.ApiGatewayManagementApiAsyncClient;
 import software.amazon.awssdk.services.apigatewaymanagementapi.model.DeleteConnectionRequest;
 import software.amazon.awssdk.services.apigatewaymanagementapi.model.GoneException;
@@ -481,15 +480,10 @@ public class GridManagerImpl implements GridManager {
 		ValidateArgument.required(sessionId, "sessionId");
 		ValidateArgument.required(patchId, "patchId");
 		ValidateArgument.required(body, "body");
-		byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
-		ValidateArgument.requirement(bodyBytes.length <= PatchUtils.MAX_PATCH_BYTES,
-				String.format("A patch must be at most %d bytes, but patch %s is %d bytes.", PatchUtils.MAX_PATCH_BYTES,
-						patchId.toCompact(), bodyBytes.length));
 		String s3Key = String.format("%s.json", UUID.randomUUID().toString());
-		// RequestBody.fromBytes would copy the body again; bodyBytes is not changed after this, so it is wrapped as is.
+		byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
 		s3Client.putObject(PutObjectRequest.builder().bucket(gridPatchBucket).key(s3Key).build(),
-				RequestBody.fromContentProvider(ContentStreamProvider.fromByteArrayUnsafe(bodyBytes), bodyBytes.length,
-						"application/octet-stream"));
+				RequestBody.fromBytes(bodyBytes));
 		boolean isNew = gridDao.savePatch(sessionId, patchId, s3Key, bodyBytes.length);
 		if (isNew) {
 			transactionalMessenger.sendMessageAfterCommit(

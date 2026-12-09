@@ -2281,51 +2281,6 @@ public class GridManagerUnitTest {
 	}
 
 	@Test
-	public void testSavePatchWithBodyExceeding64MiB() {
-		String tooLarge = "a".repeat((int)PatchUtils.MAX_PATCH_BYTES + 1);
-
-		String message = assertThrows(IllegalArgumentException.class, () -> {
-			// call under test
-			gridManager.savePatch(gridSessionId, patchId, tooLarge);
-		}).getMessage();
-
-		assertTrue(message.contains("A patch must be at most " + PatchUtils.MAX_PATCH_BYTES + " bytes"));
-		verify(mockS3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
-	}
-
-	@Test
-	public void testSavePatchWithBodyExactly64MiB() {
-		String exactly64MiB = "a".repeat((int)PatchUtils.MAX_PATCH_BYTES);
-		when(mockS3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenReturn(null);
-		when(mockGridDao.savePatch(any(), any(), any(), anyLong())).thenReturn(true);
-
-		// call under test
-		boolean result = gridManager.savePatch(gridSessionId, patchId, exactly64MiB);
-
-		assertTrue(result);
-		verify(mockS3Client).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-		verify(mockGridDao).savePatch(eq(gridSessionId), eq(patchId), any(), eq((long)PatchUtils.MAX_PATCH_BYTES));
-	}
-
-	@Test
-	public void testSavePatchWithNonAsciiExceedingByteLimit() {
-		// String with chars that fit in char count but exceed byte count in UTF-8
-		// 'é' is 2 bytes in UTF-8
-		int charCount = (int)(PatchUtils.MAX_PATCH_BYTES / 2);
-		String nonAscii = "é".repeat(charCount + 1); // This will be more than 64 MiB in bytes
-
-		String message = assertThrows(IllegalArgumentException.class, () -> {
-			// call under test
-			gridManager.savePatch(gridSessionId, patchId, nonAscii);
-		}).getMessage();
-
-		assertTrue(message.contains("A patch must be at most " + PatchUtils.MAX_PATCH_BYTES + " bytes"));
-		verify(mockS3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
-	}
-
-	@Test
 	public void testSavePatchWithNullSessionId() {
 		gridSessionId = null;
 
