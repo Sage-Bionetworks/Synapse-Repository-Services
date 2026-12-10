@@ -15,9 +15,8 @@ public class PatchUtils {
 	public static final int INLINE_PATCH_MAX_BYTES = 30_720;
 
 	/**
-	 * The largest patch, as compact JSON in UTF-8, that the hub accepts from any
-	 * writer. It is also the most patch data that one 'patch-urls' reply may
-	 * reference.
+	 * The most patch data, as compact JSON in UTF-8, that one 'patch-urls' reply
+	 * may reference.
 	 */
 	public static final long MAX_PATCH_BYTES = 64L * 1024 * 1024;
 	

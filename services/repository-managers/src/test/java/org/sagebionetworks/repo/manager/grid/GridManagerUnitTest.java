@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -108,6 +109,7 @@ import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
 import org.sagebionetworks.repo.model.table.Query;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.Clock;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 import org.springframework.transaction.support.TransactionSynchronization;
 
@@ -128,6 +130,8 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 @ExtendWith(MockitoExtension.class)
 public class GridManagerUnitTest {
+
+	private static final long NOW = 1_700_000_000_000L;
 
 	@Mock
 	private GridDao mockGridDao;
@@ -240,6 +244,9 @@ public class GridManagerUnitTest {
 	@Mock
 	private GridReplicaSnapshotManager mockSnapshotManager;
 
+	@Mock
+	private Clock mockClock;
+
 	@Captor
 	private ArgumentCaptor<TransactionSynchronization> synchronizationCaptor;
 
@@ -265,7 +272,7 @@ public class GridManagerUnitTest {
 			mockS3Client, mockSynapseS3Client, List.of(mockCreateGridHandler),
 			mockGridAuthManager, mockUserManager, mockApiGatewayClient, mockSnapshotStore,
 			mockTransactionalMessenger, mockGridReplicaViewManager, mockPatchBuilderPublisher, mockSetValueProcessorFactory,
-			mockGridReplicaConnectionManager, mockTransactionSynchronizationProxy, mockSnapshotManager
+			mockGridReplicaConnectionManager, mockTransactionSynchronizationProxy, mockSnapshotManager, mockClock
 		);
 		
 		gridManager = Mockito.spy(gridManager);
@@ -278,7 +285,7 @@ public class GridManagerUnitTest {
 		gridSessions = List.of(gridSession);
 		recordSet = new RecordSet().setId("987");
 
-		Timestamp expires = new Timestamp(System.currentTimeMillis() + 1001L);
+		Timestamp expires = new Timestamp(NOW + 1001L);
 		patchInfo = new PatchInfo().setPatchId(patchId).setS3Key("akey").setExpiresOn(expires);
 	}
 
@@ -1099,7 +1106,8 @@ public class GridManagerUnitTest {
 
 	@Test
 	public void testGetPatchBodyWithExpired() {
-		Timestamp expires = new Timestamp(System.currentTimeMillis() - 1001L);
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
+		Timestamp expires = new Timestamp(NOW - 1L);
 		PatchInfo expiredPatchInfo = new PatchInfo().setPatchId(patchId).setS3Key("akey").setExpiresOn(expires);
 
 		String message = assertThrows(NotFoundException.class, () -> {
@@ -1528,7 +1536,7 @@ public class GridManagerUnitTest {
 		// A single patch is available with known size
 		LogicalTimestamp patchTs = new LogicalTimestamp().setReplicaId(44L).setSequenceNumber(90L);
 		PatchInfo patchInfo = new PatchInfo().setSessionId(gridSessionId).setPatchId(patchTs)
-				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, Collections.emptyList(), GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1572,7 +1580,7 @@ public class GridManagerUnitTest {
 
 		LogicalTimestamp patchTs = new LogicalTimestamp().setReplicaId(44L).setSequenceNumber(90L);
 		PatchInfo patchInfo = new PatchInfo().setSessionId(gridSessionId).setPatchId(patchTs)
-				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1620,9 +1628,9 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1650,7 +1658,7 @@ public class GridManagerUnitTest {
 		// First candidate has null sizeBytes (pre-existing record) → goes to patch-urls
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(null)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1682,10 +1690,10 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		// Second patch has null size → will trigger patch-urls mode, so batch stops at first
 		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2").setSizeBytes(null)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1724,7 +1732,7 @@ public class GridManagerUnitTest {
 	}
 
 	@Test
-	public void testGetNextSynchronizeResponseMeasuresSerializedBodyNotStoredSize() {
+	public void testGetNextSynchronizeResponseWithBodyLargerThanStoredSize() {
 		PatchInfo second = stubPatchesLeavingRoomFor(50L);
 		doReturn(Optional.of(patchBodyOfBytes(2, 2, 1014))).when(gridManager).getPatchBody(gridSessionId, second);
 
@@ -1778,11 +1786,11 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
 		LogicalTimestamp ts3 = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(3L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2").setSizeBytes(200L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo patchInfo3 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts3).setS3Key("k3").setSizeBytes(300L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2, patchInfo3);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1815,9 +1823,9 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
 		// Large patches (> INLINE_PATCH_MAX_BYTES = 30,720)
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("large1").setSizeBytes(40000L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("large2").setSizeBytes(50000L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1828,6 +1836,7 @@ public class GridManagerUnitTest {
 				.thenReturn(url1, url2);
 
 		ArgumentCaptor<GeneratePresignedUrlRequest> requestCaptor = ArgumentCaptor.forClass(GeneratePresignedUrlRequest.class);
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
 
 		// call under test
 		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
@@ -1854,9 +1863,10 @@ public class GridManagerUnitTest {
 		assertEquals("dev.grid.patch.sagebase.org", requests.get(1).getBucketName());
 		assertEquals("large2", requests.get(1).getKey());
 		assertEquals(HttpMethod.GET, requests.get(1).getMethod());
-		// the URLs last 15 minutes
-		long lifetimeMs = requests.get(0).getExpiration().getTime() - System.currentTimeMillis();
-		assertTrue(lifetimeMs > PRESIGNED_URL_EXPIRE_TIME_MS - 60_000 && lifetimeMs <= PRESIGNED_URL_EXPIRE_TIME_MS);
+		// the URLs last 15 minutes, all from the same moment
+		Date expectedExpiration = new Date(NOW + PRESIGNED_URL_EXPIRE_TIME_MS);
+		assertEquals(expectedExpiration, requests.get(0).getExpiration());
+		assertEquals(expectedExpiration, requests.get(1).getExpiration());
 
 		verify(gridManager, never()).getPatchBody(any(), any());
 	}
@@ -1870,7 +1880,7 @@ public class GridManagerUnitTest {
 		// Exactly 30,720 bytes is inline
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
 				.setSizeBytes((long)PatchUtils.INLINE_PATCH_MAX_BYTES)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1895,7 +1905,7 @@ public class GridManagerUnitTest {
 		// 30,721 bytes is patch-urls
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
 				.setSizeBytes((long)PatchUtils.INLINE_PATCH_MAX_BYTES + 1)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1924,13 +1934,13 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts3 = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(3L);
 		LogicalTimestamp ts4 = new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(4L);
 		PatchInfo small1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("s1").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo small2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("s2").setSizeBytes(200L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo large = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts3).setS3Key("large").setSizeBytes(40000L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo small3 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts4).setS3Key("s3").setSizeBytes(300L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 
 		// First call: all four candidates, should return first two inline patches
 		List<PatchInfo> allCandidates = List.of(small1, small2, large, small3);
@@ -1966,9 +1976,9 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts3 = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(3L);
 		LogicalTimestamp ts4 = new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(4L);
 		PatchInfo large = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts3).setS3Key("large").setSizeBytes(40000L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo small = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts4).setS3Key("small").setSizeBytes(300L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 
 		// Second call: large and small, should return only large as patch-url
 		List<PatchInfo> secondCandidates = List.of(large, small);
@@ -2005,9 +2015,9 @@ public class GridManagerUnitTest {
 		long firstSize = GridManagerImpl.UNKNOWN_PATCH_SIZE_ESTIMATE_BYTES;
 		long secondSize = PatchUtils.MAX_PATCH_BYTES - firstSize;
 		PatchInfo nullSizePatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("null").setSizeBytes(null)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo knownSizePatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("known").setSizeBytes(secondSize)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(nullSizePatch, knownSizePatch);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -2039,9 +2049,9 @@ public class GridManagerUnitTest {
 		// Second patch would exceed 64 MiB cap
 		long secondSize = PatchUtils.MAX_PATCH_BYTES - GridManagerImpl.UNKNOWN_PATCH_SIZE_ESTIMATE_BYTES + 1;
 		PatchInfo nullSizePatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("null").setSizeBytes(null)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo tooBigPatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("big").setSizeBytes(secondSize)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(nullSizePatch, tooBigPatch);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -2078,7 +2088,7 @@ public class GridManagerUnitTest {
 	private PatchInfo patchInfo(long rep, long seq, Long sizeBytes) {
 		return new PatchInfo().setSessionId(gridSessionId)
 				.setPatchId(new LogicalTimestamp().setReplicaId(rep).setSequenceNumber(seq)).setS3Key("key-" + rep + "-" + seq)
-				.setSizeBytes(sizeBytes).setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setSizeBytes(sizeBytes).setExpiresOn(new Timestamp(NOW + 10000));
 	}
 
 	/**
@@ -2203,10 +2213,10 @@ public class GridManagerUnitTest {
 		// Two patches of 40 MiB each - only first should fit
 		PatchInfo patch1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
 				.setSizeBytes(40L * 1024 * 1024)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo patch2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2")
 				.setSizeBytes(40L * 1024 * 1024)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 
 		List<PatchInfo> candidates = List.of(patch1, patch2);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
@@ -2236,7 +2246,7 @@ public class GridManagerUnitTest {
 		// Single patch over 64 MiB - should still be sent alone
 		PatchInfo patch1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
 				.setSizeBytes(70L * 1024 * 1024)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 
 		List<PatchInfo> candidates = List.of(patch1);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
@@ -2261,11 +2271,12 @@ public class GridManagerUnitTest {
 		when(mockGridDao.getConnection(connectionId)).thenReturn(
 				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
 
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		// Expired patch
 		PatchInfo expiredPatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("expired")
 				.setSizeBytes(50000L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() - 1000)); // Already expired
+				.setExpiresOn(new Timestamp(NOW - 1L)); // Already expired
 
 		List<PatchInfo> candidates = List.of(expiredPatch);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))

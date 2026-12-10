@@ -26,7 +26,7 @@ import com.amazonaws.services.sqs.model.MessageAttributeValue;
 @Service
 public class GridReplicaWorker implements MessageDrivenRunner {
 
-	private static final Pattern URL_QUERY = Pattern.compile("(?<=https?://[^\"\\s?]{1,2048})\\?[^\"\\s]*");
+	private static final Pattern URL_QUERY = Pattern.compile("(https?://[^\"\\s?]*)\\?[^\"\\s]*");
 
 	private static final Logger log = LogManager.getLogger(GridReplicaWorker.class);
 
@@ -47,8 +47,8 @@ public class GridReplicaWorker implements MessageDrivenRunner {
 		ValidateArgument.required(conIdValue, "message.messageAttributes.get(ConnectionId)");
 		String connectionId = conIdValue.getStringValue();
 		String body = message.getBody();
-		String redactedBody = redactUrlQueries(body);
-		String truncatedBody = StringUtils.truncate(redactedBody, 200);
+		// Only the logged prefix is redacted, so the cost does not grow with the message.
+		String truncatedBody = redactUrlQueries(StringUtils.truncate(body, 200));
 		try {
 			Optional<GridConnectionInfo> conOption = gridManager.getConnectionInfoOptional(connectionId);
 			if (conOption.isEmpty()) {
@@ -66,7 +66,7 @@ public class GridReplicaWorker implements MessageDrivenRunner {
 			log.info("Will retry message for connectionId: {}, body: {}", connectionId, truncatedBody);
 			throw new RecoverableMessageException(e);
 		} catch (Exception e) {
-			log.error(String.format("Failed to process message for connectionId: %s, body: %s", connectionId, redactedBody), e);
+			log.error(String.format("Failed to process message for connectionId: %s, body: %s", connectionId, truncatedBody), e);
 		}
 	}
 
@@ -76,7 +76,7 @@ public class GridReplicaWorker implements MessageDrivenRunner {
 	 * from logged message bodies.
 	 */
 	static String redactUrlQueries(String body) {
-		return body == null ? null : URL_QUERY.matcher(body).replaceAll("?<redacted>");
+		return body == null ? null : URL_QUERY.matcher(body).replaceAll("$1?<redacted>");
 	}
 
 	@Override

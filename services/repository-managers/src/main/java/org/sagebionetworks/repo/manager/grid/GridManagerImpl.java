@@ -5,7 +5,6 @@ import static org.sagebionetworks.repo.manager.file.FileHandleManagerImpl.PRESIG
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -91,6 +90,7 @@ import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
 import org.sagebionetworks.repo.model.message.TransactionalMessenger;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.Clock;
 import org.sagebionetworks.util.ValidateArgument;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -143,6 +143,7 @@ public class GridManagerImpl implements GridManager {
 	private final GridReplicaConnectionManager gridReplicaConnectionManager;
 	private final TransactionSynchronizationProxy transactionSynchronizationProxy;
 	private final GridReplicaSnapshotManager snapshotManager;
+	private final Clock clock;
 
 	@Autowired
 	public GridManagerImpl(AwsCredentialsProvider awsCredentialsProvider, WebsocketApi websocketApi, GridDao gridDao,
@@ -152,7 +153,8 @@ public class GridManagerImpl implements GridManager {
 	   TransactionalMessenger transactionalMessenger, GridReplicaViewManager gridReplicaViewManager,
 	   PatchBuilderPublisher patchBuilderPublisher, SetValueProcessorFactory setValueProcessorFactory,
 	   GridReplicaConnectionManager gridReplicaConnectionManager,
-	   TransactionSynchronizationProxy transactionSynchronizationProxy, GridReplicaSnapshotManager snapshotManager) {
+	   TransactionSynchronizationProxy transactionSynchronizationProxy, GridReplicaSnapshotManager snapshotManager,
+	   Clock clock) {
 		super();
 		this.awsCredentialsProvider = awsCredentialsProvider;
 		this.websocketApi = websocketApi;
@@ -173,6 +175,7 @@ public class GridManagerImpl implements GridManager {
 		this.gridReplicaConnectionManager = gridReplicaConnectionManager;
 		this.transactionSynchronizationProxy = transactionSynchronizationProxy;
 		this.snapshotManager = snapshotManager;
+		this.clock = clock;
 	}
 
 	@WriteTransaction
@@ -645,9 +648,8 @@ public class GridManagerImpl implements GridManager {
 	JSONArray createPatchUrlArray(List<PatchInfo> candidatePatches) {
 		long replyBytes = emptyResponseBytes(RESPONSE_TYPE_PATCH_URLS);
 		long referencedBytes = 0;
-		Date expiration = new Date(System.currentTimeMillis() + PRESIGNED_URL_EXPIRE_TIME_MS);
+		Date expiration = new Date(clock.currentTimeMillis() + PRESIGNED_URL_EXPIRE_TIME_MS);
 		JSONArray entries = new JSONArray();
-		int firstUrlLength = 0;
 
 		for (PatchInfo candidate : candidatePatches) {
 			if (isInlinePatch(candidate)) {
@@ -666,15 +668,12 @@ public class GridManagerImpl implements GridManager {
 			if (entries.length() > 0 && replyBytes + addedBytes > PATCH_BATCH_BUDGET_BYTES) {
 				break;
 			}
-			if ((entries.length() == 0)) {
-				firstUrlLength = url.length();
-			}
 			entries.put(entry);
 			replyBytes += addedBytes;
 			referencedBytes += patchBytes;
 		}
 		log.info("Built a patch-urls reply with {} URLs referencing {} bytes, {} reply bytes; first signed URL length: {}",
-				entries.length(), referencedBytes, replyBytes, firstUrlLength);
+				entries.length(), referencedBytes, replyBytes, entries.getJSONObject(0).getString("url").length());
 		return entries;
 	}
 
@@ -684,8 +683,8 @@ public class GridManagerImpl implements GridManager {
 		return synapseS3Client.generatePresignedUrl(request);
 	}
 
-	private static void throwIfExpired(PatchInfo patch) {
-		if (patch.getExpiresOn() != null && Instant.now().isAfter(patch.getExpiresOn().toInstant())) {
+	private void throwIfExpired(PatchInfo patch) {
+		if (patch.getExpiresOn() != null && clock.currentTimeMillis() > patch.getExpiresOn().getTime()) {
 			throw new NotFoundException("The requested patch has expired: " + patch.getPatchId());
 		}
 	}
@@ -739,7 +738,7 @@ public class GridManagerImpl implements GridManager {
 		}
 
 		GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(gridSnapshotBucket, snapshot.get().getS3Key(), HttpMethod.GET);
-		request.setExpiration(new Date(System.currentTimeMillis() + PRESIGNED_URL_EXPIRE_TIME_MS));
+		request.setExpiration(new Date(clock.currentTimeMillis() + PRESIGNED_URL_EXPIRE_TIME_MS));
 
 		return Optional.of(synapseS3Client.generatePresignedUrl(request));
 	}

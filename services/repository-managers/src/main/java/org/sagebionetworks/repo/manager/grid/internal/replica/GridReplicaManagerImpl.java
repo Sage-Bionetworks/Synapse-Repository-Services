@@ -14,17 +14,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -54,7 +48,6 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 
 	private static final Logger log = LogManager.getLogger(GridReplicaManagerImpl.class);
 
-	static final int MAX_CONCURRENT_PATCH_DOWNLOADS = 8;
 	static final int MAX_DOWNLOAD_ATTEMPTS = 5;
 	static final long DOWNLOAD_RETRY_INITIAL_DELAY_MS = 1000L;
 	/**
@@ -126,22 +119,13 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 			List<PatchUrl> patchUrls) {
 		ValidateArgument.required(patchUrls, "patchUrls");
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
-		List<PatchFile> patchFiles;
 		try {
-			patchFiles = downloadPatchFiles(patchUrls);
+			for (PatchUrl patchUrl : patchUrls) {
+				applyPatch(connection, downloadPatch(patchUrl));
+			}
 		} catch (DownloadForbiddenException e) {
 			requestFreshPatchUrls(connection, messageId, e);
 			return;
-		}
-		try {
-			// A reply can reference up to PatchUtils.MAX_PATCH_BYTES of patches, so they wait on disk and only one is
-			// decoded at a time.
-			for (PatchFile patchFile : patchFiles) {
-				applyPatch(connection, readPatch(patchFile));
-				deleteTempFile(patchFile.path());
-			}
-		} finally {
-			deleteTempFiles(patchFiles);
 		}
 		finishApply(connection, messageId);
 	}
@@ -176,88 +160,29 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	}
 
 	/**
-	 * A downloaded patch, waiting on disk to be decoded and applied.
-	 */
-	record PatchFile(PatchUrl source, Path path) {
-	}
-
-	/**
-	 * Download every patch, in parallel, to its own temp file.
+	 * Download a patch to a temp file and decode it from there.
 	 *
-	 * @return the files in the order of the URLs; the caller deletes them
-	 * @throws DownloadForbiddenException if any URL is refused
-	 * @throws IllegalArgumentException   if any URL is not found
+	 * @throws DownloadForbiddenException if the URL is refused
+	 * @throws IllegalArgumentException   if the URL is not found, the file is not a
+	 *                                    compact patch, or it holds a patch whose
+	 *                                    ID does not match its entry
 	 */
-	List<PatchFile> downloadPatchFiles(List<PatchUrl> patchUrls) {
-		List<PatchFile> patchFiles = new ArrayList<>(patchUrls.size());
+	Patch downloadPatch(PatchUrl patchUrl) {
+		Path file = createTempFile("grid-patch-", ".json");
 		try {
-			for (PatchUrl patchUrl : patchUrls) {
-				patchFiles.add(new PatchFile(patchUrl, createTempFile("grid-patch-", ".json")));
-			}
-			downloadAll(patchFiles);
-			return patchFiles;
-		} catch (RuntimeException e) {
-			deleteTempFiles(patchFiles);
-			throw e;
-		}
-	}
-
-	private void downloadAll(List<PatchFile> patchFiles) {
-		ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, Math.min(MAX_CONCURRENT_PATCH_DOWNLOADS, patchFiles.size())));
-		try {
-			List<Future<?>> futures = new ArrayList<>(patchFiles.size());
-			for (PatchFile patchFile : patchFiles) {
-				futures.add(executor.submit(() -> downloadPatchFile(patchFile)));
-			}
-			for (Future<?> future : futures) {
-				future.get();
-			}
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new RuntimeException("Interrupted while downloading patches", e);
-		} catch (ExecutionException e) {
-			if (e.getCause() instanceof RuntimeException runtimeException) {
-				throw runtimeException;
-			}
-			throw new RuntimeException(e.getCause());
+			download(patchUrl.url(), file, "patch " + patchUrl.id().toCompact());
+			return readPatch(patchUrl.id(), file);
 		} finally {
-			executor.shutdownNow();
-			// The caller deletes the files once this returns, so no download may still be writing to one.
-			awaitTermination(executor);
+			deleteTempFile(file);
 		}
 	}
 
-	private static void awaitTermination(ExecutorService executor) {
-		try {
-			if (!executor.awaitTermination(DOWNLOAD_ATTEMPT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-				log.warn("Patch downloads did not stop within {}", DOWNLOAD_ATTEMPT_TIMEOUT);
-			}
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-		}
-	}
-
-	void downloadPatchFile(PatchFile patchFile) {
-		try {
-			downloadToFile(patchFile.source().url(), patchFile.path(), "patch");
-		} catch (DownloadNotFoundException e) {
-			throw new IllegalArgumentException("Patch not found: " + patchFile.source().id().toCompact(), e);
-		}
-	}
-
-	/**
-	 * Decode a downloaded patch.
-	 *
-	 * @throws IllegalArgumentException if the file is not a compact patch, or holds a patch whose ID does not match
-	 *                                  its entry
-	 */
-	Patch readPatch(PatchFile patchFile) {
-		LogicalTimestamp expectedId = patchFile.source().id();
+	private static Patch readPatch(LogicalTimestamp expectedId, Path file) {
 		Patch patch;
 		// The reader replaces malformed UTF-8 instead of throwing, so a bad encoding fails as a patch that does not
 		// decode.
 		try (Reader reader = new BufferedReader(
-				new InputStreamReader(Files.newInputStream(patchFile.path()), StandardCharsets.UTF_8))) {
+				new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
 			patch = PatchCompactSerializable.deserialize(new JSONArray(new JSONTokener(reader)));
 		} catch (IOException e) {
 			throw new RuntimeException("Failed to read downloaded patch: " + expectedId.toCompact(), e);
@@ -279,10 +204,6 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 		}
 	}
 
-	private static void deleteTempFiles(List<PatchFile> patchFiles) {
-		patchFiles.forEach(patchFile -> deleteTempFile(patchFile.path()));
-	}
-
 	private static void deleteTempFile(Path file) {
 		try {
 			Files.deleteIfExists(file);
@@ -295,17 +216,13 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	public void onApplySnapshot(ProgressCallback callback, GridConnectionInfo connection, Integer messageId, URL snapshotPresignedUrl) {
 		gridIndexManager.refreshMessageChain(connection.getSessionId(), connection.getReplicaId(), messageId);
 
-		Path snapshotFile = null;
+		Path snapshotFile = downloadSnapshotFile(snapshotPresignedUrl);
 		try {
-			snapshotFile = downloadSnapshotFile(snapshotPresignedUrl);
 			gridIndexManager.applySnapshot(connection.getSessionId(), connection.getReplicaId(), snapshotFile);
 		} finally {
-			if (snapshotFile != null) {
-				deleteTempFile(snapshotFile);
-			}
+			deleteTempFile(snapshotFile);
 		}
-		expiredUrlAttempts.remove(connection.getConnectionId());
-		sendCurrentClock(connection, messageId);
+		finishApply(connection, messageId);
 		gridReplicaConnectionManager.sendChangesToTopic(ReplicaChangeSet.fromSnapshot(connection));
 	}
 
@@ -313,7 +230,8 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 		ValidateArgument.required(snapshotPresignedUrl, "snapshotPresignedUrl");
 		Path tempFile = createTempFile("grid-snapshot-", ".cbor");
 		try {
-			return downloadToFile(snapshotPresignedUrl, tempFile, "snapshot");
+			download(snapshotPresignedUrl, tempFile, "snapshot");
+			return tempFile;
 		} catch (RuntimeException e) {
 			deleteTempFile(tempFile);
 			throw e;
@@ -321,33 +239,25 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	}
 
 	/**
-	 * GET a presigned URL into an existing file, with the retries of
-	 * {@link #download(URL, HttpResponse.BodyHandler, String)}.
-	 */
-	Path downloadToFile(URL presignedUrl, Path file, String what) {
-		// Each attempt truncates the file, so a retried download never keeps bytes of an earlier error body. Without
-		// CREATE, a download that outlives its caller cannot recreate a file the caller has deleted.
-		return download(presignedUrl,
-				HttpResponse.BodyHandlers.ofFile(file, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING), what);
-	}
-
-	/**
-	 * GET a presigned URL, retrying with backoff on network errors, timeouts, 429
-	 * and 5xx.
+	 * GET a presigned URL into an existing file, retrying with backoff on network
+	 * errors, timeouts, 429 and 5xx.
 	 *
 	 * @param what names the download in error messages
 	 * @throws DownloadForbiddenException on 403
-	 * @throws DownloadNotFoundException  on 404
+	 * @throws IllegalArgumentException   on 404
 	 * @throws RuntimeException           on any other failure, or when the retries
 	 *                                    run out
 	 */
-	<T> T download(URL presignedUrl, HttpResponse.BodyHandler<T> bodyHandler, String what) {
+	void download(URL presignedUrl, Path file, String what) {
+		// Each attempt truncates the file, so a retried download never keeps bytes of an earlier error body.
+		HttpResponse.BodyHandler<Path> bodyHandler = HttpResponse.BodyHandlers.ofFile(file, StandardOpenOption.WRITE,
+				StandardOpenOption.TRUNCATE_EXISTING);
 		// The query string holds the signature, so it is left out of messages and logs.
 		String safeUrl = presignedUrl.getProtocol() + "://" + presignedUrl.getHost() + presignedUrl.getPath();
 		try {
 			HttpRequest request = HttpRequest.newBuilder().uri(presignedUrl.toURI()).timeout(DOWNLOAD_ATTEMPT_TIMEOUT).GET().build();
-			return TimeUtils.waitForExponentialMaxRetry(MAX_DOWNLOAD_ATTEMPTS, DOWNLOAD_RETRY_INITIAL_DELAY_MS, () -> {
-				HttpResponse<T> response;
+			TimeUtils.waitForExponentialMaxRetry(MAX_DOWNLOAD_ATTEMPTS, DOWNLOAD_RETRY_INITIAL_DELAY_MS, () -> {
+				HttpResponse<Path> response;
 				try {
 					response = httpClient.send(request, bodyHandler);
 				} catch (IOException e) {
@@ -359,13 +269,13 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 				} else if (statusCode == 403) {
 					throw new DownloadForbiddenException(String.format("Download of %s was refused (403): %s", what, safeUrl));
 				} else if (statusCode == 404) {
-					throw new DownloadNotFoundException(String.format("Download of %s was not found (404): %s", what, safeUrl));
+					throw new IllegalArgumentException(String.format("Download of %s was not found (404): %s", what, safeUrl));
 				} else if (statusCode >= 300) {
 					throw new RuntimeException(String.format("Failed to download %s. Status: %d", what, statusCode));
 				}
 				return response.body();
 			});
-		} catch (DownloadForbiddenException | DownloadNotFoundException e) {
+		} catch (DownloadForbiddenException | IllegalArgumentException e) {
 			throw e;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -380,21 +290,10 @@ public class GridReplicaManagerImpl implements GridReplicaManager {
 	/**
 	 * A presigned URL was refused (403), typically because it expired.
 	 */
-	public static class DownloadForbiddenException extends RuntimeException {
+	static class DownloadForbiddenException extends RuntimeException {
 		private static final long serialVersionUID = 1L;
 
 		public DownloadForbiddenException(String message) {
-			super(message);
-		}
-	}
-
-	/**
-	 * A presigned URL's object does not exist (404).
-	 */
-	public static class DownloadNotFoundException extends RuntimeException {
-		private static final long serialVersionUID = 1L;
-
-		public DownloadNotFoundException(String message) {
 			super(message);
 		}
 	}
