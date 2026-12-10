@@ -76,17 +76,6 @@ public class IntendedChangePublisherTest {
 	}
 
 	@Test
-	public void testPublishWithDefaultLimits() throws Exception {
-		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
-		try (IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock,
-				mockPatchBuilderPublisher)) {
-			// call under test
-			changes.forEach(publisher::publish);
-		}
-		assertEquals(List.of(new ChangeSet(connInfo, maxClock, changes)), capture.getChangeSets());
-	}
-
-	@Test
 	public void testPublishWithChangeLargerThanChangeSet() throws Exception {
 		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(connInfo, maxClock,

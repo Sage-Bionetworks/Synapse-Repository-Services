@@ -92,7 +92,8 @@ public class GridReplicaPatchBuilderManagerImpl implements GridReplicaPatchBuild
 
 	ChangePatchBuilder createChangePatchBuilder(PatchPublisher patchPublisher, GridConnectionInfo connection,
 			LogicalTimestamp currentClock) {
-		return new ChangePatchBuilder(patchPublisher, connection, currentClock, PatchUtils.MAX_PATCH_BYTES);
+		return new ChangePatchBuilder(patchPublisher, connection, currentClock, PatchUtils.MAX_PATCH_BYTES,
+				Path.of(System.getProperty("java.io.tmpdir")));
 	}
 
 	void validateChangeSet(IntendedChangeSet changeSet) {

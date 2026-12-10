@@ -33,6 +33,7 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 	private final PatchPublisher patchPublisher;
 	private final GridConnectionInfo connection;
 	private final long maxBytesPerPatch;
+	private final Path tempDirectory;
 
 	// The patch being written: its ID and the span of the operations already written to it.
 	private LogicalTimestamp patchId;
@@ -41,6 +42,9 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 	private PatchCompactWriter patchWriter;
 
 	private record ChangeOperation(byte[] serialized, long span) {
+		long bytes() {
+			return serialized.length + PatchCompactWriter.OPERATION_OVERHEAD_BYTES;
+		}
 	}
 
 	// The operations of the current change, not yet written to a patch.
@@ -48,11 +52,15 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 	private long changeSpan;
 	private long changeBytes;
 
+	/**
+	 * @param tempDirectory where patch files are written until they are published
+	 */
 	public ChangePatchBuilder(PatchPublisher patchPublisher, GridConnectionInfo connection,
-			LogicalTimestamp currentClock, long maxBytesPerPatch) {
+			LogicalTimestamp currentClock, long maxBytesPerPatch, Path tempDirectory) {
 		this.patchPublisher = patchPublisher;
 		this.connection = connection;
 		this.maxBytesPerPatch = maxBytesPerPatch;
+		this.tempDirectory = tempDirectory;
 		this.patchId = LogicalTimestamp.newIncrement(currentClock, 1);
 	}
 
@@ -66,31 +74,43 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 		Operation operation = builder.build(LogicalTimestamp.newIncrement(patchId, patchSpan + changeSpan));
 		byte[] serialized = PatchCompactSerializable.serializeOperation(operation).toString()
 				.getBytes(StandardCharsets.UTF_8);
-		changeOperations.add(new ChangeOperation(serialized, operation.getSpan()));
+		ChangeOperation changeOperation = new ChangeOperation(serialized, operation.getSpan());
+		changeOperations.add(changeOperation);
 		changeSpan += operation.getSpan();
-		changeBytes += serialized.length + PatchCompactWriter.OPERATION_OVERHEAD_BYTES;
+		changeBytes += changeOperation.bytes();
 		return operation.getOperationId();
 	}
 
 	/**
 	 * Write the operations added since the last call to a patch, starting a new
-	 * patch first if they do not fit in the current one.
+	 * patch first if they do not fit in the current one. A change too large for a
+	 * patch of its own is split between its operations.
+	 *
+	 * @throws IllegalArgumentException if one operation is larger than a patch may
+	 *                                  hold
 	 */
 	public void endChange() {
 		if (changeOperations.isEmpty()) {
 			return;
 		}
 		try {
-			if (patchWriter != null && patchWriter.getSizeBytes() + changeBytes > maxBytesPerPatch) {
+			if (patchWriter != null && !fitsInPatch(changeBytes)) {
 				publishPatch();
 			}
 			if (patchWriter == null) {
 				startPatch();
 			}
-			if (patchWriter.getSizeBytes() + changeBytes <= maxBytesPerPatch) {
-				writeChange();
-			} else {
-				splitChange();
+			for (ChangeOperation operation : changeOperations) {
+				if (patchSpan > 0 && !fitsInPatch(operation.bytes())) {
+					publishPatch();
+					startPatch();
+				}
+				if (!fitsInPatch(operation.bytes())) {
+					throw new IllegalArgumentException(String.format(
+							"An operation of %d bytes is larger than a patch may hold: %d bytes", operation.bytes(), maxBytesPerPatch));
+				}
+				patchWriter.writeOperation(operation.serialized());
+				patchSpan += operation.span();
 			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
@@ -100,26 +120,8 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 		changeBytes = 0;
 	}
 
-	private void writeChange() throws IOException {
-		for (ChangeOperation operation : changeOperations) {
-			patchWriter.writeOperation(operation.serialized());
-		}
-		patchSpan += changeSpan;
-	}
-
-	/**
-	 * Spread a change too large for one patch over as many patches as it needs.
-	 */
-	private void splitChange() throws IOException {
-		for (ChangeOperation operation : changeOperations) {
-			long operationBytes = operation.serialized().length + PatchCompactWriter.OPERATION_OVERHEAD_BYTES;
-			if (patchSpan > 0 && patchWriter.getSizeBytes() + operationBytes > maxBytesPerPatch) {
-				publishPatch();
-				startPatch();
-			}
-			patchWriter.writeOperation(operation.serialized());
-			patchSpan += operation.span();
-		}
+	private boolean fitsInPatch(long bytes) {
+		return patchWriter.getSizeBytes() + bytes <= maxBytesPerPatch;
 	}
 
 	/**
@@ -153,12 +155,8 @@ public class ChangePatchBuilder implements Closeable, PatchBuilder {
 		}
 	}
 
-	public long getMaxBytesPerPatch() {
-		return maxBytesPerPatch;
-	}
-
 	private void startPatch() throws IOException {
-		patchFile = Files.createTempFile("grid-patch", ".json");
+		patchFile = Files.createTempFile(tempDirectory, "grid-patch", ".json");
 		patchWriter = new PatchCompactWriter(new BufferedOutputStream(Files.newOutputStream(patchFile)), patchId);
 	}
 

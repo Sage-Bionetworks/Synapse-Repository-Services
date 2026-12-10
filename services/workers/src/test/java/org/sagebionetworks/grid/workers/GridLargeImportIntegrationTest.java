@@ -24,6 +24,7 @@ import org.sagebionetworks.grid.db.GridIndexDao;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
+import org.sagebionetworks.repo.manager.grid.PatchUtils;
 import org.sagebionetworks.repo.manager.grid.internal.replica.view.GridReplicaViewManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
@@ -69,9 +70,9 @@ public class GridLargeImportIntegrationTest {
 	private static final int IMPORT_ROW_COUNT = 4_571;
 	private static final int COLUMN_COUNT = 40;
 	/**
-	 * Larger than the 128,000 byte limit of a single websocket message.
+	 * Larger than {@link PatchUtils#MAX_BYTES_PER_PATCH}, where server-side writers used to cut patches.
 	 */
-	private static final long LARGE_PATCH_BYTES = 128_000;
+	private static final long LARGE_PATCH_BYTES = PatchUtils.MAX_BYTES_PER_PATCH;
 	private static final long MAX_PATCHES = 10_000;
 
 	@Autowired

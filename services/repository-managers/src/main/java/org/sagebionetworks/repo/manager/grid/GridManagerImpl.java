@@ -467,9 +467,7 @@ public class GridManagerImpl implements GridManager {
 		ValidateArgument.required(context, "context");
 		ValidateArgument.required(patchId, "patchId");
 		GridConnectionInfo thisCon = getConnectionInfo(context.getConnectionId());
-		if (!Objects.equals(patchId.getReplicaId(), thisCon.getReplicaId())) {
-			throw new UnauthorizedException("Patch replicaId does not match the connection replicaId.");
-		}
+		validatePatchReplica(patchId, thisCon);
 		boolean isNew = savePatch(thisCon.getSessionId(), patchId, body);
 		logDuplicateFromServerSideWriter(thisCon, patchId, isNew);
 		return isNew;
@@ -491,9 +489,7 @@ public class GridManagerImpl implements GridManager {
 		PatchFileHeader header = patchFileStore.readPatchHeader(s3Key);
 		validatePatchSize(header.sizeBytes(), s3Key);
 		LogicalTimestamp patchId = header.patchId();
-		if (!Objects.equals(patchId.getReplicaId(), thisCon.getReplicaId())) {
-			throw new UnauthorizedException("Patch replicaId does not match the connection replicaId.");
-		}
+		validatePatchReplica(patchId, thisCon);
 		boolean isNew = registerPatch(thisCon.getSessionId(), patchId, s3Key, header.sizeBytes());
 		logDuplicateFromServerSideWriter(thisCon, patchId, isNew);
 		return isNew;
@@ -520,6 +516,12 @@ public class GridManagerImpl implements GridManager {
 		s3Client.putObject(PutObjectRequest.builder().bucket(gridPatchBucket).key(s3Key).build(),
 				RequestBody.fromBytes(bodyBytes));
 		return registerPatch(sessionId, patchId, s3Key, bodyBytes.length);
+	}
+
+	private static void validatePatchReplica(LogicalTimestamp patchId, GridConnectionInfo connection) {
+		if (!Objects.equals(patchId.getReplicaId(), connection.getReplicaId())) {
+			throw new UnauthorizedException("Patch replicaId does not match the connection replicaId.");
+		}
 	}
 
 	private static void validatePatchSize(long sizeBytes, String patchName) {

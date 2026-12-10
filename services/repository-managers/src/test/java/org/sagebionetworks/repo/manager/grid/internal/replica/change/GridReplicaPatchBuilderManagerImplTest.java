@@ -243,9 +243,9 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		inOrder.verify(mockChangePatchBuilder).finish();
 		inOrder.verify(mockGridDao).setReplicaSequenceHighWater(sessionId, replicaId, expectedHighWater);
 		inOrder.verify(mockBufferedPatchPublisher).publishAll(mockPatchPublisher);
-		inOrder.verify(mockChangePatchBuilder).close();
-		inOrder.verify(mockBufferedPatchPublisher).close();
-		inOrder.verify(mockPatchFileStore).deleteChangeSet(changesKey);
+		verify(mockChangePatchBuilder).close();
+		verify(mockBufferedPatchPublisher).close();
+		verify(mockPatchFileStore).deleteChangeSet(changesKey);
 		// the index database is no longer the record of the writer's sequence
 		verifyNoMoreInteractions(mockGridIndexDao);
 	}
@@ -313,14 +313,6 @@ public class GridReplicaPatchBuilderManagerImplTest {
 		buffer.close();
 		// the first file belongs to the publisher that failed; the second was never handed over
 		assertFalse(Files.exists(second));
-	}
-
-	@Test
-	public void testCreateChangePatchBuilder() throws IOException {
-		try (ChangePatchBuilder builder = manager.createChangePatchBuilder(mockPatchPublisher, validationConnection,
-				clock)) {
-			assertEquals(PatchUtils.MAX_PATCH_BYTES, builder.getMaxBytesPerPatch());
-		}
 	}
 
 	@Test

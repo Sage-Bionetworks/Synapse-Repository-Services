@@ -1,12 +1,10 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica.change;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -17,12 +15,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
@@ -41,6 +39,9 @@ public class ChangePatchBuilderTest {
 
 	@Mock
 	private PatchPublisher mockPatchPublisher;
+
+	@TempDir
+	private Path tempDir;
 
 	private Long replicaId;
 	private GridConnectionInfo con;
@@ -72,7 +73,7 @@ public class ChangePatchBuilderTest {
 	@Test
 	public void testAddOperationBuilderWithSingleOperation() throws IOException {
 		capturePublishedPatches();
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L, tempDir)) {
 			// call under test
 			LogicalTimestamp conId = builder.addOperationBuilder(constant("foo"));
 			assertEquals(LogicalTimestamp.newIncrement(currentClock, 1), conId);
@@ -84,7 +85,7 @@ public class ChangePatchBuilderTest {
 	@Test
 	public void testAddOperationBuilderWithMultipleTypes() throws IOException {
 		capturePublishedPatches();
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L, tempDir)) {
 			// call under test
 			LogicalTimestamp fooId = builder.addOperationBuilder(constant("foo"));
 			assertEquals(LogicalTimestamp.newIncrement(currentClock, 1), fooId);
@@ -110,7 +111,7 @@ public class ChangePatchBuilderTest {
 		 * An empty patch "[[[3,100]]]" is 11 bytes and each operation [0,"xxxx"] adds its length plus a separator.
 		 * The first two changes fill 47 bytes; the third would add 27 more, past the limit of 60.
 		 */
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 60L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 60L, tempDir)) {
 			builder.addOperationBuilder(constant("aaaa"));
 			// call under test
 			builder.endChange();
@@ -138,7 +139,7 @@ public class ChangePatchBuilderTest {
 	public void testEndChangeWithChangeExactlyAtLimit() throws IOException {
 		capturePublishedPatches();
 		// 11 bytes of empty patch + 12 bytes for [0,"aaaa"] with its separator
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 23L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 23L, tempDir)) {
 			builder.addOperationBuilder(constant("aaaa"));
 			// call under test
 			builder.endChange();
@@ -151,7 +152,7 @@ public class ChangePatchBuilderTest {
 	public void testEndChangeWithOperationsOfOneChangeKeptTogether() throws IOException {
 		capturePublishedPatches();
 		// each operation fits alone, but the change does not fit after the first
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 40L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 40L, tempDir)) {
 			builder.addOperationBuilder(constant("aaaa"));
 			builder.endChange();
 			builder.addOperationBuilder(constant("bbbb"));
@@ -168,7 +169,7 @@ public class ChangePatchBuilderTest {
 	public void testEndChangeWithChangeLargerThanPatch() throws IOException {
 		capturePublishedPatches();
 		// a 30 byte patch holds two of these constants
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 30L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 30L, tempDir)) {
 			for (String value : List.of("aa", "bb", "cc", "dd", "ee")) {
 				builder.addOperationBuilder(constant(value));
 			}
@@ -187,24 +188,20 @@ public class ChangePatchBuilderTest {
 
 	@Test
 	public void testEndChangeWithOperationLargerThanPatch() throws IOException {
-		capturePublishedPatches();
-		String large = "d".repeat(20);
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 30L)) {
-			builder.addOperationBuilder(constant(large));
-			// call under test
-			builder.endChange();
-			builder.addOperationBuilder(constant("aa"));
-			builder.endChange();
-			builder.finish();
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 30L, tempDir)) {
+			builder.addOperationBuilder(constant("d".repeat(20)));
+			String message = assertThrows(IllegalArgumentException.class, () -> {
+				// call under test
+				builder.endChange();
+			}).getMessage();
+			assertEquals("An operation of 27 bytes is larger than a patch may hold: 30 bytes", message);
 		}
-		// an operation is never split, so it gets a patch of its own even over the limit
-		assertEquals(List.of(new PublishedPatch(con, "[[[3,100]],[0,\"" + large + "\"]]", 1L),
-				new PublishedPatch(con, "[[[3,101]],[0,\"aa\"]]", 1L)), published);
+		verifyNoInteractions(mockPatchPublisher);
 	}
 
 	@Test
 	public void testFinishWithNoOperations() throws IOException {
-		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L)) {
+		try (ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L, tempDir)) {
 			// call under test
 			builder.finish();
 		}
@@ -213,41 +210,22 @@ public class ChangePatchBuilderTest {
 
 	@Test
 	public void testCloseWithUnfinishedPatch() throws IOException {
-		// longer than the write buffer, so the operation reaches the file before the patch is finished
-		String unique = UUID.randomUUID().toString() + "x".repeat(10_000);
-		ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 100_000L);
-		builder.addOperationBuilder(constant(unique));
+		ChangePatchBuilder builder = new ChangePatchBuilder(mockPatchPublisher, con, currentClock, 300L, tempDir);
+		builder.addOperationBuilder(constant("foo"));
 		builder.endChange();
 		// the unfinished patch is written to a temp file, which close() must delete
-		List<Path> created = listTempPatchFilesContaining(unique);
-		assertEquals(1, created.size());
+		assertEquals(1, listFiles(tempDir).size());
 
 		// call under test
 		builder.close();
 
-		assertFalse(Files.exists(created.get(0)));
+		assertEquals(List.of(), listFiles(tempDir));
 		verifyNoInteractions(mockPatchPublisher);
 	}
 
-	/**
-	 * The patch files in the shared temp directory that contain the given value,
-	 * so that files of other builders are ignored.
-	 */
-	static List<Path> listTempPatchFilesContaining(String value) throws IOException {
-		try (Stream<Path> files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
-			return files.filter(p -> {
-				String name = p.getFileName().toString();
-				return name.startsWith("grid-patch") && name.endsWith(".json") && contains(p, value);
-			}).toList();
-		}
-	}
-
-	static boolean contains(Path file, String value) {
-		try {
-			return Files.readString(file, StandardCharsets.UTF_8).contains(value);
-		} catch (IOException e) {
-			// another builder's file, deleted while the directory was listed
-			return false;
+	static List<Path> listFiles(Path directory) throws IOException {
+		try (Stream<Path> files = Files.list(directory)) {
+			return files.toList();
 		}
 	}
 }
