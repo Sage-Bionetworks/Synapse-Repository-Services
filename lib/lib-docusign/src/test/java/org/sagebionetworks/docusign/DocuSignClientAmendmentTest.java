@@ -123,7 +123,7 @@ public class DocuSignClientAmendmentTest {
 	}
 
 	@Test
-	public void testCreateAmendmentWithAddedSigner() {
+	public void testCreateAmendmentWithAddedSignerAndStruckSigner() {
 		stubBaseEnvelope(templateWithPlacedCollaborator());
 		Map<String, RecipientInfo> added = Map.of("collaborator_2", new RecipientInfo("new@example.com", "New Collab"));
 		Map<RoleLabelKey, String> tabValues = new LinkedHashMap<>();

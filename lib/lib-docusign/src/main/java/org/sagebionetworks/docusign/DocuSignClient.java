@@ -457,6 +457,17 @@ public class DocuSignClient {
 	}
 
 	/**
+	 * @param envelopeId the ID of an envelope created from an eDUC template
+	 * @return the ID of the template the envelope was created from, which an access requirement may since have
+	 *         replaced with another
+	 * @throws IllegalStateException if the envelope does not report exactly one template
+	 */
+	public String getTemplateId(String envelopeId) {
+		ValidateArgument.required(envelopeId, "envelopeId");
+		return templateIdOf(envelopeId);
+	}
+
+	/**
 	 * The ID of the single template the given envelope was created from. An envelope does not carry
 	 * its template's ID as a field, so DocuSign is asked which templates were applied to it.
 	 * <p>

@@ -2281,9 +2281,11 @@ public class EDucManagerTest {
 		when(mockRequestDao.get("req-1")).thenReturn(request);
 		// out for signature, so an update would correct it rather than amend it
 		stubEnvelopeStatus("env-routed", EDucStatusEnum.sent);
+		// the access requirement's template, tpl-abc, has replaced the one the envelope was created from
 		when(mockAccessRequirementDao.get("456")).thenReturn(buildValidAccessRequirement());
+		when(mockDocuSignClient.getTemplateId("env-routed")).thenReturn("tpl-original");
 		stubContentBuildingDaos();
-		when(mockDocuSignClient.createEnvelope(any(), any(), any())).thenReturn("env-preview");
+		when(mockDocuSignClient.createEnvelope(eq("tpl-original"), any(), any())).thenReturn("env-preview");
 		when(mockDocuSignClient.getDocument("env-preview")).thenReturn(new byte[]{4, 5});
 		S3FileHandle fileHandle = new S3FileHandle();
 		fileHandle.setId("fh-preview");
@@ -2294,8 +2296,9 @@ public class EDucManagerTest {
 		EDucFileHandleId result = eDucManager.previewEDuc(user, "req-1");
 
 		assertEquals("fh-preview", result.getFileHandleId());
-		// A preview of an eDUC that is not to be amended shows the request as it stands now, so an envelope
-		// already routed is neither read nor disturbed.
+		// A preview of an eDUC to be corrected shows the request as it stands now, on the form the correction
+		// keeps, and the envelope already routed is neither read nor disturbed.
+		verify(mockDocuSignClient, never()).createEnvelope(eq("tpl-abc"), any(), any());
 		verify(mockDocuSignClient).getDocument("env-preview");
 		verify(mockDocuSignClient).discardEnvelope("env-preview");
 		verify(mockDocuSignClient, never()).getDocument("env-routed");

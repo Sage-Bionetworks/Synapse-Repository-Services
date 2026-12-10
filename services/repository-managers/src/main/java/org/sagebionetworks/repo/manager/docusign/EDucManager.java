@@ -242,9 +242,17 @@ public class EDucManager {
 		// preview was taken. Its sender fields are written when it is created, so they need no refreshing.
 		// When updating would amend a completed eDUC, the preview is of that amendment, which costs no quota
 		// until it is actually routed.
-		UpdatePlan plan = planUpdate(request, null);
-		String envelopeId = plan instanceof Amendment amendment ? createAmendmentEnvelope(request, amendment)
-				: createEnvelopeFromRequest(request).getEnvelopeId();
+		// A correction keeps the form the envelope was created from, which may no longer be the access
+		// requirement's, so its preview is drawn on that form too.
+		String envelopeId = switch (planUpdate(request, null)) {
+			case Amendment amendment -> createAmendmentEnvelope(request, amendment);
+			case Correction correction -> {
+				validateEDucRequest(request);
+				yield createEnvelopeFromRequest(request, docuSignClient.getTemplateId(correction.envelopeId()))
+						.getEnvelopeId();
+			}
+			case Refusal refusal -> createEnvelopeFromRequest(request).getEnvelopeId();
+		};
 		byte[] pdfBytes;
 		try {
 			pdfBytes = docuSignClient.getDocument(envelopeId);
@@ -279,15 +287,21 @@ public class EDucManager {
 	}
 
 	/**
-	 * Creates an envelope holding the request's current content, and returns the record of it without recording it
-	 * anywhere.
+	 * Creates an envelope holding the request's current content, on the access requirement's eDUC template, and
+	 * returns the record of it without recording it anywhere.
 	 */
 	private EDucEnvelopeSnapshot createEnvelopeFromRequest(RequestInterface request) {
-		HasDataUseCertificate dataUseCertificate = validateEDucRequest(request);
+		return createEnvelopeFromRequest(request, validateEDucRequest(request).getEDucTemplateId());
+	}
+
+	/**
+	 * Creates an envelope holding the request's current content, on the given template, and returns the record of it
+	 * without recording it anywhere. The request must have passed {@link #validateEDucRequest}.
+	 */
+	private EDucEnvelopeSnapshot createEnvelopeFromRequest(RequestInterface request, String templateId) {
 		// Nothing is being reused, so the collaborator roles are assigned from scratch.
 		EDucContent content = buildEDucContent(request, List.of());
-		String envelopeId = docuSignClient.createEnvelope(dataUseCertificate.getEDucTemplateId(),
-				content.recipients(), content.tabValues());
+		String envelopeId = docuSignClient.createEnvelope(templateId, content.recipients(), content.tabValues());
 		return snapshot(envelopeId, request, content.collaboratorSlots());
 	}
 
