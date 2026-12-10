@@ -963,7 +963,7 @@ public interface StackConfiguration {
 	String getCloudFrontDomainName();
 
 	/**
-	 * @return The base URL (scheme and host, no trailing slash) of the CDN hosting the images embedded in emails
+	 * @return The base URL of the CDN hosting the images embedded in emails
 	 */
 	String getEmailImagesBaseUrl();
 
