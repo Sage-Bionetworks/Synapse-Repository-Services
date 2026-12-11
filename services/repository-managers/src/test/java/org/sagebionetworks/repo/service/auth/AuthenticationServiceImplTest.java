@@ -621,6 +621,33 @@ public class AuthenticationServiceImplTest {
 				IdentityProviderName.valueOf(request.getProvider().toString()));
 	}
 	
+	// PLFM-10109: an Arcus login whose email matched a Synapse-realm account bound that account to the Arcus subject
+	@Test
+	public void testValidateOAuthAuthenticationCodeWithNonAliasProviderAndNoBinding() throws NotFoundException{
+		OAuthValidationRequest request = new OAuthValidationRequest();
+		request.setAuthenticationCode("some code");
+		request.setProvider(OAuthProvider.ARCUS_BIOSCIENCES);
+		request.setRedirectUrl("https://domain.com");
+		ProvidedUserInfo info = new ProvidedUserInfo();
+		info.setUsersVerifiedEmail("first.last@arcusbio.com");
+		info.setSubject("00u2m9l0blAPEL5lB357");
+		when(mockOAuthManager.validateUserWithProvider(request.getProvider(), request.getAuthenticationCode(), request.getRedirectUrl())).thenReturn(info);
+		when(mockUserManager.lookupOidcBindingBySubject(any(), any())).thenReturn(Optional.empty());
+
+		String message = assertThrows(NotFoundException.class, () -> {
+			// call under test
+			service.validateOAuthAuthenticationCodeAndLogin(request, ISSUER);
+		}).getMessage();
+
+		assertEquals("Could not find a user matching the ARCUS_BIOSCIENCES provider information.", message);
+
+		verify(mockUserManager).lookupOidcBindingBySubject(request.getProvider(), info.getSubject());
+		verify(mockUserManager, never()).lookupUserByUsernameOrEmail(any());
+		verify(mockUserManager, never()).bindUserToOidcSubject(any(), any(), any());
+		verifyNoMoreInteractions(mockUserManager);
+		verifyNoMoreInteractions(mockAuthenticationManager);
+	}
+
 	@Test
 	public void testValidateOAuthAuthenticationCodeWithNoMatch() throws NotFoundException{
 		OAuthValidationRequest request = new OAuthValidationRequest();
