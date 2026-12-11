@@ -109,6 +109,9 @@ public class RecordSetSourceHandlerTest {
 	private final String keyOne = UpsertKeyEncoder.encode(List.of(new ConValue(ConType.LONG, 1L)));
 	private final String keyTwo = UpsertKeyEncoder.encode(List.of(new ConValue(ConType.LONG, 2L)));
 
+	private static final String[] EXTRA_HEADER = { "id", "name", "extra" };
+	private static final String[] FLAG_HEADER = { "id", "name", "flag" };
+
 	@BeforeEach
 	public void before() throws IOException {
 		csvDescriptor = new CsvTableDescriptor().setIsFirstLineHeader(true);
@@ -374,36 +377,6 @@ public class RecordSetSourceHandlerTest {
 				UpsertKeyEncoder.encode(List.of(new ConValue(ConType.UNDEFINED, null))), rowA.getKey());
 	}
 
-	/**
-	 * Build a handler whose latest CSV has one complete-key row (id=1) and one
-	 * keyless row (blank id). The latest revision number is {@code sourceVersion};
-	 * the synced baseline is version 2 (containing only id=1).
-	 */
-	private RecordSetSourceHandler buildHandlerWithKeylessLatest(Long sourceVersion) throws IOException {
-		recordSet.setVersionNumber(sourceVersion);
-		when(mockEntityManager.getEntity(mockUser, "syn1", RecordSet.class)).thenReturn(recordSet);
-		when(mockFileHandleManager.getRawFileHandleUnchecked("fhLatest")).thenReturn(latestFileHandle);
-		when(mockSchemaResolver.getReconciledSchema(eq("syn1"), eq(latestFileHandle), any()))
-				.thenReturn(reconciledSchema);
-		when(mockCsvFileHandleProvider.getCsvReader(latestFileHandle, csvDescriptor)).thenReturn(mockLatestReader);
-		when(mockLatestReader.readNext()).thenReturn(new String[] { "id", "name" }, new String[] { "1", "Alice" },
-				new String[] { "", "Keyless" }, null);
-
-		when(mockEntityManager.getEntityForVersion(mockUser, "syn1", 2L, RecordSet.class))
-				.thenReturn(baselineRecordSet);
-		when(mockFileHandleManager.getRawFileHandleUnchecked("fhBaseline")).thenReturn(baselineFileHandle);
-		when(mockCsvFileHandleProvider.getCsvReader(baselineFileHandle, csvDescriptor)).thenReturn(mockBaselineReader);
-		when(mockBaselineReader.readNext()).thenReturn(new String[] { "id", "name" }, new String[] { "1", "Alice" },
-				null);
-
-		when(mockFileProvider.createTempFile(any(), any())).thenReturn(tempFile);
-		when(mockFileProvider.createFileOutputStream(tempFile)).thenReturn(new FileOutputStream(tempFile));
-
-		return new RecordSetSourceHandler(mockUser, session, mockEntityManager, mockFileHandleManager,
-				mockCsvFileHandleProvider, mockSchemaResolver, mockFileProvider,
-				mockRecordSetExporter, mockGridRowValidator, mockNodeDao);
-	}
-
 	private int countSourceRows(RecordSetSourceHandler handler) throws IOException {
 		when(mockFileProvider.createRandomAccessFile(tempFile, "r")).thenReturn(new RandomAccessFile(tempFile, "r"));
 		try (RowSourceItemReader reader = handler.getSourceRowReader()) {
@@ -418,27 +391,13 @@ public class RecordSetSourceHandlerTest {
 	}
 
 	@Test
-	public void testKeylessSourceRowImportedWhenRevisionNewer() throws IOException {
-		// Latest revision (3) is newer than the synced baseline (2): the keyless row
-		// is considered a new row and must be present in the source.
-		RecordSetSourceHandler handler = buildHandlerWithKeylessLatest(3L);
+	public void testKeylessSourceRowImportedWhenNotInBaseline() throws IOException {
+		// The synced baseline does not hold the keyless row, so it is a new row and
+		// must be present in the source.
+		RecordSetSourceHandler handler = buildHandlerWithRevisions(2L, rows(row("1", "Alice")), 3L,
+				rows(row("1", "Alice"), row("", "Keyless")));
 		// call under test
 		assertEquals(2, countSourceRows(handler));
-	}
-
-	@Test
-	public void testIsSyncedToLatest() {
-		// call under test
-		// The readable baseline is the latest revision.
-		assertTrue(RecordSetSourceHandler.isSyncedToLatest(true, 2L, 2L));
-		// The source moved ahead of the baseline.
-		assertFalse(RecordSetSourceHandler.isSyncedToLatest(true, 2L, 3L));
-		// The baseline was deleted and a newer revision is the latest.
-		assertFalse(RecordSetSourceHandler.isSyncedToLatest(false, 2L, 3L));
-		// The baseline was deleted and an older revision is the latest.
-		assertFalse(RecordSetSourceHandler.isSyncedToLatest(false, 2L, 1L));
-		// No baseline is recorded (the first sync).
-		assertFalse(RecordSetSourceHandler.isSyncedToLatest(false, null, 1L));
 	}
 
 	/**
@@ -477,7 +436,8 @@ public class RecordSetSourceHandlerTest {
 		// Latest revision (2) equals the synced baseline (2): the grid already
 		// reflects this revision, so the keyless row must NOT be re-imported (this
 		// prevents PULL -> PULL_PUSH and redundant PULLs from duplicating it).
-		RecordSetSourceHandler handler = buildHandlerWithKeylessLatest(2L);
+		RecordSetSourceHandler handler = buildHandlerWithRevisions(2L, rows(row("1", "Alice"), row("", "Keyless")),
+				2L, rows(row("1", "Alice"), row("", "Keyless")));
 		// call under test — only the complete-key row (id=1) remains in the source
 		assertEquals(1, countSourceRows(handler));
 	}
@@ -640,21 +600,31 @@ public class RecordSetSourceHandlerTest {
 	 */
 	private RecordSetSourceHandler buildHandlerWithRevisions(Long baselineVersion, List<String[]> baselineRows,
 			long latestVersion, List<String[]> latestRows) throws IOException {
+		return buildHandlerWithCsvs(baselineVersion, withIdNameHeader(baselineRows), latestVersion,
+				withIdNameHeader(latestRows), reconciledSchema);
+	}
+
+	/**
+	 * Builds a handler for a session synchronized to {@code baselineVersion} (null
+	 * for none) whose source's latest revision is {@code latestVersion}. Each CSV is
+	 * given as its lines, header first.
+	 */
+	private RecordSetSourceHandler buildHandlerWithCsvs(Long baselineVersion, List<String[]> baselineCsv,
+			long latestVersion, List<String[]> latestCsv, ReconciledSchema schema) throws IOException {
 		session.setSourceEntityVersionNumber(baselineVersion);
 		recordSet.setVersionNumber(latestVersion);
 		when(mockEntityManager.getEntity(mockUser, "syn1", RecordSet.class)).thenReturn(recordSet);
 		when(mockFileHandleManager.getRawFileHandleUnchecked("fhLatest")).thenReturn(latestFileHandle);
-		when(mockSchemaResolver.getReconciledSchema(eq("syn1"), eq(latestFileHandle), any()))
-				.thenReturn(reconciledSchema);
+		when(mockSchemaResolver.getReconciledSchema(eq("syn1"), eq(latestFileHandle), any())).thenReturn(schema);
 		when(mockCsvFileHandleProvider.getCsvReader(latestFileHandle, csvDescriptor)).thenReturn(mockLatestReader);
-		stubCsv(mockLatestReader, latestRows);
+		stubLines(mockLatestReader, latestCsv);
 		if (baselineVersion != null) {
 			when(mockEntityManager.getEntityForVersion(mockUser, "syn1", baselineVersion, RecordSet.class))
 					.thenReturn(baselineRecordSet);
 			when(mockFileHandleManager.getRawFileHandleUnchecked("fhBaseline")).thenReturn(baselineFileHandle);
 			when(mockCsvFileHandleProvider.getCsvReader(baselineFileHandle, csvDescriptor))
 					.thenReturn(mockBaselineReader);
-			stubCsv(mockBaselineReader, baselineRows);
+			stubLines(mockBaselineReader, baselineCsv);
 		}
 		when(mockFileProvider.createTempFile(any(), any())).thenReturn(tempFile);
 		when(mockFileProvider.createFileOutputStream(tempFile)).thenReturn(new FileOutputStream(tempFile));
@@ -664,14 +634,24 @@ public class RecordSetSourceHandlerTest {
 				mockGridRowValidator, mockNodeDao);
 	}
 
-	private void stubCsv(CSVReader reader, List<String[]> rows) throws IOException {
-		List<String[]> lines = new ArrayList<>(rows);
-		lines.add(null);
-		when(reader.readNext()).thenReturn(new String[] { "id", "name" }, lines.toArray(new String[0][]));
+	private static List<String[]> withIdNameHeader(List<String[]> rows) {
+		List<String[]> lines = new ArrayList<>();
+		lines.add(new String[] { "id", "name" });
+		lines.addAll(rows);
+		return lines;
 	}
 
-	private static String[] row(String id, String name) {
-		return new String[] { id, name };
+	/**
+	 * Stubs the reader to return the given lines, then the end of the file.
+	 */
+	private void stubLines(CSVReader reader, List<String[]> lines) throws IOException {
+		List<String[]> rest = new ArrayList<>(lines.subList(1, lines.size()));
+		rest.add(null);
+		when(reader.readNext()).thenReturn(lines.get(0), rest.toArray(new String[0][]));
+	}
+
+	private static String[] row(String... values) {
+		return values;
 	}
 
 	private static List<String[]> rows(String[]... rows) {
@@ -925,37 +905,6 @@ public class RecordSetSourceHandlerTest {
 	}
 
 	/**
-	 * Builds a handler for deletion-honoring tests. Uses the given baseline and
-	 * latest versions and a ReconciledSchema with explicit JSON Schema column names.
-	 * The CSV contains only a header row (no data) to keep the test minimal.
-	 */
-	private RecordSetSourceHandler buildHandlerForDeletion(long baselineVersion, long latestVersion,
-			ReconciledSchema schema, String[] csvHeader) throws IOException {
-		session.setSourceEntityVersionNumber(baselineVersion);
-		recordSet.setVersionNumber(latestVersion);
-
-		when(mockEntityManager.getEntity(mockUser, "syn1", RecordSet.class)).thenReturn(recordSet);
-		when(mockFileHandleManager.getRawFileHandleUnchecked("fhLatest")).thenReturn(latestFileHandle);
-		when(mockSchemaResolver.getReconciledSchema(eq("syn1"), eq(latestFileHandle), any()))
-				.thenReturn(schema);
-		when(mockCsvFileHandleProvider.getCsvReader(latestFileHandle, csvDescriptor)).thenReturn(mockLatestReader);
-		when(mockLatestReader.readNext()).thenReturn(csvHeader, (String[]) null);
-
-		when(mockEntityManager.getEntityForVersion(mockUser, "syn1", baselineVersion, RecordSet.class))
-				.thenReturn(baselineRecordSet);
-		when(mockFileHandleManager.getRawFileHandleUnchecked("fhBaseline")).thenReturn(baselineFileHandle);
-		when(mockCsvFileHandleProvider.getCsvReader(baselineFileHandle, csvDescriptor)).thenReturn(mockBaselineReader);
-		when(mockBaselineReader.readNext()).thenReturn(csvHeader, (String[]) null);
-
-		when(mockFileProvider.createTempFile(any(), any())).thenReturn(tempFile);
-		when(mockFileProvider.createFileOutputStream(tempFile)).thenReturn(new FileOutputStream(tempFile));
-
-		return new RecordSetSourceHandler(mockUser, session, mockEntityManager, mockFileHandleManager,
-				mockCsvFileHandleProvider, mockSchemaResolver, mockFileProvider,
-				mockRecordSetExporter, mockGridRowValidator, mockNodeDao);
-	}
-
-	/**
 	 * Build a handler over an explicit latest/baseline row pair, for tests that need a
 	 * specific value in a specific column. A null baselineRow gives the baseline
 	 * revision a header and no data rows.
@@ -986,57 +935,334 @@ public class RecordSetSourceHandlerTest {
 				mockGridRowValidator, mockNodeDao);
 	}
 
+	/**
+	 * The baseline for the per-column deletion tests: "extra" holds a value in each
+	 * of two keyed rows.
+	 */
+	private static List<String[]> extraBaseline() {
+		return rows(EXTRA_HEADER, row("1", "Alice", "x"), row("2", "Bob", "y"));
+	}
+
+	/**
+	 * The grid is synchronized to the latest revision, whose "extra" column is not
+	 * a JSON Schema property.
+	 */
 	@Test
-	public void testIsColumnDeletedByUserWhenFullySyncedAndNotSchemaProperty() throws IOException {
-		// Source has [id, name, extra]. "extra" is NOT in the JSON schema and the grid is
-		// fully synced (baseline == latest) → an absent-from-grid "extra" is a user deletion.
-		ReconciledSchema schema = new ReconciledSchema(
-				List.of(new ColumnModel().setName("id").setColumnType(ColumnType.INTEGER),
-						new ColumnModel().setName("name").setColumnType(ColumnType.STRING).setMaximumSize(50L),
-						new ColumnModel().setName("extra").setColumnType(ColumnType.STRING).setMaximumSize(50L)),
-				List.of(),
-				List.of("id", "name")); // JSON schema: id and name only, not extra
+	public void testIsColumnDeletedByUserWithBaselineAsLatestRevision() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(5L, extraBaseline(), 5L, extraBaseline(),
+				schemaWithNonPropertyColumns("extra"));
 
-		RecordSetSourceHandler handler = buildHandlerForDeletion(5L, 5L, schema,
-				new String[] { "id", "name", "extra" });
-
-		// call under test — "extra" was deleted by the user and is not in JSON schema
+		// call under test
 		assertTrue(handler.isColumnDeletedByUser("extra"));
 	}
 
+	/**
+	 * A JSON Schema property is always imported, even when its values are
+	 * unchanged.
+	 */
 	@Test
 	public void testIsColumnDeletedByUserWithJsonSchemaProperty() throws IOException {
-		// "key" IS a JSON schema property → always imported, never treated as a deletion.
 		ReconciledSchema schema = new ReconciledSchema(
 				List.of(new ColumnModel().setName("id").setColumnType(ColumnType.INTEGER),
 						new ColumnModel().setName("name").setColumnType(ColumnType.STRING).setMaximumSize(50L),
 						new ColumnModel().setName("key").setColumnType(ColumnType.STRING).setMaximumSize(50L)),
-				List.of(),
-				List.of("id", "name", "key")); // key IS in JSON schema
+				List.of(), List.of("id", "name", "key"));
+		List<String[]> csv = rows(row("id", "name", "key"), row("1", "Alice", "k1"), row("2", "Bob", "k2"));
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, csv, 3L, csv, schema);
 
-		RecordSetSourceHandler handler = buildHandlerForDeletion(5L, 5L, schema,
-				new String[] { "id", "name", "key" });
-
-		// call under test — key must be imported because it is a JSON schema property
+		// call under test
 		assertFalse(handler.isColumnDeletedByUser("key"));
 	}
 
+	/**
+	 * With no synced version there is no baseline, so no deletion is inferred.
+	 */
 	@Test
-	public void testIsColumnDeletedByUserWhenSourceIsNewerThanBaseline() throws IOException {
-		// baseline (2) < latest (5): the source moved ahead, so deletion-honoring is
-		// disabled and no absent column is treated as a user deletion.
-		ReconciledSchema schema = new ReconciledSchema(
-				List.of(new ColumnModel().setName("id").setColumnType(ColumnType.INTEGER),
-						new ColumnModel().setName("name").setColumnType(ColumnType.STRING).setMaximumSize(50L),
-						new ColumnModel().setName("extra").setColumnType(ColumnType.STRING).setMaximumSize(50L)),
-				List.of(),
-				List.of("id", "name")); // extra not in JSON schema
+	public void testIsColumnDeletedByUserWithNullBaselineVersion() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(null, rows(), 3L, extraBaseline(),
+				schemaWithNonPropertyColumns("extra"));
 
-		RecordSetSourceHandler handler = buildHandlerForDeletion(2L, 5L, schema,
-				new String[] { "id", "name", "extra" });
-
-		// call under test — version gate disables deletion honoring
+		// call under test
 		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * PLFM-10134: a newer revision that leaves the column's values unchanged, such
+	 * as one another session pushed without edits, keeps the column deleted.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithNewerRevisionAndSameValues() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L, extraBaseline(),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * A push writes rows in the pushing grid's order, so a reordered revision does
+	 * not change the column.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithRowsReordered() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("2", "Bob", "y"), row("1", "Alice", "x")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithOtherColumnChanged() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alicia", "x"), row("2", "Bob", "y")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * A column added to the source is not in the baseline, so it is imported even
+	 * though the deleted column stays deleted.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithColumnAddedToSource() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(new String[] { "id", "name", "extra", "added" }, row("1", "Alice", "x", "new"),
+						row("2", "Bob", "y", "new")),
+				schemaWithNonPropertyColumns("extra", "added"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+		assertFalse(handler.isColumnDeletedByUser("added"));
+	}
+
+	/**
+	 * A column missing from the baseline is imported even when it has no values, so
+	 * the user sees the source's new column.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithColumnNotInBaseline() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L,
+				rows(new String[] { "id", "name" }, row("1", "Alice")), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "")), schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * A row removed from the source holds no data the grid has not seen.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithRowRemovedFromSource() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "x")), schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithRowAddedWithoutValue() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "x"), row("2", "Bob", "y"), row("3", "Carol", "")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * A row added with a value in the column is data the user has not seen.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithRowAddedWithValue() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "x"), row("2", "Bob", "y"), row("3", "Carol", "z")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithColumnValueChanged() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "changed"), row("2", "Bob", "y")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithColumnValueCleared() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", ""), row("2", "Bob", "y")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * Values are compared after translation, so a re-exported CSV that formats a
+	 * number differently does not change the column.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithReformattedValue() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, rows(EXTRA_HEADER, row("1", "Alice", "1.50")),
+				3L, rows(EXTRA_HEADER, row("1", "Alice", "1.5")),
+				schemaWithNonPropertyColumns(ColumnType.DOUBLE, "extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithKeylessRowUnchanged() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L,
+				rows(EXTRA_HEADER, row("", "Keyless", "x"), row("1", "Alice", "y")), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "y"), row("", "Keyless", "x")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * Without a key, a keyless row removed from the source cannot be told apart from
+	 * one whose value changed, so the column is imported.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithKeylessRowRemovedFromSource() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L,
+				rows(EXTRA_HEADER, row("", "Keyless", "x"), row("1", "Alice", "y")), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "y")), schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * A repeated key is a row added since the baseline, so its value is data the
+	 * user has not seen.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithDuplicateKeyRowWithValue() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, extraBaseline(), 3L,
+				rows(EXTRA_HEADER, row("1", "Alice", "x"), row("2", "Bob", "y"), row("1", "Alice", "z")),
+				schemaWithNonPropertyColumns("extra"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("extra"));
+	}
+
+	/**
+	 * The baseline for the BOOLEAN column deletion tests: "flag" is true in one row
+	 * and blank in the other.
+	 */
+	private static List<String[]> flagBaseline() {
+		return rows(FLAG_HEADER, row("1", "Alice", "true"), row("2", "Bob", ""));
+	}
+
+	/**
+	 * PLFM-10134: a blank BOOLEAN cell translates to false, which a push writes
+	 * back, so a revision pushed without edits holds false where the baseline held
+	 * a blank cell.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithBlankBooleanPushedAsFalse() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, flagBaseline(), 3L,
+				rows(FLAG_HEADER, row("1", "Alice", "true"), row("2", "Bob", "false")),
+				schemaWithNonPropertyColumns(ColumnType.BOOLEAN, "flag"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("flag"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithBooleanRowAddedWithoutValue() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, flagBaseline(), 3L,
+				rows(FLAG_HEADER, row("1", "Alice", "true"), row("2", "Bob", ""), row("3", "Carol", "")),
+				schemaWithNonPropertyColumns(ColumnType.BOOLEAN, "flag"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("flag"));
+	}
+
+	@Test
+	public void testIsColumnDeletedByUserWithBooleanValueCleared() throws IOException {
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L, flagBaseline(), 3L,
+				rows(FLAG_HEADER, row("1", "Alice", ""), row("2", "Bob", "")),
+				schemaWithNonPropertyColumns(ColumnType.BOOLEAN, "flag"));
+
+		// call under test
+		assertFalse(handler.isColumnDeletedByUser("flag"));
+	}
+
+	/**
+	 * A blank list cell translates to [""], which a push writes back, and a row
+	 * added with a blank list cell has no value in the column.
+	 */
+	@Test
+	public void testIsColumnDeletedByUserWithBlankListCells() throws IOException {
+		String[] header = { "id", "name", "tags" };
+		RecordSetSourceHandler handler = buildHandlerWithCsvs(2L,
+				rows(header, row("1", "Alice", "[\"a\"]"), row("2", "Bob", "")), 3L,
+				rows(header, row("1", "Alice", "[\"a\"]"), row("2", "Bob", "[\"\"]"), row("3", "Carol", "")),
+				schemaWithNonPropertyColumns(ColumnType.STRING_LIST, "tags"));
+
+		// call under test
+		assertTrue(handler.isColumnDeletedByUser("tags"));
+	}
+
+	@Test
+	public void testColumnsDeletedByUserWithUnchangedChangedAndAddedColumns() {
+		Map<String, ConValue> blankValues = Map.of("unchanged1", text(""), "unchanged2", text(""), "changed1",
+				text(""), "changed2", text(""), "added1", text(""), "added2", text(""));
+		ColumnValueDigests baseline = new ColumnValueDigests(
+				Set.of("unchanged1", "unchanged2", "changed1", "changed2"), blankValues);
+		baseline.addRow("k1", Map.of("unchanged1", text("a"), "unchanged2", text("b"), "changed1", text("c"),
+				"changed2", text("d")));
+		ColumnValueDigests latest = new ColumnValueDigests(blankValues.keySet(), blankValues);
+		latest.addRow("k1", Map.of("unchanged1", text("a"), "unchanged2", text("b"), "changed1", text("c2"),
+				"changed2", text("d2"), "added1", text("e"), "added2", text("f")));
+
+		// call under test
+		Set<String> deleted = RecordSetSourceHandler.columnsDeletedByUser(blankValues.keySet(), baseline, latest);
+
+		assertEquals(Set.of("unchanged1", "unchanged2"), deleted);
+	}
+
+	/**
+	 * A schema of (id, name) followed by the given STRING columns. Only id and name
+	 * are JSON Schema properties.
+	 */
+	private static ReconciledSchema schemaWithNonPropertyColumns(String... columnNames) {
+		return schemaWithNonPropertyColumns(ColumnType.STRING, columnNames);
+	}
+
+	/**
+	 * A schema of (id, name) followed by the given columns of the given type. Only
+	 * id and name are JSON Schema properties.
+	 */
+	private static ReconciledSchema schemaWithNonPropertyColumns(ColumnType type, String... columnNames) {
+		List<ColumnModel> columns = new ArrayList<>(List.of(
+				new ColumnModel().setName("id").setColumnType(ColumnType.INTEGER),
+				new ColumnModel().setName("name").setColumnType(ColumnType.STRING).setMaximumSize(50L)));
+		for (String columnName : columnNames) {
+			columns.add(new ColumnModel().setName(columnName).setColumnType(type)
+					.setMaximumSize(ColumnType.STRING.equals(type) ? 50L : null));
+		}
+		return new ReconciledSchema(columns, List.of(), List.of("id", "name"));
+	}
+
+	private static ConValue text(String value) {
+		return new ConValue(ConType.STRING, value);
 	}
 
 	/**
@@ -1047,12 +1273,7 @@ public class RecordSetSourceHandlerTest {
 	 */
 	@Test
 	public void testIsColumnDeletedByUserWithDeletedBaselineVersion() throws IOException {
-		ReconciledSchema schema = new ReconciledSchema(
-				List.of(new ColumnModel().setName("id").setColumnType(ColumnType.INTEGER),
-						new ColumnModel().setName("name").setColumnType(ColumnType.STRING).setMaximumSize(50L),
-						new ColumnModel().setName("extra").setColumnType(ColumnType.STRING).setMaximumSize(50L)),
-				List.of(),
-				List.of("id", "name")); // extra not in JSON schema
+		ReconciledSchema schema = schemaWithNonPropertyColumns("extra");
 		session.setSourceEntityVersionNumber(2L);
 		recordSet.setVersionNumber(1L);
 
