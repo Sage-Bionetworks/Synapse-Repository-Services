@@ -56,5 +56,7 @@ public class GridUpdateSpecialistFactoryTest {
 		assertTrue(prompt.contains("undefined"));
 		// At least one conformance-checked example is still rendered into the prompt.
 		assertTrue(prompt.contains("\"batch\""));
+		// The specialist must refuse to generate identifier values without explicit curator authorization.
+		assertTrue(prompt.contains("Never change identifier columns on your own judgment"));
 	}
 }
