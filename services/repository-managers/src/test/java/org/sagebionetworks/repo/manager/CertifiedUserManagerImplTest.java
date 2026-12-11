@@ -714,10 +714,14 @@ public class CertifiedUserManagerImplTest {
 		previousPR.setPassed(true);
 		previousPR.setRevoked(false);
 		when(quizResponseDao.getLatestPassingRecord(quizGenerator.getId(), 666L)).thenReturn(Optional.of(previousPR));
-		
-		assertThrows(UnauthorizedException.class, () -> {			
+		when(certifiedUsersDAO.isCertifiedUser("666")).thenReturn(true);
+
+		assertThrows(UnauthorizedException.class, () -> {
 			certifiedUserManager.submitCertificationQuizResponse(userInfo, quizResponse);
 		});
+
+		verify(quizResponseDao, never()).create(any(), any());
+		verify(certifiedUsersDAO, never()).addCertifiedUser(anyLong(), anyBoolean());
 	}
 	
 	@Test
@@ -751,6 +755,92 @@ public class CertifiedUserManagerImplTest {
 		verify(mockTransactionalMessenger).sendMessageAfterCommit(userInfo.getId().toString(), ObjectType.CERTIFIED_USER_PASSING_RECORD, ChangeType.CREATE);
 	}
 	
+	// PLFM-10151: a user removed from the certified users without revoking their passing record must be able to retake the quiz
+	@Test
+	public void testSubmitCertificationQuizWithUnrevokedPassingRecordAndNotCertified() throws Exception {
+		when(s3Utility.doesExist(CertifiedUserManagerImpl.S3_QUESTIONNAIRE_KEY)).thenReturn(true);
+		QuizGenerator quizGenerator = createQuizGenerator();
+		JSONObjectAdapter adapter = new JSONObjectAdapterImpl();
+		quizGenerator.writeToJSONObject(adapter);
+		when(s3Utility.downloadFromS3ToString(CertifiedUserManagerImpl.S3_QUESTIONNAIRE_KEY)).thenReturn(adapter.toJSONString());
+		QuizResponse quizResponse = createPassingQuizResponse(quizGenerator.getId());
+		UserInfo userInfo = new UserInfo(false, 666L, AuthorizationConstants.DEFAULT_REALM_ID);
+		QuizResponse created = createPassingQuizResponse(quizGenerator.getId());
+		created.setCreatedBy(userInfo.getId().toString());
+		created.setCreatedOn(new Date());
+		created.setId(10101L);
+		when(quizResponseDao.create(eq(quizResponse), any(PassingRecord.class))).thenReturn(created);
+		when(userGroupDao.get(666L)).thenReturn(new UserGroup().setId("666").setIsIndividual(true));
+
+		PassingRecord previousPR = new PassingRecord().setResponseId(9999L).setPassed(true).setRevoked(false);
+		when(quizResponseDao.getLatestPassingRecord(quizGenerator.getId(), 666L)).thenReturn(Optional.of(previousPR));
+		when(certifiedUsersDAO.isCertifiedUser("666")).thenReturn(false);
+
+		// call under test
+		PassingRecord result = certifiedUserManager.submitCertificationQuizResponse(userInfo, quizResponse);
+
+		assertTrue(result.getPassed());
+		verify(quizResponseDao).create(eq(quizResponse), any(PassingRecord.class));
+		verify(certifiedUsersDAO).addCertifiedUser(666L, true);
+		verify(mockTransactionalMessenger).sendMessageAfterCommit(userInfo.getId().toString(), ObjectType.CERTIFIED_USER_PASSING_RECORD, ChangeType.CREATE);
+	}
+
+	@Test
+	public void testSetUserCertificationStatusWithCertified() throws Exception {
+		UserInfo adminUser = new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID);
+		when(userGroupDao.get(111L)).thenReturn(new UserGroup().setId("111").setIsIndividual(true));
+
+		// call under test
+		certifiedUserManager.setUserCertificationStatus(adminUser, 111L, true);
+
+		verify(userGroupDao).get(111L);
+		verify(certifiedUsersDAO).addCertifiedUser(111L, true);
+		verifyNoMoreInteractions(quizResponseDao);
+	}
+
+	@Test
+	public void testSetUserCertificationStatusWithUncertifiedAndUnrevokedPassingRecord() throws Exception {
+		UserInfo adminUser = new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID);
+		PassingRecord passingRecord = new PassingRecord().setResponseId(123L).setPassed(true).setRevoked(false);
+		when(quizResponseDao.getLatestPassingRecord(1L, 111L)).thenReturn(Optional.of(passingRecord));
+
+		// call under test
+		certifiedUserManager.setUserCertificationStatus(adminUser, 111L, false);
+
+		verify(quizResponseDao).revokeQuizResponse(123L);
+		verify(certifiedUsersDAO).removeCertifiedUser(111L);
+		verify(mockTransactionalMessenger).sendMessageAfterCommit("111", ObjectType.CERTIFIED_USER_PASSING_RECORD, ChangeType.UPDATE);
+	}
+
+	@Test
+	public void testSetUserCertificationStatusWithUncertifiedAndNoPassingRecord() throws Exception {
+		UserInfo adminUser = new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID);
+		when(quizResponseDao.getLatestPassingRecord(1L, 111L)).thenReturn(Optional.empty());
+
+		// call under test
+		certifiedUserManager.setUserCertificationStatus(adminUser, 111L, false);
+
+		verify(quizResponseDao).getLatestPassingRecord(1L, 111L);
+		verifyNoMoreInteractions(quizResponseDao);
+		verify(certifiedUsersDAO).removeCertifiedUser(111L);
+		verify(mockTransactionalMessenger).sendMessageAfterCommit("111", ObjectType.CERTIFIED_USER_PASSING_RECORD, ChangeType.UPDATE);
+	}
+
+	@Test
+	public void testSetUserCertificationStatusWithNonAdmin() throws Exception {
+		UserInfo nonAdmin = new UserInfo(false, 2L, AuthorizationConstants.DEFAULT_REALM_ID);
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			certifiedUserManager.setUserCertificationStatus(nonAdmin, 111L, false);
+		});
+
+		verifyNoMoreInteractions(quizResponseDao);
+		verifyNoMoreInteractions(certifiedUsersDAO);
+		verifyNoMoreInteractions(userGroupDao);
+		verifyNoMoreInteractions(mockTransactionalMessenger);
+	}
+
 	@Test
 	public void testGetQuizResponses() throws Exception {
 		UserInfo userInfo = new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID);
