@@ -1394,6 +1394,11 @@ public class StackConfigurationImpl implements StackConfiguration {
 	}
 
 	@Override
+	public String getEmailImagesBaseUrl() {
+		return configuration.getProperty("org.sagebionetworks.email.images.base.url");
+	}
+
+	@Override
 	public String getCrossAccountBedrockRoleArn() {
 		return configuration.getProperty("org.sagebionetworks.cross.account.bedrock.role.arn");
 	}

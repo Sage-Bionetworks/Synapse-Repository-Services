@@ -202,6 +202,14 @@ public class StackConfigurationImplUnitTest {
 	}
 
 	@Test
+	public void testGetEmailImagesBaseUrl() {
+		when(mockProperties.getProperty("org.sagebionetworks.email.images.base.url")).thenReturn("https://static.prod.sagebase.org/email-images");
+
+		// Call under test
+		assertEquals("https://static.prod.sagebase.org/email-images", config.getEmailImagesBaseUrl());
+	}
+
+	@Test
 	public void testGetMarkdownServiceEndpointFromTemplate() {
 		when(mockProperties.getProperty("org.sagebionetworks.markdown.service.endpoint.template")).thenReturn("https://md2html.%s.sagebase.org/md2html");
 		when(mockProperties.getProperty("org.sagebionetworks.stack")).thenReturn("prod");
