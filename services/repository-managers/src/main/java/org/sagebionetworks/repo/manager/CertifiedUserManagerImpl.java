@@ -361,12 +361,14 @@ public class CertifiedUserManagerImpl implements CertifiedUserManager {
 		}
 		QuizGenerator quizGenerator = retrieveCertificationQuizGenerator();
 		
-		// don't let someone take the test twice, unless it has been revoked
-		quizResponseDao.getLatestPassingRecord(quizGenerator.getId(), userInfo.getId())
+		// don't let someone take the test twice, unless it has been revoked. A user who was removed from the
+		// certified users without revoking the passing record must still be able to retake it (PLFM-10151)
+		boolean hasUnrevokedPassingRecord = quizResponseDao.getLatestPassingRecord(quizGenerator.getId(), userInfo.getId())
 			.filter(pr -> pr.getPassed() && !pr.getRevoked())
-			.ifPresent( pr -> {
-				throw new UnauthorizedException("You have already passed the certification test.");
-			});
+			.isPresent();
+		if (hasUnrevokedPassingRecord && certifiedUsersDao.isCertifiedUser(userInfo.getId().toString())) {
+			throw new UnauthorizedException("You have already passed the certification test.");
+		}
 		
 		Date now = new Date();
 		
@@ -385,15 +387,29 @@ public class CertifiedUserManagerImpl implements CertifiedUserManager {
 		return passingRecord;
 	}
 	
+	@WriteTransaction
 	@Override
 	public void setUserCertificationStatus(UserInfo userInfo, Long principalId, boolean isCertified) throws DatastoreException, NotFoundException {
 		if (!userInfo.isAdmin()) throw new UnauthorizedException("You are not a Synapse Administrator.");
 		if (isCertified) {
-			UserGroup userGroup = userGroupDao.get(userInfo.getId());
+			UserGroup userGroup = userGroupDao.get(principalId);
 			certifiedUsersDao.addCertifiedUser(principalId, userGroup.getIsIndividual());
 		} else {
-			certifiedUsersDao.removeCertifiedUser(principalId);
+			revokeLatestPassingRecordAndRemoveCertifiedUser(retrieveCertificationQuizGenerator().getId(), principalId);
 		}
+	}
+
+	private void revokeLatestPassingRecordAndRemoveCertifiedUser(long quizId, Long principalId) {
+		// We cover our bases with potential edge cases when the user is in the certified group (which is our source of truth for checking certification)
+		// but records are not present or are in a bad state in the database
+		quizResponseDao.getLatestPassingRecord(quizId, principalId)
+			.filter( pr -> pr.getPassed() && !pr.getRevoked())
+			.map(PassingRecord::getResponseId)
+			.ifPresent(quizResponseDao::revokeQuizResponse);
+
+		certifiedUsersDao.removeCertifiedUser(principalId);
+
+		transactionalMessenger.sendMessageAfterCommit(principalId.toString(), ObjectType.CERTIFIED_USER_PASSING_RECORD, ChangeType.UPDATE);
 	}
 	
 
@@ -469,18 +485,9 @@ public class CertifiedUserManagerImpl implements CertifiedUserManager {
 		QuizGenerator quizGenerator = retrieveCertificationQuizGenerator();
 		
 		long quizId = quizGenerator.getId();
-		
-		// We cover our bases with potential edge cases when the user is in the certified group (which is our source of truth for checking certification)
-		// but records are not present or are in a bad state in the database
-		quizResponseDao.getLatestPassingRecord(quizId, principalId)
-			.filter( pr -> pr.getPassed() && !pr.getRevoked())
-			.map(PassingRecord::getResponseId)
-			.ifPresent(quizResponseDao::revokeQuizResponse);
 
-		certifiedUsersDao.removeCertifiedUser(principalId);
-		
-		transactionalMessenger.sendMessageAfterCommit(principalId.toString(), ObjectType.CERTIFIED_USER_PASSING_RECORD, ChangeType.UPDATE);
-		
+		revokeLatestPassingRecordAndRemoveCertifiedUser(quizId, principalId);
+
 		return quizResponseDao.getLatestPassingRecord(quizId, principalId).orElse(null);
 	}
 }

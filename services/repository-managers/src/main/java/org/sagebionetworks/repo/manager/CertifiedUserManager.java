@@ -71,8 +71,10 @@ public interface CertifiedUserManager {
 
 
 	/**
-	 * For integration testing purposes, this sets the 'certified user' status of the 
-	 * user referred to by 'principalId' to the value given by 'isCertified'.  
+	 * For integration testing purposes, this sets the 'certified user' status of the
+	 * user referred to by 'principalId' to the value given by 'isCertified'.
+	 * Setting the status to false also revokes the user's latest passing record, as
+	 * {@link #revokeCertification(UserInfo, Long)} does, but does not require the user to be certified.
 	 * Can only be invoked by a Synapse administrator
 	 * @param userInfo
 	 * @param principalId
