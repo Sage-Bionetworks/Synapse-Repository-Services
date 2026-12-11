@@ -630,7 +630,7 @@ public class AuthenticationServiceImplTest {
 		request.setRedirectUrl("https://domain.com");
 		ProvidedUserInfo info = new ProvidedUserInfo();
 		info.setUsersVerifiedEmail("first.last@arcusbio.com");
-		info.setSubject("00u2m9l0blAPEL5lB357");
+		info.setSubject("arcus-subject");
 		when(mockOAuthManager.validateUserWithProvider(request.getProvider(), request.getAuthenticationCode(), request.getRedirectUrl())).thenReturn(info);
 		when(mockUserManager.lookupOidcBindingBySubject(any(), any())).thenReturn(Optional.empty());
 
