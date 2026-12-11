@@ -10,3 +10,6 @@ target/
 *.pyc
 .claude/
 .factorypath
+coverage-data/
+rerun-maven-args.txt
+rerun-state.json
