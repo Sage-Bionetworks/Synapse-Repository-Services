@@ -824,6 +824,38 @@ public class DocuSignClientTest {
 	}
 
 	@Test
+	public void testGetTemplateId() {
+		stubEnvelopeTemplate("env-1", "tpl-original");
+
+		// call under test
+		assertEquals("tpl-original", client.getTemplateId("env-1"));
+	}
+
+	@Test
+	public void testGetTemplateIdWithMoreThanOneTemplate() {
+		stubEnvelopeTemplate("env-1", "tpl-a", "tpl-b");
+
+		IllegalStateException ex = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			client.getTemplateId("env-1");
+		});
+
+		assertEquals("Expected envelope env-1 to have been created from exactly one template but found 2.",
+				ex.getMessage());
+	}
+
+	@Test
+	public void testGetTemplateIdWithNullEnvelopeId() {
+		IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			client.getTemplateId(null);
+		});
+
+		assertEquals("envelopeId is required.", ex.getMessage());
+		verifyNoInteractions(mockDocuSignEnvelopesApi);
+	}
+
+	@Test
 	public void testCorrectEnvelopeWithEnvelopeReportingNoTemplate() {
 		// Without knowing the template the envelope was built from there is nowhere to take the tab
 		// placements of the recipient being added from, so the correction fails before the envelope

@@ -1,0 +1,12 @@
+{
+	"description": "Internal, persistence only (never part of the REST API): the eDUC envelopes routed for a request, stored as DATA_ACCESS_REQUEST.EDUC_ENVELOPES. Each amendment of a completed eDUC is pushed on top of the envelope it amends, and cancelling removes the top one; the top one is the request's current envelope.",
+	"properties": {
+		"snapshots": {
+			"type": "array",
+			"description": "The envelopes, oldest first.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.dataaccess.internal.EDucEnvelopeSnapshot"
+			}
+		}
+	}
+}

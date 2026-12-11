@@ -58,7 +58,7 @@ public class DBORequestTest {
 		backup.setModifiedBy(505L);
 		backup.setModifiedOn(1700000100000L);
 		backup.setEtag("etag-1234");
-		backup.setEDucContentHash("hash");
+		backup.setEDucEnvelopesJson("{\"snapshots\":[{\"envelopeId\":\"envelope-abc\",\"contentHash\":\"hash\"}]}");
 		backup.setRequestSerialized(blob);
 		return backup;
 	}
@@ -91,11 +91,11 @@ public class DBORequestTest {
 	}
 
 	/**
-	 * @return The row the DAO writes for the given request, with the content hash of {@link #createBackup(byte[])}
+	 * @return The row the DAO writes for the given request, with the eDUC envelopes of {@link #createBackup(byte[])}
 	 */
 	private static DBORequest createExpectedRequest(RequestInterface dto) {
 		DBORequest expected = RequestUtils.toDbo(dto);
-		expected.setEDucContentHash("hash");
+		expected.setEDucEnvelopesJson("{\"snapshots\":[{\"envelopeId\":\"envelope-abc\",\"contentHash\":\"hash\"}]}");
 		return expected;
 	}
 

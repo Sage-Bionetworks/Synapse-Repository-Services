@@ -140,7 +140,7 @@ public class EDucEnvelopeNotificationDaoImplAutowiredTest {
 		dto.setResearchProjectId(rp.getId());
 		dto.setCreatedBy(individualGroup.getId());
 		dto.setModifiedBy(individualGroup.getId());
-		dto.setEDucSignatureEnvelopeId(envelopeId);
+		if (envelopeId!=null) dto.setEDucSignatureEnvelopeId(envelopeId);
 		return requestDao.create(dto);
 	}
 
