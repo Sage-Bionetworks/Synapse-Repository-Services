@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 
 import org.sagebionetworks.grid.workers.message.ConnectionMessage;
 import org.sagebionetworks.grid.workers.message.DisconnectedMessage;
+import org.sagebionetworks.grid.workers.message.NewPatchFileRegistrationMessage;
 import org.sagebionetworks.grid.workers.message.NewPatchRegistrationMessage;
 import org.sagebionetworks.grid.workers.message.PingMessage;
 import org.sagebionetworks.grid.workers.message.SynchronizeClockMessage;
@@ -84,22 +85,30 @@ public class GridEventListener {
 	public void onNewPatchRegistration(NewPatchRegistrationMessage message) {
 		ValidateArgument.required(message, "message");
 		boolean isNew = manager.savePatch(message.getContext(), message.getPatchId(), message.getBody());
-		// Let the caller know we have accepted their patch so they no longer need to
-		// keep a copy.
-		publisher.publishEventResponse(message.getContext(), JsonRxMessageType.ResponseComplete,
-				message.getRequestId());
+		acceptPatch(message.getContext(), message.getRequestId(), isNew);
+	}
+
+	@EventListener
+	public void onNewPatchFileRegistration(NewPatchFileRegistrationMessage message) {
+		ValidateArgument.required(message, "message");
+		boolean isNew = manager.savePatchFile(message.getContext(), message.getS3Key());
+		acceptPatch(message.getContext(), message.getRequestId(), isNew);
+	}
+
+	/**
+	 * Let the caller know its patch is accepted, so it no longer needs to keep a
+	 * copy, and let all other connected replicas know of a new patch.
+	 */
+	private void acceptPatch(EventContext caller, Integer requestId, boolean isNew) {
+		publisher.publishEventResponse(caller, JsonRxMessageType.ResponseComplete, requestId);
 
 		if (isNew) {
-			/*
-			 * This is a new patch so let all other connected replicas know there is a new
-			 * patch.
-			 */
-			List<EventContext> contexts = manager.listActiveConnections(message.getContext().getConnectionId()).stream()
+			List<EventContext> contexts = manager.listActiveConnections(caller.getConnectionId()).stream()
 					// exclude the caller from the patch notification.
-					.filter(Predicate.not(c -> message.getContext().getConnectionId().equals(c.getConnectionId())))
+					.filter(Predicate.not(c -> caller.getConnectionId().equals(c.getConnectionId())))
 					.map(c -> new EventContext(EventType.MESSAGE, c.getSource(), c.getConnectionId()))
 					.collect(Collectors.toList());
-			
+
 			publisher.publishEventResponses(contexts, JsonRxMessageType.Notification, "new-patch");
 		}
 	}

@@ -1,6 +1,6 @@
 package org.sagebionetworks.repo.model.grid.patch.compact;
 
-import java.nio.charset.StandardCharsets;
+import java.io.Reader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -9,10 +9,10 @@ import java.util.stream.Collectors;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.model.grid.patch.Patch;
 import org.sagebionetworks.repo.model.grid.patch.operation.Operation;
-import org.sagebionetworks.repo.model.grid.patch.operation.builder.OperationBuilder;
 import org.sagebionetworks.repo.model.grid.patch.operation.OperationType;
 import org.sagebionetworks.util.ValidateArgument;
 
@@ -72,6 +72,26 @@ public class PatchCompactSerializable {
 	}
 
 	/**
+	 * Read the patch ID from the start of a compact patch, reading no further than
+	 * its header.
+	 * 
+	 * @param compact the patch as compact JSON
+	 * @return the patch ID
+	 * @throws org.json.JSONException if the patch does not start with a header
+	 */
+	public static LogicalTimestamp peekPatchId(Reader compact) {
+		ValidateArgument.required(compact, "compact");
+		JSONTokener tokener = new JSONTokener(compact);
+		if (tokener.nextClean() != '[') {
+			throw tokener.syntaxError("A patch must be a JSON array");
+		}
+		if (!(tokener.nextValue() instanceof JSONArray header)) {
+			throw tokener.syntaxError("A patch must start with a header array");
+		}
+		return LogicalTimestampCompactSerializable.deserialize(header.getJSONArray(0));
+	}
+
+	/**
 	 * Serialize a {@link Patch} to a compact JSON array.
 	 * 
 	 * @param patch
@@ -79,37 +99,40 @@ public class PatchCompactSerializable {
 	 */
 	public static JSONArray serialize(Patch patch) {
 		JSONArray compact = new JSONArray();
-		JSONArray header = new JSONArray().put(0, LogicalTimestampCompactSerializable.serialize(patch.getPatchId()));
+		JSONArray header = serializeHeader(patch.getPatchId());
 		if (patch.getMetadata() != null) {
 			header.put(1, new JSONObject(patch.getMetadata()));
 		}
 		compact.put(0, header);
-		for (int i = 0; i < patch.getOperations().size(); i++) {
-			Operation op = patch.getOperations().get(i);
-			OperationSerializable<?> serializer = map.get(op.getType());
-			if (serializer == null) {
-				throw new IllegalArgumentException("Unknown type: " + op.getType());
-			}
-			JSONArray serializedOperation = serializeWithHelper(serializer, op);
-			compact.put(serializedOperation);
+		for (Operation op : patch.getOperations()) {
+			compact.put(serializeOperation(op));
 		}
-
 		return compact;
 	}
 
 	/**
-	 * Calculate the number of bytes needed to serialize the given operation
-	 * builder, assuming it is issued an operation ID with the maximum size.
+	 * Serialize the header of a patch that has no metadata.
 	 * 
-	 * @param <T>
-	 * @param builder
+	 * @param patchId
 	 * @return
 	 */
-	public static <T extends Operation> int calculateOperationSizeBytes(OperationBuilder builder) {
-		Operation op = builder.build(new LogicalTimestamp().setReplicaId(Long.MAX_VALUE).setSequenceNumber(Long.MAX_VALUE));
-		OperationSerializable<T> serializer = (OperationSerializable<T>) map.get(op.getType());
-		JSONArray arr = serializer.serialize((T) op);
-		return arr.toString().getBytes(StandardCharsets.UTF_8).length;
+	public static JSONArray serializeHeader(LogicalTimestamp patchId) {
+		return new JSONArray().put(0, LogicalTimestampCompactSerializable.serialize(patchId));
+	}
+
+	/**
+	 * Serialize one operation of a patch. The operation's ID is not written: it
+	 * follows from the operation's position in the patch.
+	 * 
+	 * @param op
+	 * @return
+	 */
+	public static JSONArray serializeOperation(Operation op) {
+		OperationSerializable<?> serializer = map.get(op.getType());
+		if (serializer == null) {
+			throw new IllegalArgumentException("Unknown type: " + op.getType());
+		}
+		return serializeWithHelper(serializer, op);
 	}
 
 	/**
