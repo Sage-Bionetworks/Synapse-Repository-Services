@@ -1,0 +1,53 @@
+{
+  "description": "A trusted OAuth client registered to run curation tasks. Only the Access and Compliance Team may create or change a registration.",
+  "properties": {
+    "executorId": {
+      "type": "string",
+      "description": "The unique ID of this executor."
+    },
+    "oauthClientId": {
+      "type": "string",
+      "description": "The ID of the verified OAuth client that is the executor."
+    },
+    "endpointUrl": {
+      "type": "string",
+      "description": "The https URL Synapse POSTs {taskId, runId, subjectToken} to. Exactly one of endpointUrl and launch is set."
+    },
+    "launch": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.CirroLaunch",
+      "description": "How Synapse launches the executor on Cirro. Exactly one of endpointUrl and launch is set."
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "$ref": "org.sagebionetworks.repo.model.oauth.OAuthScope"
+      },
+      "description": "The most an access token issued to this executor may grant."
+    },
+    "supportedTaskProperties": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The concreteTypes of the CurationTaskProperties this executor can run."
+    },
+    "description": {
+      "type": "string",
+      "description": "What this executor does."
+    },
+    "createdBy": {
+      "type": "string",
+      "description": "The principal ID of the user who registered this executor."
+    },
+    "createdOn": {
+      "type": "string",
+      "description": "When this executor was registered.",
+      "format": "date-time"
+    },
+    "modifiedOn": {
+      "type": "string",
+      "description": "When this registration last changed.",
+      "format": "date-time"
+    }
+  }
+}

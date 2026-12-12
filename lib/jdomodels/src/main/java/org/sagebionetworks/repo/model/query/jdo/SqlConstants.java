@@ -1508,6 +1508,13 @@ public class SqlConstants {
     public static final String COL_CURATION_TASK_STATE_UPDATED_ON = "STATE_UPDATED_ON";
     public static final String COL_CURATION_TASK_DUE_DATE = "DUE_DATE";
 
+    public static final String TABLE_TASK_EXECUTOR = "TASK_EXECUTOR";
+    public static final String COL_TASK_EXECUTOR_CLIENT_ID = "CLIENT_ID";
+    public static final String COL_TASK_EXECUTOR_EXECUTOR_ID = "EXECUTOR_ID";
+    public static final String COL_TASK_EXECUTOR_ETAG = "ETAG";
+    public static final String COL_TASK_EXECUTOR_REGISTRATION = "REGISTRATION";
+    public static final String DDL_TASK_EXECUTOR = "schema/TaskExecutor-ddl.sql";
+
 
     // Table to track a record set validation summary for a specific version
  	public static final String TABLE_RECORDSET_VALIDATION_STATS					= "RECORDSET_VALIDATION_STATS";
