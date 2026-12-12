@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
+#
+#   ./local/synapse up        build the checkout, start the stack, seed a test user (first run about 15 minutes)
+#   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
+#   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
+#   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
+#   ./local/synapse status    what is running, and where
+#   ./local/synapse logs      follow the backend's log
+#   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
+#
+# Needs Docker with 6 GB of memory. The host's ~/.m2/repository is read, never written.
+set -euo pipefail
+cd "$(dirname "$0")"
+DC=(docker compose -f compose.yml)
+API=http://localhost:8080/services-repository-develop-SNAPSHOT
+STACK_BUILDER_REF=${STACK_BUILDER_REF:-develop}
+export SYNAPSE_LOCAL_UID="$(id -u)" SYNAPSE_LOCAL_GID="$(id -g)"
+export SYNAPSE_LOCAL_HOST_M2="${SYNAPSE_LOCAL_HOST_M2:-$HOME/.m2/repository}"
+
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
+
+preflight() {
+	docker info >/dev/null 2>&1 || die "Docker is not running."
+	if ! running; then
+		for port in 8080 4566; do
+			if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "Port $port is in use by another program."; fi
+		done
+	fi
+	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2
+}
+
+# Synapse-Stack-Builder names the buckets, topics and queues of a stack: from a checkout when STACK_BUILDER_DIR is
+# set, otherwise from GitHub at STACK_BUILDER_REF.
+stack_builder_config() {
+	local f
+	for f in repo/sns-and-sqs-config.json repo/kinesis-log-streams.json s3/s3-buckets-config.json; do
+		if [ -n "${STACK_BUILDER_DIR:-}" ]; then
+			cp "$STACK_BUILDER_DIR/src/main/resources/templates/$f" .stack-builder/
+		else
+			curl -fsSL -o ".stack-builder/${f#*/}" \
+				"https://raw.githubusercontent.com/Sage-Bionetworks/Synapse-Stack-Builder/$STACK_BUILDER_REF/src/main/resources/templates/$f" \
+				|| die "Could not fetch $f from Synapse-Stack-Builder; set STACK_BUILDER_DIR to a checkout."
+		fi
+	done
+}
+
+build() {
+	say "Building the checkout (first run about 10 minutes)"
+	"${DC[@]}" run --rm --no-deps backend bash local/backend.sh build
+}
+
+wait_backend() {
+	say "Starting the backend (about 3 minutes)"
+	until curl -sf -m 3 "$API/repo/v1/version" >/dev/null; do
+		running backend || { "${DC[@]}" logs --tail 60 backend; die "The backend stopped; see its log above."; }
+		if "${DC[@]}" logs --no-log-prefix backend 2>/dev/null | grep -q 'startup failed due to previous errors'; then
+			"${DC[@]}" logs --no-log-prefix backend | grep -m 3 'Caused by' || true
+			die "A web application failed to start; see ./local/synapse logs."
+		fi
+		sleep 5
+	done
+	echo "    up: $(curl -sf "$API/repo/v1/version")"
+}
+
+seed() {
+	say "Seeding a certified test user"
+	"${DC[@]}" run --rm tools python -u seed.py
+}
+
+addresses() {
+	cat <<EOF
+
+  REST API    $API/{repo,auth,file}/v1
+  Admin       HTTP basic admin:admin on GET $API/repo/v1/admin/user/1/token
+  Test user   local/.state/user.json (user name, password and access token)
+  Python      SYNAPSE_CONFIG_FILE=local/.state/synapseConfig (synapseclient, pointed at this stack)
+  LocalStack  http://localhost.localstack.cloud:4566
+EOF
+}
+
+case "${1:-}" in
+	up)
+		preflight
+		stack_builder_config
+		"${DC[@]}" up -d mysql localstack
+		[ "${2:-}" = --no-build ] || build
+		"${DC[@]}" up -d --build backend proxy markdown
+		wait_backend
+		seed
+		addresses ;;
+	restart)
+		build
+		"${DC[@]}" restart backend
+		# proxy and markdown share the backend's network, so they restart with it
+		"${DC[@]}" up -d --force-recreate --no-deps proxy markdown
+		wait_backend ;;
+	verify)
+		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
+		say "Verifying the running stack"
+		"${DC[@]}" run --rm tools python -u verify.py
+		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
+		if "${DC[@]}" logs --no-log-prefix backend 2>/dev/null \
+			| grep -E 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' | head -5 | grep .; then
+			die "The backend called real AWS (with the fake key, so nothing happened there); see the lines above."
+		fi
+		echo "  OK    no call reached real AWS (checked the backend's log)" ;;
+	it)
+		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
+		shift
+		reports=../integration-test/target/failsafe-reports
+		rm -rf "$reports"
+		rc=0
+		"${DC[@]}" run --rm it bash local/backend.sh it "$@" || rc=$?
+		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
+		if grep -lE 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' \
+			"$reports"/*.txt 2>/dev/null; then
+			die "The test classes above reached real AWS instead of LocalStack (with the fake key, so nothing happened there)."
+		fi
+		exit "$rc" ;;
+	seed) seed ;;
+	status) "${DC[@]}" ps --format 'table {{.Service}}\t{{.Status}}'; addresses ;;
+	logs) "${DC[@]}" logs -f backend ;;
+	down)
+		say "Stopping the stack and deleting its data"
+		"${DC[@]}" --profile tools down -v --remove-orphans ;;
+	*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

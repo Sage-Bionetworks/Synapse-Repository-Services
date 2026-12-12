@@ -1,0 +1,40 @@
+---
+#
+# Builds the checkout as a local stack on MySQL and LocalStack (local/README.md), proves it works with
+# ./local/synapse verify, and tears it down. It needs no AWS account and no secret, so it runs on any pull request,
+# a fork's included.
+#
+name: local-stack
+
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - local/**
+      - .github/workflows/local_stack.yml
+      - lib/stackConfiguration/**
+      - services/repository-managers/src/main/java/org/sagebionetworks/repo/manager/config/**
+      - services/repository/src/main/java/org/sagebionetworks/repo/web/filter/throttle/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local_stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      # What the build downloads and installs; the stack's own artifacts are rebuilt every run
+      - uses: actions/cache@v4
+        with:
+          path: local/.m2
+          key: local-stack-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: local-stack-m2-
+      - run: ./local/synapse up
+      - run: ./local/synapse verify
+      - if: failure()
+        run: docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend localstack
+      - if: always()
+        run: ./local/synapse down
