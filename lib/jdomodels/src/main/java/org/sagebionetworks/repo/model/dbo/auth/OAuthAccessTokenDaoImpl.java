@@ -71,10 +71,10 @@ public class OAuthAccessTokenDaoImpl implements OAuthAccessTokenDao {
 	
 	@Override
 	@WriteTransaction
-	public void deleteAccessTokenRecord(String tokenId) {
+	public boolean deleteAccessTokenRecord(String tokenId) {
 		String sql = "DELETE FROM " + TABLE_OAUTH_ACCESS_TOKEN + " WHERE " + COL_OAUTH_ACCESS_TOKEN_TOKEN_ID + "=?";
 		
-		jdbcTemplate.update(sql, tokenId);
+		return jdbcTemplate.update(sql, tokenId) > 0;
 	}
 	
 	@Override

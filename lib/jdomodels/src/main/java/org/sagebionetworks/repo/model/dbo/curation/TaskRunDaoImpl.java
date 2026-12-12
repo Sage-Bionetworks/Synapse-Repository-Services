@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.model.dbo.curation;
 import java.sql.Timestamp;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.sagebionetworks.ids.IdGenerator;
@@ -88,6 +89,25 @@ public class TaskRunDaoImpl implements TaskRunDao {
 		}
 		// The row lock taken by the update keeps other claims out until this transaction ends
 		return Optional.of(jdbcTemplate.queryForObject("SELECT ATTEMPTS FROM CURATION_TASK_RUN WHERE ID = ?", Long.class, runId));
+	}
+
+	@Override
+	@WriteTransaction
+	public boolean bindRefreshToken(Long runId, Long refreshTokenId) {
+		return jdbcTemplate.update("UPDATE CURATION_TASK_RUN SET REFRESH_TOKEN_ID = ?, ETAG = UUID() WHERE ID = ? AND REFRESH_TOKEN_ID IS NULL",
+				refreshTokenId, runId) == 1;
+	}
+
+	@Override
+	public Optional<Long> getRunIdForRefreshToken(Long refreshTokenId) {
+		return jdbcTemplate.queryForList("SELECT ID FROM CURATION_TASK_RUN WHERE REFRESH_TOKEN_ID = ?", Long.class, refreshTokenId)
+				.stream().findFirst();
+	}
+
+	@Override
+	public Optional<Long> getRefreshTokenId(Long runId) {
+		return jdbcTemplate.queryForList("SELECT REFRESH_TOKEN_ID FROM CURATION_TASK_RUN WHERE ID = ?", Long.class, runId).stream()
+				.filter(Objects::nonNull).findFirst();
 	}
 
 	/**

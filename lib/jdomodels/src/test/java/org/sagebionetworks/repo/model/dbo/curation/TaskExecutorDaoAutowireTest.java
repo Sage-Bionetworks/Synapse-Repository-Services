@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -30,6 +31,8 @@ import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.annotation.Transactional;
 
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(locations = { "classpath:jdomodels-test-context.xml" })
@@ -153,6 +156,35 @@ class TaskExecutorDaoAutowireTest {
 	void testGetWithNonExistentExecutorId() {
 		// call under test
 		assertEquals(Optional.empty(), dao.get("executor-" + UUID.randomUUID()));
+	}
+
+	@Test
+	void testIsExecutorClientWithRegisteredAndUnregisteredClients() {
+		dao.create(userId, newRegistration(clientOne));
+
+		// call under test
+		assertTrue(dao.isExecutorClient(clientOne));
+		assertFalse(dao.isExecutorClient(clientTwo));
+	}
+
+	@Transactional("txManager")
+	@Test
+	void testGetExecutorIdForShareWithRegisteredAndUnregisteredClients() {
+		TaskExecutorRegistration created = dao.create(userId, newRegistration(clientOne));
+
+		// call under test
+		assertEquals(Optional.of(created.getExecutorId()), dao.getExecutorIdForShare(clientOne));
+		assertEquals(Optional.empty(), dao.getExecutorIdForShare(clientTwo));
+	}
+
+	@Test
+	void testGetExecutorIdForShareWithoutTransaction() {
+		dao.create(userId, newRegistration(clientOne));
+
+		assertThrows(IllegalTransactionStateException.class, () -> {
+			// call under test
+			dao.getExecutorIdForShare(clientOne);
+		});
 	}
 
 	@Test

@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.internal.TaskExecutorContent;
 import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
+import org.sagebionetworks.repo.transactions.MandatoryWriteTransaction;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.dao.DuplicateKeyException;
@@ -50,6 +51,18 @@ public class TaskExecutorDaoImpl implements TaskExecutorDao {
 	public Optional<TaskExecutorRegistration> get(String executorId) {
 		return jdbcTemplate.query("SELECT * FROM TASK_EXECUTOR WHERE EXECUTOR_ID = ?", ROW_MAPPER, executorId).stream().findFirst()
 				.map(TaskExecutorDaoImpl::toDto);
+	}
+
+	@Override
+	public boolean isExecutorClient(String oauthClientId) {
+		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM TASK_EXECUTOR WHERE CLIENT_ID = ?", Long.class, Long.parseLong(oauthClientId)) > 0;
+	}
+
+	@Override
+	@MandatoryWriteTransaction
+	public Optional<String> getExecutorIdForShare(String oauthClientId) {
+		return jdbcTemplate.queryForList("SELECT EXECUTOR_ID FROM TASK_EXECUTOR WHERE CLIENT_ID = ? FOR SHARE", String.class,
+				Long.parseLong(oauthClientId)).stream().findFirst();
 	}
 
 	@Override

@@ -22,12 +22,19 @@ import org.sagebionetworks.repo.model.Node;
 import org.sagebionetworks.repo.model.NodeDAO;
 import org.sagebionetworks.repo.model.UserGroup;
 import org.sagebionetworks.repo.model.UserGroupDAO;
+import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
+import org.sagebionetworks.repo.model.auth.SectorIdentifier;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
+import org.sagebionetworks.repo.model.oauth.OAuthClient;
+import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
+import org.sagebionetworks.repo.model.oauth.OIDCClaimsRequest;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
@@ -67,10 +74,18 @@ class TaskRunDaoAutowireTest {
 	@Autowired
 	private UserGroupDAO userGroupDao;
 
+	@Autowired
+	private OAuthClientDao oauthClientDao;
+
+	@Autowired
+	private OAuthRefreshTokenDao oauthRefreshTokenDao;
+
 	private Long userId;
 	private String projectId;
 	private Long taskOne;
 	private Long taskTwo;
+	private String sectorIdentifierUri;
+	private String clientId;
 
 	@BeforeEach
 	void before() {
@@ -91,11 +106,29 @@ class TaskRunDaoAutowireTest {
 
 		taskOne = createTask("batch-one");
 		taskTwo = createTask("batch-two");
+
+		sectorIdentifierUri = "https://" + UUID.randomUUID() + ".org";
+		SectorIdentifier sectorIdentifier = new SectorIdentifier();
+		sectorIdentifier.setSectorIdentifierUri(sectorIdentifierUri);
+		sectorIdentifier.setSecret(UUID.randomUUID().toString());
+		sectorIdentifier.setCreatedBy(userId);
+		sectorIdentifier.setCreatedOn(new Date().getTime());
+		oauthClientDao.createSectorIdentifier(sectorIdentifier);
+
+		clientId = oauthClientDao.createOAuthClient(new OAuthClient()
+				.setClient_name("executor client " + UUID.randomUUID())
+				.setCreatedBy(userId.toString())
+				.setSector_identifier(sectorIdentifierUri)
+				.setSector_identifier_uri("https://client.uri.com/path/to/json/file")
+				.setVerified(true)
+				.setEtag(UUID.randomUUID().toString())).getClient_id();
 	}
 
 	@AfterEach
 	void after() {
-		// Deleting the project cascades to its tasks and their runs
+		// Deleting the client cascades to its refresh tokens, and deleting the project to its tasks and their runs
+		oauthClientDao.deleteOAuthClient(clientId);
+		oauthClientDao.deleteSectorIdentifer(sectorIdentifierUri);
 		nodeDao.delete(projectId);
 		userGroupDao.delete(userId.toString());
 	}
@@ -125,6 +158,20 @@ class TaskRunDaoAutowireTest {
 				.setSubmissionVersionNumber(2L)
 				.setBatchId("batch-2026-12-12")
 				.setAttestationTextVersion("v1");
+	}
+
+	private Long createRefreshToken() {
+		OAuthRefreshTokenInformation metadata = new OAuthRefreshTokenInformation()
+				.setName(UUID.randomUUID().toString())
+				.setPrincipalId(userId.toString())
+				.setClientId(clientId)
+				.setScopes(List.of(OAuthScope.view))
+				.setClaims(new OIDCClaimsRequest())
+				.setAuthorizedOn(new Date())
+				.setModifiedOn(new Date())
+				.setLastUsed(new Date())
+				.setEtag(UUID.randomUUID().toString());
+		return Long.valueOf(oauthRefreshTokenDao.createRefreshToken("abcdef", metadata).getTokenId());
 	}
 
 	private static Date scheduled(long seconds) {
@@ -160,6 +207,7 @@ class TaskRunDaoAutowireTest {
 				.setModifiedOn(created.getCreatedOn());
 		assertEquals(expected, created);
 		assertEquals(Optional.of(created), dao.get(created.getRunId()));
+		assertEquals(Optional.empty(), dao.getRefreshTokenId(created.getRunId()));
 		// Due at once, with no attempt claimed yet
 		assertEquals(Optional.of(1L), dao.claimAttempt(created.getRunId(), new Date(), scheduled(0)));
 	}
@@ -216,6 +264,22 @@ class TaskRunDaoAutowireTest {
 				.setModifiedOn(updated.getModifiedOn());
 		assertEquals(expected, updated);
 		assertEquals(Optional.of(updated), dao.get(created.getRunId()));
+	}
+
+	@Test
+	void testUpdateWithBoundRun() {
+		Long runId = createRunDueAt(taskOne, scheduled(5));
+		Long tokenId = createRefreshToken();
+		assertTrue(dao.bindRefreshToken(runId, tokenId));
+
+		// call under test
+		dao.update(dao.get(runId).get().setMessage("Exchanging the subject token"));
+
+		// The binding, the attempt count and the next attempt's time have their own columns, which update leaves alone
+		assertEquals(Optional.of(tokenId), dao.getRefreshTokenId(runId));
+		assertEquals(List.of(), dao.getDueRunIds(scheduled(4), 10));
+		assertEquals(List.of(runId), dao.getDueRunIds(scheduled(5), 10));
+		assertEquals(Optional.of(2L), dao.claimAttempt(runId, scheduled(5), scheduled(15)));
 	}
 
 	@Test
@@ -308,6 +372,37 @@ class TaskRunDaoAutowireTest {
 	}
 
 	@Test
+	void testBindRefreshTokenWithUnboundRun() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+		Long otherRunId = dao.create(newRun(taskTwo)).getRunId();
+		Long tokenId = createRefreshToken();
+
+		// call under test
+		boolean bound = dao.bindRefreshToken(runId, tokenId);
+
+		assertTrue(bound);
+		assertEquals(Optional.of(tokenId), dao.getRefreshTokenId(runId));
+		assertEquals(Optional.of(runId), dao.getRunIdForRefreshToken(tokenId));
+		assertEquals(Optional.empty(), dao.getRefreshTokenId(otherRunId));
+	}
+
+	@Test
+	void testBindRefreshTokenWithBoundRun() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+		Long firstTokenId = createRefreshToken();
+		Long secondTokenId = createRefreshToken();
+		assertTrue(dao.bindRefreshToken(runId, firstTokenId));
+
+		// call under test
+		boolean bound = dao.bindRefreshToken(runId, secondTokenId);
+
+		assertFalse(bound);
+		assertEquals(Optional.of(firstTokenId), dao.getRefreshTokenId(runId));
+		assertEquals(Optional.of(runId), dao.getRunIdForRefreshToken(firstTokenId));
+		assertEquals(Optional.empty(), dao.getRunIdForRefreshToken(secondTokenId));
+	}
+
+	@Test
 	void testDeleteCurationTaskWithRun() {
 		Long runId = dao.create(newRun(taskOne)).getRunId();
 		TaskRun other = dao.create(newRun(taskTwo));
@@ -317,6 +412,20 @@ class TaskRunDaoAutowireTest {
 
 		assertEquals(Optional.empty(), dao.get(runId));
 		assertEquals(Optional.of(other), dao.get(other.getRunId()));
+	}
+
+	@Test
+	void testDeleteTokenWithBoundRun() {
+		TaskRun created = dao.create(newRun(taskOne));
+		Long tokenId = createRefreshToken();
+		assertTrue(dao.bindRefreshToken(created.getRunId(), tokenId));
+
+		// call under test
+		oauthRefreshTokenDao.deleteToken(tokenId.toString());
+
+		assertEquals(Optional.empty(), dao.getRefreshTokenId(created.getRunId()));
+		assertEquals(Optional.empty(), dao.getRunIdForRefreshToken(tokenId));
+		assertEquals(Optional.of(created), dao.get(created.getRunId()));
 	}
 
 }

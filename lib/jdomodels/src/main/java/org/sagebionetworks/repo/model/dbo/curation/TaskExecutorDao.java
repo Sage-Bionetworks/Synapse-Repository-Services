@@ -14,6 +14,17 @@ public interface TaskExecutorDao {
 	Optional<TaskExecutorRegistration> get(String executorId);
 
 	/**
+	 * @return true if the OAuth client is registered as an executor
+	 */
+	boolean isExecutorClient(String oauthClientId);
+
+	/**
+	 * @return the ID of the executor the OAuth client is registered as, holding a shared lock on the registration until
+	 *         the transaction ends, so that a delete of the registration waits for the transaction to end
+	 */
+	Optional<String> getExecutorIdForShare(String oauthClientId);
+
+	/**
 	 * Replaces every field but executorId, oauthClientId, createdBy and createdOn.
 	 * 
 	 * @throws org.sagebionetworks.repo.web.NotFoundException if the executor does not exist

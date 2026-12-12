@@ -45,4 +45,21 @@ public interface TaskRunDao {
 	 */
 	Optional<Long> claimAttempt(Long runId, Date now, Date nextAttemptOn);
 
+	/**
+	 * Binds a refresh token to a run that has none.
+	 * 
+	 * @return false if the run already has a refresh token
+	 */
+	boolean bindRefreshToken(Long runId, Long refreshTokenId);
+
+	/**
+	 * @return the ID of the run the refresh token is bound to
+	 */
+	Optional<Long> getRunIdForRefreshToken(Long refreshTokenId);
+
+	/**
+	 * @return the ID of the refresh token bound to the run
+	 */
+	Optional<Long> getRefreshTokenId(Long runId);
+
 }
