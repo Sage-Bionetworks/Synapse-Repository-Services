@@ -26,8 +26,11 @@ import static org.mockito.Mockito.when;
 import static org.sagebionetworks.repo.manager.file.FileHandleManagerImpl.MAX_REQUESTS_PER_CALL;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.DEFAULT_REALM_ID;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -46,6 +49,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.zip.GZIPOutputStream;
 
 import org.apache.commons.io.FileUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -132,6 +136,7 @@ import software.amazon.awssdk.services.cloudwatch.model.StandardUnit;
 import com.amazonaws.services.s3.model.GeneratePresignedUrlRequest;
 import com.amazonaws.services.s3.model.ObjectMetadata;
 import com.amazonaws.services.s3.model.PutObjectRequest;
+import com.amazonaws.services.s3.model.S3Object;
 import com.amazonaws.services.s3.model.StorageClass;
 import com.amazonaws.services.s3.transfer.TransferManager;
 import com.amazonaws.services.s3.transfer.Upload;
@@ -3247,5 +3252,127 @@ public class FileHandleManagerImplTest {
 		expectedFileEvent.setTimestamp(timestamp);
 		expectedFileEvent.setSessionId(user.getContext().getSessionId());
 		return expectedFileEvent;
+	}
+
+	private void stubS3Object(String fileHandleId, byte[] content, String contentEncoding) {
+		stubS3Object(fileHandleId, new ByteArrayInputStream(content), contentEncoding);
+	}
+
+	private void stubS3Object(String fileHandleId, InputStream content, String contentEncoding) {
+		S3FileHandle handle = new S3FileHandle();
+		handle.setId(fileHandleId);
+		handle.setBucketName("bucket");
+		handle.setKey("key");
+		when(mockFileHandleDao.get(fileHandleId)).thenReturn(handle);
+		ObjectMetadata metadata = new ObjectMetadata();
+		metadata.setContentType("application/json; charset=UTF-8");
+		metadata.setContentEncoding(contentEncoding);
+		S3Object object = new S3Object();
+		object.setObjectMetadata(metadata);
+		object.setObjectContent(content);
+		when(mockS3Client.getObject("bucket", "key")).thenReturn(object);
+	}
+
+	private static byte[] gzip(byte[] content) throws IOException {
+		ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+		try (GZIPOutputStream gzip = new GZIPOutputStream(compressed)) {
+			gzip.write(content);
+		}
+		return compressed.toByteArray();
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndContentWithinLimit() throws IOException {
+		stubS3Object("123", "{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8), null);
+
+		// call under test
+		String content = manager.downloadFileToString("123", 1024);
+
+		assertEquals("{\"batchId\":\"b1\"}", content);
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndContentAtLimit() throws IOException {
+		stubS3Object("123", new byte[1024], null);
+
+		// call under test
+		String content = manager.downloadFileToString("123", 1024);
+
+		assertEquals(1024, content.length());
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndContentPastLimit() {
+		ByteArrayInputStream content = new ByteArrayInputStream(new byte[4096]);
+		stubS3Object("123", content, null);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
+				.getMessage();
+
+		assertEquals("The file is larger than 1024 bytes.", message);
+		// The read stops one byte past the limit
+		assertEquals(4096 - 1025, content.available());
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndGzipWithinLimit() throws IOException {
+		stubS3Object("123", gzip("{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8)), "gzip");
+
+		// call under test
+		String content = manager.downloadFileToString("123", 1024);
+
+		assertEquals("{\"batchId\":\"b1\"}", content);
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndGzipInflatingPastLimit() throws IOException {
+		byte[] compressed = gzip(new byte[100 * 1024]);
+		// Only the decompressed content is past the limit
+		assertTrue(compressed.length < 1024);
+		stubS3Object("123", compressed, "gzip");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
+				.getMessage();
+
+		assertEquals("The file is larger than 1024 bytes.", message);
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndGzipEncodingOfPlainContent() {
+		stubS3Object("123", "{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8), "gzip");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
+				.getMessage();
+
+		assertEquals("The file is not valid gzip.", message);
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndTruncatedGzip() throws IOException {
+		byte[] compressed = gzip("{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8));
+		stubS3Object("123", Arrays.copyOf(compressed, compressed.length / 2), "gzip");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
+				.getMessage();
+
+		assertEquals("The file is not valid gzip.", message);
+	}
+
+	@Test
+	public void testDownloadFileToStringWithMaxBytesAndExternalFileHandle() {
+		ExternalFileHandle handle = new ExternalFileHandle();
+		handle.setId("123");
+		when(mockFileHandleDao.get("123")).thenReturn(handle);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
+				.getMessage();
+
+		assertEquals("File: 123 is not an S3 file.", message);
+		verify(mockS3Client, never()).getObject(anyString(), anyString());
 	}
 }

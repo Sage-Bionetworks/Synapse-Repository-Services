@@ -272,6 +272,15 @@ public interface FileHandleManager {
 	String downloadFileToString(String fileHandleId) throws IOException;
 
 	/**
+	 * Retrieves an S3 file as text, decompressing it if its Content-Encoding is gzip, and refuses it once its
+	 * decompressed content passes maxBytes, whatever size the file handle records.
+	 *
+	 * @throws IllegalArgumentException if the decompressed content is more than maxBytes, or the content is not valid
+	 *                                  gzip although its Content-Encoding is gzip
+	 */
+	String downloadFileToString(String fileHandleId, int maxBytes) throws IOException;
+
+	/**
 	 * 
 	 * @param userInfo
 	 * @param fileHandle

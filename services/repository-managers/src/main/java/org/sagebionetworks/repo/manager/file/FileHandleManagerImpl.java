@@ -6,7 +6,9 @@ import static org.sagebionetworks.downloadtools.FileUtils.DEFAULT_FILE_CHARSET;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -26,6 +28,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.ZipException;
 
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -1058,12 +1062,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	 * @return
 	 */
 	public String downloadFileToString(String fileHandleId) throws IOException {
-		FileHandle file = fileHandleDao.get(fileHandleId);
-		if(!(file instanceof S3FileHandle)) {
-			throw new IllegalArgumentException("File: "+fileHandleId+" is not an S3 file.");
-		}
-		S3FileHandle s3Handle = (S3FileHandle) file;
-		S3Object s3Object = s3Client.getObject(s3Handle.getBucketName(), s3Handle.getKey());
+		S3Object s3Object = getS3Object(fileHandleId);
 		try {
 			ObjectMetadata metadata = s3Object.getObjectMetadata();
 			String contentEncoding = metadata.getContentEncoding();
@@ -1075,6 +1074,35 @@ public class FileHandleManagerImpl implements FileHandleManager {
 			// unconditionally close the stream
 			s3Object.close();
 		}	
+	}
+
+	@Override
+	public String downloadFileToString(String fileHandleId, int maxBytes) throws IOException {
+		try (S3Object s3Object = getS3Object(fileHandleId); InputStream decoded = decode(s3Object)) {
+			// The cap applies to the decompressed bytes, so neither the recorded size nor gzip can get past it
+			byte[] bytes = decoded.readNBytes(maxBytes + 1);
+			if (bytes.length > maxBytes) {
+				throw new IllegalArgumentException("The file is larger than " + maxBytes + " bytes.");
+			}
+			Charset charset = ContentTypeUtil.getCharsetFromContentTypeString(s3Object.getObjectMetadata().getContentType());
+			return new String(bytes, charset == null ? DEFAULT_FILE_CHARSET : charset);
+		} catch (ZipException | EOFException e) {
+			throw new IllegalArgumentException("The file is not valid gzip.", e);
+		}
+	}
+
+	private static InputStream decode(S3Object s3Object) throws IOException {
+		InputStream content = s3Object.getObjectContent();
+		return GZIP_CONTENT_ENCODING.equals(s3Object.getObjectMetadata().getContentEncoding()) ? new GZIPInputStream(content) : content;
+	}
+
+	private S3Object getS3Object(String fileHandleId) {
+		FileHandle file = fileHandleDao.get(fileHandleId);
+		if(!(file instanceof S3FileHandle)) {
+			throw new IllegalArgumentException("File: "+fileHandleId+" is not an S3 file.");
+		}
+		S3FileHandle s3Handle = (S3FileHandle) file;
+		return s3Client.getObject(s3Handle.getBucketName(), s3Handle.getKey());
 	}
 
 	@Override
