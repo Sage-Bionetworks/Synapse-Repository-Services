@@ -1,0 +1,125 @@
+package org.sagebionetworks.repo.manager.curation;
+
+import java.net.URI;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import org.sagebionetworks.repo.manager.AuthorizationManager;
+import org.sagebionetworks.repo.model.AuthorizationUtils;
+import org.sagebionetworks.repo.model.UnauthorizedException;
+import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
+import org.sagebionetworks.repo.transactions.WriteTransaction;
+import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.ValidateArgument;
+import org.springframework.stereotype.Service;
+
+/**
+ * The registry of the executors that run curation tasks. Only the Access and Compliance Team or an administrator may
+ * change it; any authenticated user may read it.
+ */
+@Service
+public class TaskExecutorManager {
+
+	// A run needs no more, and 'authorize' would let its access token issue tokens bound to no run
+	private static final Set<OAuthScope> ALLOWED_SCOPES = EnumSet.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
+
+	private static final Pattern EXECUTOR_HOST = Pattern.compile(
+			"[a-z0-9-]+\\.(execute-api\\.[a-z0-9-]+\\.amazonaws\\.com|lambda-url\\.[a-z0-9-]+\\.on\\.aws)",
+			Pattern.CASE_INSENSITIVE);
+
+	private final TaskExecutorDao taskExecutorDao;
+	private final OAuthClientDao oauthClientDao;
+	private final AuthorizationManager authorizationManager;
+
+	public TaskExecutorManager(TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao,
+			AuthorizationManager authorizationManager) {
+		this.taskExecutorDao = taskExecutorDao;
+		this.oauthClientDao = oauthClientDao;
+		this.authorizationManager = authorizationManager;
+	}
+
+	/**
+	 * @return the URL Synapse POSTs an invocation of the executor to
+	 */
+	public static String getInvocationUrl(TaskExecutorRegistration registration) {
+		return registration.getLaunch() == null ? registration.getEndpointUrl() : registration.getLaunch().getLaunchUrl();
+	}
+
+	@WriteTransaction
+	public TaskExecutorRegistration create(UserInfo user, TaskExecutorRegistration registration) {
+		validate(user, registration);
+		return taskExecutorDao.create(user.getId(), registration);
+	}
+
+	public TaskExecutorRegistration get(UserInfo user, String executorId) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(executorId, "executorId");
+		AuthorizationUtils.disallowAnonymous(user);
+		return taskExecutorDao.get(executorId).orElseThrow(() -> new NotFoundException("Executor not found: " + executorId));
+	}
+
+	/**
+	 * The executor's OAuth client cannot be changed.
+	 */
+	@WriteTransaction
+	public TaskExecutorRegistration update(UserInfo user, TaskExecutorRegistration registration) {
+		validate(user, registration);
+		TaskExecutorRegistration existing = get(user, registration.getExecutorId());
+		ValidateArgument.requirement(existing.getOauthClientId().equals(registration.getOauthClientId()),
+				"The oauthClientId of an executor cannot be changed.");
+		return taskExecutorDao.update(registration);
+	}
+
+	@WriteTransaction
+	public void delete(UserInfo user, String executorId) {
+		checkACTOrAdmin(user);
+		ValidateArgument.required(executorId, "executorId");
+		taskExecutorDao.delete(executorId);
+	}
+
+	private void validate(UserInfo user, TaskExecutorRegistration registration) {
+		checkACTOrAdmin(user);
+		ValidateArgument.required(registration, "registration");
+		ValidateArgument.requiredNotBlank(registration.getExecutorId(), "executorId");
+		ValidateArgument.required(registration.getOauthClientId(), "oauthClientId");
+		ValidateArgument.requirement(isClientVerified(oauthClientDao, registration.getOauthClientId()),
+				"The oauthClientId must name an existing, verified OAuth client.");
+		ValidateArgument.requirement((registration.getEndpointUrl() == null) != (registration.getLaunch() == null),
+				"Exactly one of endpointUrl and launch must be set.");
+		String invocationUrl = getInvocationUrl(registration);
+		ValidateArgument.required(invocationUrl, "launch.launchUrl");
+		validateEndpoint(invocationUrl);
+		ValidateArgument.requiredNotEmpty(registration.getScopes(), "scopes");
+		ValidateArgument.requirement(ALLOWED_SCOPES.containsAll(registration.getScopes()),
+				"An executor's scopes may only be view, download and modify.");
+		ValidateArgument.requiredNotEmpty(registration.getSupportedTaskProperties(), "supportedTaskProperties");
+	}
+
+	private void checkACTOrAdmin(UserInfo user) {
+		ValidateArgument.required(user, "user");
+		if (!authorizationManager.isACTTeamMemberOrAdmin(user)) {
+			throw new UnauthorizedException("Only the Access and Compliance Team or an administrator may change an executor registration.");
+		}
+	}
+
+	static boolean isClientVerified(OAuthClientDao oauthClientDao, String clientId) {
+		try {
+			return oauthClientDao.isOauthClientVerified(clientId);
+		} catch (NotFoundException e) {
+			return false;
+		}
+	}
+
+	private void validateEndpoint(String url) {
+		URI uri = URI.create(url);
+		boolean noQueryOrFragment = uri.getQuery() == null && uri.getFragment() == null;
+		ValidateArgument.requirement("https".equals(uri.getScheme()) && uri.getPort() == -1 && noQueryOrFragment
+				&& uri.getHost() != null && EXECUTOR_HOST.matcher(uri.getHost()).matches(),
+				"The executor URL must be an https URL, with no port, query or fragment, of an API Gateway (*.execute-api.<region>.amazonaws.com) or Lambda function URL (*.lambda-url.<region>.on.aws) host.");
+	}
+}

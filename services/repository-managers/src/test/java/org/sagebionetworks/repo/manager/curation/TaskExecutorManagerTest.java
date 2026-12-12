@@ -1,0 +1,359 @@
+package org.sagebionetworks.repo.manager.curation;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.util.Date;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.repo.manager.AuthorizationManager;
+import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.UnauthorizedException;
+import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
+import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
+import org.sagebionetworks.repo.web.NotFoundException;
+
+@ExtendWith(MockitoExtension.class)
+public class TaskExecutorManagerTest {
+
+	@Mock
+	private TaskExecutorDao mockTaskExecutorDao;
+	@Mock
+	private OAuthClientDao mockOAuthClientDao;
+	@Mock
+	private AuthorizationManager mockAuthorizationManager;
+
+	@InjectMocks
+	private TaskExecutorManager manager;
+
+	private UserInfo actUser;
+	private TaskExecutorRegistration intake;
+	private TaskExecutorRegistration created;
+
+	@BeforeEach
+	public void before() {
+		actUser = new UserInfo(false, 101L, AuthorizationConstants.DEFAULT_REALM_ID);
+		intake = new TaskExecutorRegistration()
+				.setExecutorId("intake")
+				.setOauthClientId("555")
+				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke")
+				.setScopes(List.of(OAuthScope.view, OAuthScope.modify))
+				.setSupportedTaskProperties(List.of(FileBasedMetadataTaskProperties.class.getName()))
+				.setDescription("Registers a contributor's batch");
+		created = new TaskExecutorRegistration()
+				.setExecutorId("intake")
+				.setOauthClientId("555")
+				.setEndpointUrl(intake.getEndpointUrl())
+				.setScopes(intake.getScopes())
+				.setSupportedTaskProperties(intake.getSupportedTaskProperties())
+				.setDescription(intake.getDescription())
+				.setCreatedBy("101")
+				.setCreatedOn(new Date(1_000L))
+				.setModifiedOn(new Date(1_000L));
+	}
+
+	private void stubACTAndVerifiedClient(String clientId) {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+		when(mockOAuthClientDao.isOauthClientVerified(clientId)).thenReturn(true);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke",
+			"https://ABC123.Execute-Api.us-west-2.amazonaws.com",
+			"https://xyz789.lambda-url.eu-west-1.on.aws/",
+			"https://xyz789.lambda-url.us-east-1.on.aws/invoke/path" })
+	public void testCreateWithAllowedEndpoint(String endpointUrl) {
+		intake.setEndpointUrl(endpointUrl);
+		stubACTAndVerifiedClient("555");
+		when(mockTaskExecutorDao.create(101L, intake)).thenReturn(created);
+
+		// call under test
+		TaskExecutorRegistration result = manager.create(actUser, intake);
+
+		assertEquals(created, result);
+	}
+
+	@Test
+	public void testCreateWithCirroLaunch() {
+		TaskExecutorRegistration cirro = new TaskExecutorRegistration()
+				.setExecutorId("cirro")
+				.setOauthClientId("666")
+				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch")
+						.setCirroClientId("cirro-client").setProjectId("cirro-project").setPipelineId("qc-pipeline"))
+				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
+				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
+		stubACTAndVerifiedClient("666");
+		when(mockTaskExecutorDao.create(101L, cirro)).thenReturn(cirro);
+
+		// call under test
+		TaskExecutorRegistration result = manager.create(actUser, cirro);
+
+		assertEquals(cirro, result);
+	}
+
+	@Test
+	public void testCreateWithDisallowedLaunchUrl() {
+		TaskExecutorRegistration cirro = new TaskExecutorRegistration()
+				.setExecutorId("cirro")
+				.setOauthClientId("666")
+				.setLaunch(new CirroLaunch().setLaunchUrl("https://example.org/launch"))
+				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
+				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
+		stubACTAndVerifiedClient("666");
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, cirro));
+
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"http://abc123.execute-api.us-east-1.amazonaws.com/invoke",
+			"https://abc123.execute-api.us-east-1.amazonaws.com:8443/invoke",
+			"https://abc123.execute-api.us-east-1.amazonaws.com/invoke?debug=true",
+			"https://abc123.execute-api.us-east-1.amazonaws.com/invoke#fragment",
+			"https://a.b.execute-api.us-east-1.amazonaws.com/invoke",
+			"https://abc123.execute-api.us-east-1.amazonaws.com.evil.org/invoke",
+			"https://example.org/invoke",
+			"https://localhost/invoke",
+			"http://localhost/invoke",
+			"not a url" })
+	public void testCreateWithDisallowedEndpoint(String endpointUrl) {
+		intake.setEndpointUrl(endpointUrl);
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithNotACT() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(false);
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.create(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao, mockOAuthClientDao);
+	}
+
+	@Test
+	public void testCreateWithUnverifiedClient() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(false);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("The oauthClientId must name an existing, verified OAuth client.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithUnknownClient() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenThrow(new NotFoundException("no such client"));
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("The oauthClientId must name an existing, verified OAuth client.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithEndpointAndLaunch() {
+		intake.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"));
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("Exactly one of endpointUrl and launch must be set.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithNeitherEndpointNorLaunch() {
+		intake.setEndpointUrl(null);
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("Exactly one of endpointUrl and launch must be set.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithLaunchWithoutLaunchUrl() {
+		intake.setEndpointUrl(null).setLaunch(new CirroLaunch().setPipelineId("qc-pipeline"));
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("launch.launchUrl is required.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithMissingExecutorId() {
+		intake.setExecutorId(" ");
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao, mockOAuthClientDao);
+	}
+
+	@Test
+	public void testCreateWithEmptyScopes() {
+		intake.setScopes(List.of());
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = OAuthScope.class, mode = EnumSource.Mode.EXCLUDE, names = { "view", "download", "modify" })
+	public void testCreateWithDisallowedScope(OAuthScope scope) {
+		intake.setScopes(List.of(OAuthScope.view, scope));
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("An executor's scopes may only be view, download and modify.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithEmptySupportedTaskProperties() {
+		intake.setSupportedTaskProperties(List.of());
+		stubACTAndVerifiedClient("555");
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testGetWithAuthenticatedUser() {
+		UserInfo anyUser = new UserInfo(false, 202L, AuthorizationConstants.DEFAULT_REALM_ID);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(created));
+
+		// call under test
+		TaskExecutorRegistration result = manager.get(anyUser, "intake");
+
+		assertEquals(created, result);
+		verifyNoInteractions(mockAuthorizationManager);
+	}
+
+	@Test
+	public void testGetWithAnonymous() {
+		Long anonymousId = AuthorizationConstants.BOOTSTRAP_PRINCIPAL.ANONYMOUS_USER.getPrincipalId();
+		UserInfo anonymous = new UserInfo(false, anonymousId, AuthorizationConstants.DEFAULT_REALM_ID);
+		anonymous.setRealmAnonymousUserId(anonymousId);
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.get(anonymous, "intake"));
+
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testGetWithNonExistentExecutor() {
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.empty());
+
+		// call under test
+		assertThrows(NotFoundException.class, () -> manager.get(actUser, "intake"));
+	}
+
+	@Test
+	public void testUpdateWithChangedDescription() {
+		intake.setDescription("Registers a batch and writes its report");
+		TaskExecutorRegistration updated = new TaskExecutorRegistration().setExecutorId("intake").setOauthClientId("555")
+				.setDescription("Registers a batch and writes its report");
+		stubACTAndVerifiedClient("555");
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(created));
+		when(mockTaskExecutorDao.update(intake)).thenReturn(updated);
+
+		// call under test
+		TaskExecutorRegistration result = manager.update(actUser, intake);
+
+		assertEquals(updated, result);
+	}
+
+	@Test
+	public void testUpdateWithChangedClient() {
+		intake.setOauthClientId("556");
+		stubACTAndVerifiedClient("556");
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(created));
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.update(actUser, intake)).getMessage();
+
+		assertEquals("The oauthClientId of an executor cannot be changed.", message);
+		verify(mockTaskExecutorDao, never()).update(any());
+	}
+
+	@Test
+	public void testUpdateWithNotACT() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(false);
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.update(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao, mockOAuthClientDao);
+	}
+
+	@Test
+	public void testDeleteWithACT() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+
+		// call under test
+		manager.delete(actUser, "intake");
+
+		verify(mockTaskExecutorDao).delete("intake");
+	}
+
+	@Test
+	public void testDeleteWithNotACT() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(false);
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.delete(actUser, "intake"));
+
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+}
