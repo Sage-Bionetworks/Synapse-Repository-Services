@@ -531,6 +531,10 @@
 			"description": "Table that stores the OAuth clients registered to run curation tasks."
 		},
 		{
+			"name": "CURATION_TASK_RUN",
+			"description": "Table that stores each run of a curation task by its executor."
+		},
+		{
 			"name": "USER_STATUS",
 			"description": "Table that stores user status information"
 		},

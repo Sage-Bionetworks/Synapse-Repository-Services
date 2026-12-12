@@ -1,0 +1,59 @@
+{
+  "description": "Internal, persistence only (never part of the REST API): the fields of a TaskRun that have no column of their own in CURATION_TASK_RUN, stored as its RUN document.",
+  "properties": {
+    "trigger": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger",
+      "description": "What started the run."
+    },
+    "submittedBy": {
+      "type": "string",
+      "description": "The principal ID of the user whose action started the run."
+    },
+    "runAs": {
+      "type": "string",
+      "description": "The principal ID of the user the executor acts as."
+    },
+    "executorId": {
+      "type": "string",
+      "description": "The ID of the executor that runs the task."
+    },
+    "outcome": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome",
+      "description": "How the run went."
+    },
+    "progress": {
+      "type": "integer",
+      "description": "The progress the executor last reported."
+    },
+    "message": {
+      "type": "string",
+      "description": "The message last recorded for the run."
+    },
+    "submissionEntityId": {
+      "type": "string",
+      "description": "The synId of the FileEntity that stores the sidecar."
+    },
+    "submissionVersionNumber": {
+      "type": "integer",
+      "description": "The version of that FileEntity the run reads."
+    },
+    "batchId": {
+      "type": "string",
+      "description": "The sidecar's batchId."
+    },
+    "attestationTextVersion": {
+      "type": "string",
+      "description": "The version of the attestation text the contributor accepted."
+    },
+    "createdOn": {
+      "type": "string",
+      "description": "When the run was created.",
+      "format": "date-time"
+    },
+    "modifiedOn": {
+      "type": "string",
+      "description": "When the run last changed.",
+      "format": "date-time"
+    }
+  }
+}

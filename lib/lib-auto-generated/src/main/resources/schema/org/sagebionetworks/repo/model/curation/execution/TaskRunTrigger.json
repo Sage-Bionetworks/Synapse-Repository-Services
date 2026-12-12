@@ -1,0 +1,10 @@
+{
+  "description": "What started a TaskRun.",
+  "type": "string",
+  "enum": [
+    {
+      "name": "SUBMISSION",
+      "description": "A contributor's submission to an Upload Task."
+    }
+  ]
+}

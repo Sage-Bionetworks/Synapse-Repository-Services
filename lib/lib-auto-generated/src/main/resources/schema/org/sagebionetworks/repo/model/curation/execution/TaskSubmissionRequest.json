@@ -1,0 +1,13 @@
+{
+  "description": "A contributor's submission of a batch's sidecar to an Upload Task. A valid submission creates a TaskRun with trigger SUBMISSION.",
+  "properties": {
+    "sidecarFileHandleId": {
+      "type": "string",
+      "description": "The file handle of the sidecar JSON, uploaded by the caller."
+    },
+    "attestation": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation",
+      "description": "The contributor's attestation."
+    }
+  }
+}

@@ -1515,6 +1515,18 @@ public class SqlConstants {
     public static final String COL_TASK_EXECUTOR_REGISTRATION = "REGISTRATION";
     public static final String DDL_TASK_EXECUTOR = "schema/TaskExecutor-ddl.sql";
 
+    public static final String TABLE_CURATION_TASK_RUN = "CURATION_TASK_RUN";
+    public static final String COL_CURATION_TASK_RUN_ID = "ID";
+    public static final String COL_CURATION_TASK_RUN_ETAG = "ETAG";
+    public static final String COL_CURATION_TASK_RUN_TASK_ID = "TASK_ID";
+    public static final String COL_CURATION_TASK_RUN_STATE = "STATE";
+    public static final String COL_CURATION_TASK_RUN_ATTEMPTS = "ATTEMPTS";
+    public static final String COL_CURATION_TASK_RUN_NEXT_ATTEMPT_ON = "NEXT_ATTEMPT_ON";
+    public static final String COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID = "REFRESH_TOKEN_ID";
+    public static final String COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID = "RESULT_FILE_HANDLE_ID";
+    public static final String COL_CURATION_TASK_RUN_RUN = "RUN";
+    public static final String DDL_CURATION_TASK_RUN = "schema/CurationTaskRun-ddl.sql";
+
 
     // Table to track a record set validation summary for a specific version
  	public static final String TABLE_RECORDSET_VALIDATION_STATS					= "RECORDSET_VALIDATION_STATS";
