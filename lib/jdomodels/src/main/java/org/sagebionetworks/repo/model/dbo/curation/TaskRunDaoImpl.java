@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.model.dbo.curation;
 
 import java.sql.Timestamp;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 import org.sagebionetworks.ids.IdGenerator;
@@ -66,6 +67,27 @@ public class TaskRunDaoImpl implements TaskRunDao {
 				run.getState().name(), toLong(run.getResultFileHandleId()), JDOSecondaryPropertyUtils.createJSONFromObject(content),
 				run.getRunId());
 		return get(run.getRunId()).orElseThrow(() -> new IllegalStateException("The run was not updated."));
+	}
+
+	@Override
+	public List<Long> getDueRunIds(Date now, long limit) {
+		// The (STATE, NEXT_ATTEMPT_ON) index serves both the filter and the order
+		return jdbcTemplate.queryForList(
+				"SELECT ID FROM CURATION_TASK_RUN WHERE STATE = 'PENDING' AND NEXT_ATTEMPT_ON <= ? ORDER BY NEXT_ATTEMPT_ON, ID LIMIT ?",
+				Long.class, new Timestamp(now.getTime()), limit);
+	}
+
+	@Override
+	@WriteTransaction
+	public Optional<Long> claimAttempt(Long runId, Date now, Date nextAttemptOn) {
+		int claimed = jdbcTemplate.update("UPDATE CURATION_TASK_RUN SET ATTEMPTS = ATTEMPTS + 1, NEXT_ATTEMPT_ON = ?, ETAG = UUID()"
+				+ " WHERE ID = ? AND STATE = 'PENDING' AND NEXT_ATTEMPT_ON <= ?",
+				new Timestamp(nextAttemptOn.getTime()), runId, new Timestamp(now.getTime()));
+		if (claimed == 0) {
+			return Optional.empty();
+		}
+		// The row lock taken by the update keeps other claims out until this transaction ends
+		return Optional.of(jdbcTemplate.queryForObject("SELECT ATTEMPTS FROM CURATION_TASK_RUN WHERE ID = ?", Long.class, runId));
 	}
 
 	/**

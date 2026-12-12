@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -35,6 +38,11 @@ import org.springframework.transaction.annotation.Transactional;
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(locations = { "classpath:jdomodels-test-context.xml" })
 class TaskRunDaoAutowireTest {
+
+	/**
+	 * Long before any run created by the clock, so the due runs of a test are the ones it scheduled there.
+	 */
+	private static final Instant SCHEDULE_BASE = Instant.parse("2001-01-01T00:00:00Z");
 
 	/**
 	 * Out of reach of the ID generator, so no run can ever occupy it.
@@ -113,6 +121,23 @@ class TaskRunDaoAutowireTest {
 				.setAttestationTextVersion("v1");
 	}
 
+	private static Date scheduled(long seconds) {
+		return Date.from(SCHEDULE_BASE.plusSeconds(seconds));
+	}
+
+	/**
+	 * Creates a PENDING run whose next attempt is due at the given time.
+	 */
+	private Long createRunDueAt(Long taskId, Date dueAt) {
+		Long runId = dao.create(newRun(taskId)).getRunId();
+		assertTrue(dao.claimAttempt(runId, new Date(), dueAt).isPresent());
+		return runId;
+	}
+
+	private TaskRun setState(Long runId, TaskRunState state) {
+		return dao.update(dao.get(runId).get().setState(state));
+	}
+
 	@Test
 	void testCreateWithSubmission() {
 		TaskRun run = newRun(taskOne);
@@ -129,6 +154,8 @@ class TaskRunDaoAutowireTest {
 				.setModifiedOn(created.getCreatedOn());
 		assertEquals(expected, created);
 		assertEquals(Optional.of(created), dao.get(created.getRunId()));
+		// Due at once, with no attempt claimed yet
+		assertEquals(Optional.of(1L), dao.claimAttempt(created.getRunId(), new Date(), scheduled(0)));
 	}
 
 	@Test
@@ -195,6 +222,83 @@ class TaskRunDaoAutowireTest {
 		});
 
 		assertEquals(Optional.empty(), dao.get(toUpdate.getRunId()));
+	}
+
+	@Test
+	void testGetDueRunIdsWithNonPendingAndNotDueRuns() {
+		Long oneDueThird = createRunDueAt(taskOne, scheduled(3));
+		Long oneDueFirst = createRunDueAt(taskOne, scheduled(1));
+		createRunDueAt(taskOne, scheduled(3600));
+		Long twoDueSecond = createRunDueAt(taskTwo, scheduled(2));
+		setState(createRunDueAt(taskTwo, scheduled(0)), TaskRunState.RUNNING);
+		Long twoDueFourth = createRunDueAt(taskTwo, scheduled(4));
+
+		// call under test
+		List<Long> due = dao.getDueRunIds(scheduled(600), 10);
+
+		assertEquals(List.of(oneDueFirst, twoDueSecond, oneDueThird, twoDueFourth), due);
+	}
+
+	@Test
+	void testGetDueRunIdsWithLimit() {
+		createRunDueAt(taskOne, scheduled(3));
+		Long oneDueFirst = createRunDueAt(taskOne, scheduled(1));
+		Long twoDueSecond = createRunDueAt(taskTwo, scheduled(2));
+		createRunDueAt(taskTwo, scheduled(4));
+
+		// call under test
+		List<Long> due = dao.getDueRunIds(scheduled(600), 2);
+
+		assertEquals(List.of(oneDueFirst, twoDueSecond), due);
+	}
+
+	@Test
+	void testClaimAttemptWithDueRun() {
+		TaskRun created = dao.create(newRun(taskOne));
+
+		// call under test
+		Optional<Long> attempt = dao.claimAttempt(created.getRunId(), new Date(), scheduled(5));
+
+		assertEquals(Optional.of(1L), attempt);
+		assertEquals(List.of(created.getRunId()), dao.getDueRunIds(scheduled(5), 10));
+		assertEquals(Optional.of(created), dao.get(created.getRunId()));
+	}
+
+	@Test
+	void testClaimAttemptWithNotDueRun() {
+		TaskRun created = dao.create(newRun(taskOne));
+		Date beforeDue = new Date(created.getCreatedOn().getTime() - 1);
+
+		// call under test
+		Optional<Long> attempt = dao.claimAttempt(created.getRunId(), beforeDue, scheduled(5));
+
+		assertEquals(Optional.empty(), attempt);
+		assertEquals(Optional.of(1L), dao.claimAttempt(created.getRunId(), new Date(), scheduled(5)));
+	}
+
+	@Test
+	void testClaimAttemptWithNonPendingRun() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+		setState(runId, TaskRunState.RUNNING);
+
+		// call under test
+		Optional<Long> attempt = dao.claimAttempt(runId, new Date(), scheduled(5));
+
+		assertEquals(Optional.empty(), attempt);
+	}
+
+	@Test
+	void testClaimAttemptWithSecondClaim() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+		Date now = new Date();
+		Date nextAttemptOn = Date.from(now.toInstant().plusSeconds(10));
+		assertEquals(Optional.of(1L), dao.claimAttempt(runId, now, nextAttemptOn));
+
+		// call under test
+		Optional<Long> second = dao.claimAttempt(runId, now, nextAttemptOn);
+
+		assertEquals(Optional.empty(), second);
+		assertEquals(Optional.of(2L), dao.claimAttempt(runId, nextAttemptOn, Date.from(nextAttemptOn.toInstant().plusSeconds(20))));
 	}
 
 	@Test

@@ -1,5 +1,7 @@
 package org.sagebionetworks.repo.model.dbo.curation;
 
+import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
@@ -29,5 +31,18 @@ public interface TaskRunDao {
 	 * modifiedOn.
 	 */
 	TaskRun update(TaskRun run);
+
+	/**
+	 * @return the IDs of PENDING runs whose next attempt is due at or before now, oldest first
+	 */
+	List<Long> getDueRunIds(Date now, long limit);
+
+	/**
+	 * Claims the next invocation attempt of a PENDING run that is due at or before now, and schedules the attempt
+	 * after it for nextAttemptOn. Of two workers that claim the same run, only one succeeds.
+	 * 
+	 * @return the number of the claimed attempt, starting at 1, or empty if the run was not PENDING and due
+	 */
+	Optional<Long> claimAttempt(Long runId, Date now, Date nextAttemptOn);
 
 }
