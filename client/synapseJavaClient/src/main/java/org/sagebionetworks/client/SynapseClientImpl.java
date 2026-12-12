@@ -4805,8 +4805,29 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	}
 
 	@Override
+	public OIDCTokenResponse getTokenResponseWithTokenExchange(String subjectToken) throws SynapseException {
+		ValidateArgument.required(subjectToken, "subjectToken");
+		Map<String, String> headers = new HashMap<String, String>();
+		// The Basic Authorization credentials of the executor's OAuth client
+		headers.put(AuthorizationConstants.AUTHORIZATION_HEADER_NAME, getAuthorizationHeader());
+		headers.put(CONTENT_TYPE, "application/x-www-form-urlencoded; charset=UTF-8");
+		// A form body keeps the subject token out of the request URL.
+		String requestBody = AUTH_OAUTH_2_GRANT_TYPE_PARAM + "=" + urlEncode(AuthorizationConstants.OAUTH2_TOKEN_EXCHANGE_GRANT_TYPE)
+				+ "&" + AuthorizationConstants.OAUTH2_SUBJECT_TOKEN_PARAM + "=" + urlEncode(subjectToken)
+				+ "&" + AuthorizationConstants.OAUTH2_SUBJECT_TOKEN_TYPE_PARAM + "=" + urlEncode(AuthorizationConstants.OAUTH2_JWT_TOKEN_TYPE);
+		SimpleHttpResponse response = dispatchSynapseRequest(getAuthEndpoint(), AUTH_OAUTH_2_TOKEN, POST, requestBody, headers, null);
+		try {
+			return EntityFactory.createEntityFromJSONObject(ClientUtils.convertResponseBodyToJSONAndThrowException(response), OIDCTokenResponse.class);
+		} catch (JSONObjectAdapterException e) {
+			throw new SynapseClientException(e);
+		}
+	}
+
+	@Override
 	public OIDCTokenResponse getTokenResponse(OAuthGrantType grant_type, String code, String redirectUri,
 			String refresh_token, String scope, String claims) throws SynapseException {
+		// The token_exchange grant type has a URN for its grant_type, which this request cannot send
+		ValidateArgument.requirement(OAuthGrantType.token_exchange != grant_type, "Use getTokenResponseWithTokenExchange for a token exchange.");
 		URIBuilder uri = new URIBuilder();
 		uri.setPath(AUTH_OAUTH_2_TOKEN);
 		if (grant_type != null) {

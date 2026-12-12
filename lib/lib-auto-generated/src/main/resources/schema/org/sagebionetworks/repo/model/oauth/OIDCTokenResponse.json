@@ -20,6 +20,10 @@
 		"expires_in": {
 			"type":"integer",
 			"description": "The lifetime in seconds of the access token. See RFC6749."
+		},
+		"issued_token_type": {
+			"type": "string",
+			"description": "For a token exchange, the type of the issued token. See RFC8693."
 		}
 	}
 }

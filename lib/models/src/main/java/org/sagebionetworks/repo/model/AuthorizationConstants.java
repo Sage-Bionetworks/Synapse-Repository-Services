@@ -240,6 +240,13 @@ public class AuthorizationConstants {
 	public static final String OAUTH2_CODE_PARAM = "code";
 	public static final String OAUTH2_REDIRECT_URI_PARAM = "redirect_uri";
 	public static final String OAUTH2_REFRESH_TOKEN_PARAM = "refresh_token";
+	// Token exchange request parameters, defined by https://www.rfc-editor.org/rfc/rfc8693#section-2.1
+	public static final String OAUTH2_SUBJECT_TOKEN_PARAM = "subject_token";
+	public static final String OAUTH2_SUBJECT_TOKEN_TYPE_PARAM = "subject_token_type";
+	// The token exchange grant type and token type identifiers, defined by https://www.rfc-editor.org/rfc/rfc8693#section-3
+	public static final String OAUTH2_TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
+	public static final String OAUTH2_JWT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:jwt";
+	public static final String OAUTH2_ACCESS_TOKEN_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 	public static final String OAUTH_VERIFIED_CLIENT_ID_HEADER = "verifiedOauthClientId";
 	
 	/**

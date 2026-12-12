@@ -201,6 +201,25 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 
 	@Override
 	@WriteTransaction
+	public String createOIDCaccessToken(
+			Long userId,
+			String issuer,
+			String subject, 
+			String oauthClientId,
+			long now,
+			long expirationTimeSeconds,
+			Date authTime,
+			String refreshTokenId,
+			String accessTokenId,
+			IdentityProviderName identityProviderName,
+			List<OAuthScope> scopes,
+			Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims,
+			Map<String, Object> additionalClaims) {
+		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, now, expirationTimeSeconds, authTime, refreshTokenId, accessTokenId, identityProviderName, scopes, oidcClaims, true, additionalClaims);
+	}
+
+	@Override
+	@WriteTransaction
 	public String createTaskRunSubjectToken(Long userId, String issuer, String subject, String oauthClientId, Long taskId, Long runId,
 			List<OAuthScope> scopes) {
 		// Persisted like an access token so that it can be consumed once, but with its own token_type, which no request
@@ -212,6 +231,12 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 				ClaimsJsonUtil.SYNAPSE_RUN_ID, runId.toString());
 		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, clock.currentTimeMillis(), TASK_RUN_SUBJECT_TOKEN_EXPIRATION_TIME_SECONDS,
 				null, null, UUID.randomUUID().toString(), null, scopes, Collections.emptyMap(), true, subjectTokenClaims);
+	}
+
+	@Override
+	@WriteTransaction
+	public boolean consumeTaskRunSubjectToken(String tokenId) {
+		return accessTokenDao.deleteAccessTokenRecord(tokenId);
 	}
 
 	@Override

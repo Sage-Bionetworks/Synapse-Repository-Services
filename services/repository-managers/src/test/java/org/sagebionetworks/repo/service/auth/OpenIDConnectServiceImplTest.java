@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
@@ -18,7 +19,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
-import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
+import org.sagebionetworks.repo.model.oauth.OIDCTokenResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthResponseType;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.oauth.OIDCSigningAlgorithm;
@@ -28,6 +29,8 @@ import org.sagebionetworks.repo.model.oauth.OAuthTokenIntrospectionResponse;
 import org.sagebionetworks.repo.model.oauth.OIDConnectConfiguration;
 import org.sagebionetworks.repo.service.auth.OpenIDConnectServiceImpl;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.web.OAuthBadRequestException;
+import org.sagebionetworks.repo.web.OAuthErrorCode;
 
 import com.google.common.collect.ImmutableList;
 
@@ -55,7 +58,7 @@ public class OpenIDConnectServiceImplTest {
 		assertEquals("http://localhost:8080/authorize", config.getAuthorization_endpoint());
 		assertTrue(config.getClaims_parameter_supported());
 		assertFalse(config.getClaims_supported().isEmpty());
-		assertEquals(Arrays.asList(OAuthGrantType.authorization_code, OAuthGrantType.refresh_token), config.getGrant_types_supported());
+		assertEquals(Arrays.asList("authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"), config.getGrant_types_supported());
 		assertEquals(Collections.singletonList(OIDCSigningAlgorithm.RS256), config.getId_token_signing_alg_values_supported());
 		assertEquals(OAUTH_ENDPOINT, config.getIssuer());
 		assertEquals(OAUTH_ENDPOINT+"/oauth2/jwks", config.getJwks_uri());
@@ -79,9 +82,62 @@ public class OpenIDConnectServiceImplTest {
 		String redirectUri = "https://someRedirectUri.com/redir";
 		
 		// method under test
-		oidcServiceImpl.getTokenResponse(verifiedClientId, OAuthGrantType.authorization_code, authorizationCode, redirectUri, 
-				null, null, OAUTH_ENDPOINT);
+		oidcServiceImpl.getTokenResponse(verifiedClientId, "authorization_code", authorizationCode, redirectUri, 
+				null, null, null, null, OAUTH_ENDPOINT);
 		verify(oidcManager).generateTokenResponseWithAuthorizationCode(authorizationCode, verifiedClientId, redirectUri, OAUTH_ENDPOINT);
+	}
+
+	@Test
+	public void testGetTokenResponseWithRefreshToken() {
+		OIDCTokenResponse expected = new OIDCTokenResponse().setAccess_token("access token").setRefresh_token("new refresh token");
+		when(oidcManager.generateTokenResponseWithRefreshToken("refresh token", "101", "view", OAUTH_ENDPOINT)).thenReturn(expected);
+
+		// call under test
+		OIDCTokenResponse response = oidcServiceImpl.getTokenResponse("101", "refresh_token", null, null, "refresh token", "view", null, null, OAUTH_ENDPOINT);
+
+		assertEquals(expected, response);
+	}
+
+	@Test
+	public void testGetTokenResponseWithTokenExchange() {
+		OIDCTokenResponse expected = new OIDCTokenResponse().setAccess_token("access token").setRefresh_token("refresh token")
+				.setIssued_token_type("urn:ietf:params:oauth:token-type:access_token");
+		when(oidcManager.generateTokenResponseWithTokenExchange("subject token", "101", "view")).thenReturn(expected);
+
+		// call under test
+		OIDCTokenResponse response = oidcServiceImpl.getTokenResponse("101", "urn:ietf:params:oauth:grant-type:token-exchange", null, null, null, "view",
+				"subject token", "urn:ietf:params:oauth:token-type:jwt", OAUTH_ENDPOINT);
+
+		assertEquals(expected, response);
+	}
+
+	@Test
+	public void testGetTokenResponseWithTokenExchangeWithWrongSubjectTokenType() {
+		for (String subjectTokenType : Arrays.asList(null, "urn:ietf:params:oauth:token-type:access_token")) {
+			OAuthBadRequestException e = assertThrows(OAuthBadRequestException.class, () -> {
+				// call under test
+				oidcServiceImpl.getTokenResponse("101", "urn:ietf:params:oauth:grant-type:token-exchange", null, null, null, null,
+						"subject token", subjectTokenType, OAUTH_ENDPOINT);
+			});
+			assertEquals(OAuthErrorCode.invalid_request, e.getError());
+		}
+
+		verifyNoInteractions(oidcManager);
+	}
+
+	@Test
+	public void testGetTokenResponseWithUnsupportedGrantType() {
+		// The token exchange grant type is accepted only by its URN
+		for (String grantType : Arrays.asList("token_exchange", "password")) {
+			OAuthBadRequestException e = assertThrows(OAuthBadRequestException.class, () -> {
+				// call under test
+				oidcServiceImpl.getTokenResponse("101", grantType, null, null, null, null, "subject token",
+						"urn:ietf:params:oauth:token-type:jwt", OAUTH_ENDPOINT);
+			});
+			assertEquals(OAuthErrorCode.unsupported_grant_type, e.getError());
+		}
+
+		verifyNoInteractions(oidcManager);
 	}
 	
 	@Test

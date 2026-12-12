@@ -2304,6 +2304,14 @@ public interface SynapseClient extends BaseClient {
 	 */
 	OAuthAuthorizationResponse authorizeClient(OIDCAuthorizationRequest authorizationRequest) throws SynapseException;
 			
+	/**
+	 * RFC 8693 token exchange of a TaskRun's subject token for the run's access and refresh tokens. The request must be
+	 * authorized with the executor client's Basic credentials, see {@link #setBasicAuthorizationCredentials}.
+	 * 
+	 * @param subjectToken the subject token Synapse sent the executor
+	 */
+	OIDCTokenResponse getTokenResponseWithTokenExchange(String subjectToken) throws SynapseException;
+
 	 /** 
 	 *  Get access, refresh and id tokens, as per https://openid.net/specs/openid-connect-core-1_0.html#TokenResponse
 	 *  

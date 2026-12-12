@@ -19,7 +19,7 @@
 	},
 	{
 	  "name": "TASK_RUN_SUBJECT_TOKEN",
-	  "description": "Refers to the single-use subject token Synapse sends an executor to start a TaskRun"
+	  "description": "Refers to the single-use subject token Synapse sends an executor, which can only be exchanged for a TaskRun access token"
 	}
   ]
 }

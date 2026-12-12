@@ -17,7 +17,6 @@ import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientVerificationPrecheckResult;
 import org.sagebionetworks.repo.model.oauth.OAuthConsentGrantedResponse;
-import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformationList;
 import org.sagebionetworks.repo.model.oauth.OAuthTokenIntrospectionRequest;
@@ -388,12 +387,25 @@ public class OpenIDConnectController {
 	 *
 	 *  Access tokens issued via a refresh token will also include a 'refresh_token_id' claim that can be used to identify the chain of refresh tokens that the
 	 *  access token is related to.
+	 * <br/>
+	 * <br/>
+	 *  The urn:ietf:params:oauth:grant-type:token-exchange grant type is an
+	 *  <a href="https://www.rfc-editor.org/rfc/rfc8693">RFC 8693 token exchange</a> by which a task executor starts a task run. The executor's client
+	 *  exchanges the single-use subject token Synapse sent it, with subject_token_type urn:ietf:params:oauth:token-type:jwt, for the run's access token
+	 *  and refresh token, and the run starts running. The subject token expires five minutes after it is issued and can be exchanged once, only by the
+	 *  client it was issued to. The access token acts for the user the run acts as, with an 'act' claim naming the client and 'synapse_task_id' and
+	 *  'synapse_run_id' claims naming the run, and has issued_token_type urn:ietf:params:oauth:token-type:access_token. The refresh token is bound to
+	 *  the run, so access tokens issued with it are too; once the run is gone, the refresh token is rejected with the 'invalid_grant' error.
+	 *  An invalid, expired or already exchanged subject token, or a run that cannot start, is rejected with the 'invalid_grant' error.
 	 *
-	 * @param grant_type  authorization_code or refresh_token
+	 * @param grant_type  authorization_code, refresh_token, or urn:ietf:params:oauth:grant-type:token-exchange
 	 * @param code required if grant_type is authorization_code
 	 * @param redirectUri required if grant_type is authorization_code
 	 * @param refresh_token required if grant_type is refresh_token
-	 * @param scope only provided if grant_type is refresh_token
+	 * @param scope optional if grant_type is refresh_token or urn:ietf:params:oauth:grant-type:token-exchange, a space-separated subset of the
+	 *        scopes already granted
+	 * @param subject_token required if grant_type is urn:ietf:params:oauth:grant-type:token-exchange
+	 * @param subject_token_type required if grant_type is urn:ietf:params:oauth:grant-type:token-exchange: urn:ietf:params:oauth:token-type:jwt
 	 * @return
 	 * @throws NotFoundException
 	 * @throws OAuthClientNotVerifiedException if the client is not verified
@@ -404,14 +416,17 @@ public class OpenIDConnectController {
 	public @ResponseBody
 	OIDCTokenResponse getTokenResponse(
 			@RequestHeader(value = AuthorizationConstants.OAUTH_VERIFIED_CLIENT_ID_HEADER, required=true) String verifiedClientId,
-			@RequestParam(value = AuthorizationConstants.OAUTH2_GRANT_TYPE_PARAM, required=true) OAuthGrantType grant_type,
+			@RequestParam(value = AuthorizationConstants.OAUTH2_GRANT_TYPE_PARAM, required=true) String grant_type,
 			@RequestParam(value = AuthorizationConstants.OAUTH2_CODE_PARAM, required=false) String code,
 			@RequestParam(value = AuthorizationConstants.OAUTH2_REDIRECT_URI_PARAM, required=false) String redirectUri,
 			@RequestParam(value = AuthorizationConstants.OAUTH2_REFRESH_TOKEN_PARAM, required=false) String refresh_token,
 			@RequestParam(value = AuthorizationConstants.OAUTH2_SCOPE_PARAM, required=false) String scope,
+			@RequestParam(value = AuthorizationConstants.OAUTH2_SUBJECT_TOKEN_PARAM, required=false) String subject_token,
+			@RequestParam(value = AuthorizationConstants.OAUTH2_SUBJECT_TOKEN_TYPE_PARAM, required=false) String subject_token_type,
 			UriComponentsBuilder uriComponentsBuilder
 			)  throws NotFoundException, OAuthClientNotVerifiedException {
-		return serviceProvider.getOpenIDConnectService().getTokenResponse(verifiedClientId, grant_type, code, redirectUri, refresh_token, scope, EndpointHelper.getEndpoint(uriComponentsBuilder));
+		return serviceProvider.getOpenIDConnectService().getTokenResponse(verifiedClientId, grant_type, code, redirectUri, refresh_token, scope,
+				subject_token, subject_token_type, EndpointHelper.getEndpoint(uriComponentsBuilder));
 	}
 		
 	/**

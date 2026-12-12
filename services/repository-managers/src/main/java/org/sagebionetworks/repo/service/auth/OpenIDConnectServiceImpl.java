@@ -11,6 +11,7 @@ import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.model.AccessControlList;
+import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.oauth.JsonWebKeySet;
 import org.sagebionetworks.repo.model.oauth.OAuthAuthorizationResponse;
@@ -160,7 +161,7 @@ public class OpenIDConnectServiceImpl implements OpenIDConnectService {
 		result.setRegistration_endpoint(issuer+OAUTH_2_CLIENT);
 		result.setScopes_supported(Arrays.asList(OAuthScope.values()));
 		result.setResponse_types_supported(Arrays.asList(OAuthResponseType.values()));
-		result.setGrant_types_supported(Arrays.asList(OAuthGrantType.values()));
+		result.setGrant_types_supported(Arrays.stream(OAuthGrantType.values()).map(OpenIDConnectServiceImpl::grantTypeParameter).toList());
 		result.setSubject_types_supported(Arrays.asList(OIDCSubjectIdentifierType.values()));
 		result.setId_token_signing_alg_values_supported(Arrays.asList(OIDCSigningAlgorithm.values()));
 		// Synapse does not support passing authorization requests by the 'requests' parameter
@@ -197,16 +198,31 @@ public class OpenIDConnectServiceImpl implements OpenIDConnectService {
 		return oidcManager.authorizeClient(userInfo, authorizationRequest);
 	}
 
+	/*
+	 * The value of the grant_type parameter for the given grant type. Token exchange is named by its URN, which an
+	 * OAuthGrantType cannot be.
+	 */
+	private static String grantTypeParameter(OAuthGrantType grantType) {
+		return OAuthGrantType.token_exchange == grantType ? AuthorizationConstants.OAUTH2_TOKEN_EXCHANGE_GRANT_TYPE : grantType.name();
+	}
+
 	@Override
-	public OIDCTokenResponse getTokenResponse(String verifiedClientId, OAuthGrantType grantType, 
-			String authorizationCode, String redirectUri, String refreshToken, String scope, String oauthEndpoint) {
-		if (OAuthGrantType.authorization_code==grantType) {
-			return oidcManager.generateTokenResponseWithAuthorizationCode(authorizationCode, verifiedClientId, redirectUri, oauthEndpoint);
-		} else if (OAuthGrantType.refresh_token==grantType) {
-			return oidcManager.generateTokenResponseWithRefreshToken(refreshToken, verifiedClientId, scope, oauthEndpoint);
-		} else {
-			throw new OAuthBadRequestException(OAuthErrorCode.unsupported_grant_type, "Unsupported grant type"+grantType);
-		}
+	public OIDCTokenResponse getTokenResponse(String verifiedClientId, String grantType,
+			String authorizationCode, String redirectUri, String refreshToken, String scope, String subjectToken, String subjectTokenType, String oauthEndpoint) {
+		OAuthGrantType oauthGrantType = Arrays.stream(OAuthGrantType.values())
+				.filter(type -> grantTypeParameter(type).equals(grantType))
+				.findFirst()
+				.orElseThrow(() -> new OAuthBadRequestException(OAuthErrorCode.unsupported_grant_type, "Unsupported grant type "+grantType));
+		return switch (oauthGrantType) {
+			case authorization_code -> oidcManager.generateTokenResponseWithAuthorizationCode(authorizationCode, verifiedClientId, redirectUri, oauthEndpoint);
+			case refresh_token -> oidcManager.generateTokenResponseWithRefreshToken(refreshToken, verifiedClientId, scope, oauthEndpoint);
+			case token_exchange -> {
+				if (!AuthorizationConstants.OAUTH2_JWT_TOKEN_TYPE.equals(subjectTokenType)) {
+					throw new OAuthBadRequestException(OAuthErrorCode.invalid_request, "subject_token_type must be " + AuthorizationConstants.OAUTH2_JWT_TOKEN_TYPE);
+				}
+				yield oidcManager.generateTokenResponseWithTokenExchange(subjectToken, verifiedClientId, scope);
+			}
+		};
 	}
 
 	@Override

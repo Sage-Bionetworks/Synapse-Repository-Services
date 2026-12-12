@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -38,6 +39,8 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
@@ -74,6 +77,11 @@ import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthDao;
 import org.sagebionetworks.repo.model.auth.TokenType;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
+import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.dao.NotificationEmailDAO;
 import org.sagebionetworks.repo.model.oauth.GA4GHByType;
 import org.sagebionetworks.repo.model.oauth.GA4GHVisaType;
@@ -120,6 +128,7 @@ public class OpenIDConnectManagerImplUnitTest {
 	private static final String OAUTH_CLIENT_ID = "123";
 	private static final String OAUTH_CLIENT_NAME = "Client Name";
 	private static final String OAUTH_ENDPOINT = "https://repo-prod.prod.sagebase.org/auth/v1";
+	private static final String STACK_ISSUER = "http://localhost:8080/services-repository-develop-SNAPSHOT/auth/v1";
 	private static final String EMAIL = "me@domain.com";
 	private static final String LAST_NAME = "last-name";
 	private static final String FIRST_NAME = "first-name";
@@ -161,6 +170,15 @@ public class OpenIDConnectManagerImplUnitTest {
 	
 	@Mock
 	private NotificationManager mockNotificationManager;
+
+	@Mock
+	private TaskRunDao mockTaskRunDao;
+
+	@Mock
+	private UserStatusDao mockUserStatusDao;
+
+	@Mock
+	private TaskExecutorDao mockTaskExecutorDao;
 	
 	@InjectMocks
 	private JwtBuilder jwtBuilder;
@@ -170,9 +188,6 @@ public class OpenIDConnectManagerImplUnitTest {
 
 	@InjectMocks
 	private OpenIDConnectManagerImpl openIDConnectManagerImpl;
-	
-	@Mock
-	private StackConfiguration mockStackConfigurations;
 	
 	@Mock
 	private NotificationEmailDAO mockNotificationEmailDao;
@@ -1187,7 +1202,8 @@ public class OpenIDConnectManagerImplUnitTest {
 
 		String expectedAccessToken = "ACCESS-TOKEN";
 		when(oidcTokenManager.createOIDCaccessToken(any(), eq(OAUTH_ENDPOINT), eq(ppid), eq(OAUTH_CLIENT_ID), anyLong(), anyLong(),
-				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), eq(IdentityProviderName.ORCID), scopesCaptor.capture(), claimsCaptor.capture())).thenReturn(expectedAccessToken);
+				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), eq(IdentityProviderName.ORCID), scopesCaptor.capture(), claimsCaptor.capture(),
+				eq(Collections.emptyMap()))).thenReturn(expectedAccessToken);
 
 		String scope = "openid offline_access";
 		// elsewhere we test that we correctly build up the requested user-info
@@ -1220,7 +1236,8 @@ public class OpenIDConnectManagerImplUnitTest {
 				isNull(), eq(authenticationTime), anyString(), eq(IdentityProviderName.ORCID), any());
 
 		verify(oidcTokenManager).createOIDCaccessToken(eq(USER_ID_LONG), eq(OAUTH_ENDPOINT), eq(ppid), eq(OAUTH_CLIENT_ID), anyLong(), anyLong(),
-				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), eq(IdentityProviderName.ORCID), any(), any());
+				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), eq(IdentityProviderName.ORCID), any(), any(),
+				eq(Collections.emptyMap()));
 	}
 
 
@@ -1273,7 +1290,7 @@ public class OpenIDConnectManagerImplUnitTest {
 		String expectedAccessToken = "ACCESS-TOKEN";
 		when(oidcTokenManager.createOIDCaccessToken(any(), eq(OAUTH_ENDPOINT), eq(ppid), eq(OAUTH_CLIENT_ID), anyLong(), anyLong(),
 				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), 
-				anyString(), any(), scopesCaptor.capture(), claimsCaptor.capture())).thenReturn(expectedAccessToken);
+				anyString(), any(), scopesCaptor.capture(), claimsCaptor.capture(), eq(Collections.emptyMap()))).thenReturn(expectedAccessToken);
 
 		String scope = "offline_access"; // Do not request openid!
 		// elsewhere we test that we correctly build up the requested user-info
@@ -1291,7 +1308,7 @@ public class OpenIDConnectManagerImplUnitTest {
 		
 		verify(oidcTokenManager).createOIDCaccessToken(eq(USER_ID_LONG), eq(OAUTH_ENDPOINT), eq(ppid), eq(OAUTH_CLIENT_ID), anyLong(), anyLong(),
 				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), 
-				anyString(), any(), any(), any());
+				anyString(), any(), any(), any(), eq(Collections.emptyMap()));
 	}
 
 	@Test
@@ -1322,7 +1339,8 @@ public class OpenIDConnectManagerImplUnitTest {
 
 		String expectedAccessToken = "ACCESS-TOKEN";
 		when(oidcTokenManager.createOIDCaccessToken(any(), eq(OAUTH_ENDPOINT), eq(ppid), eq(OAUTH_CLIENT_ID), anyLong(), anyLong(),
-				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), any(), scopesCaptor.capture(), claimsCaptor.capture())).thenReturn(expectedAccessToken);
+				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), any(), scopesCaptor.capture(), claimsCaptor.capture(),
+				eq(Collections.emptyMap()))).thenReturn(expectedAccessToken);
 
 		String scope = null; // Null scope = all previously granted scopes
 		// elsewhere we test that we correctly build up the requested user-info
@@ -1353,7 +1371,8 @@ public class OpenIDConnectManagerImplUnitTest {
 				isNull(), eq(authenticationTime), anyString(), any(), any());
 		
 		verify(oidcTokenManager).createOIDCaccessToken(eq(USER_ID_LONG), eq(OAUTH_ENDPOINT), eq(ppid), eq(OAUTH_CLIENT_ID), anyLong(), anyLong(),
-				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), any(), any(), any());
+				eq(authenticationTime), eq(expectedRefreshTokenAndId.getMetadata().getTokenId()), anyString(), any(), any(), any(),
+				eq(Collections.emptyMap()));
 	}
 	
 	private static final String ACCESS_TOKEN = "access token";
@@ -1575,6 +1594,8 @@ public class OpenIDConnectManagerImplUnitTest {
 		assertEquals(new ValidatedAccessToken(USER_ID, IdentityProviderName.ORCID), openIDConnectManagerImpl.validateAccessToken(token));
 
 		verify(oidcTokenManager).parseJWT(token);
+		// A token that is not delegated costs no lookup of a run
+		verifyNoInteractions(mockTaskRunDao);
 	}
 
 	private Claims delegatedAccessTokenClaims(String token, String refreshTokenId) {
@@ -1603,6 +1624,9 @@ public class OpenIDConnectManagerImplUnitTest {
 		// method under test
 		assertEquals(new ValidatedAccessToken(USER_ID, null, null, OAUTH_CLIENT_ID, TASK_ID, RUN_ID),
 				openIDConnectManagerImpl.validateAccessToken(token));
+
+		// The signed claims bind the token, even once the run is gone
+		verifyNoInteractions(mockTaskRunDao);
 	}
 
 	@Test
@@ -2218,19 +2242,330 @@ public class OpenIDConnectManagerImplUnitTest {
 	}
 
 	private static final String SUBJECT_TOKEN = "subject token";
+	private static final String SUBJECT_TOKEN_ID = "subject-token-id";
 	private static final Long TASK_ID = 321L;
 	private static final Long RUN_ID = 789L;
 	private static final Long RUN_REFRESH_TOKEN_ID = 555L;
+	private static final String EXECUTOR_ID = "654";
+	private static final String RUN_ACCESS_TOKEN = "run access token";
 	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
 	private static final Map<String, Object> RUN_CLAIMS = Map.of("act", Map.of("sub", OAUTH_CLIENT_ID),
 			"synapse_task_id", TASK_ID.toString(), "synapse_run_id", RUN_ID.toString());
 	// The scopes in name order, after a prefix that keeps the hash apart from an interactive consent's
 	private static final String EXECUTOR_SCOPE_HASH = DigestUtils.sha256Hex("executor:download modify view");
 
+	private Claims subjectTokenClaims(TokenType tokenType, String audience) {
+		Claims claims = ClaimsWithAuthTime.newClaims();
+		claims.setAudience(audience).setSubject(ppid).setId(SUBJECT_TOKEN_ID);
+		claims.put(OIDCClaimName.token_type.name(), tokenType.name());
+		claims.put("may_act", Map.of("client_id", audience));
+		claims.put("synapse_task_id", TASK_ID.toString());
+		claims.put("synapse_run_id", RUN_ID.toString());
+		ClaimsJsonUtil.addAccessClaims(EXECUTOR_SCOPES, Collections.emptyMap(), claims);
+		return claims;
+	}
+
+	private void stubSubjectToken(Claims claims) {
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(true);
+		when(oidcTokenManager.parseJWT(SUBJECT_TOKEN)).thenReturn(mockJWT);
+		when(mockJWT.getBody()).thenReturn(claims);
+	}
+
+	private void stubConsumedSubjectTokenOfActiveUser() {
+		stubSubjectToken(subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, OAUTH_CLIENT_ID));
+		when(oidcTokenManager.consumeTaskRunSubjectToken(SUBJECT_TOKEN_ID)).thenReturn(true);
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(mockUserStatusDao.isDisabled(USER_ID_LONG)).thenReturn(false);
+		when(mockTaskExecutorDao.getExecutorIdForShare(OAUTH_CLIENT_ID)).thenReturn(Optional.of(EXECUTOR_ID));
+	}
+
+	private static TaskRun taskRun(TaskRunState state, String runAs) {
+		return new TaskRun().setRunId(RUN_ID).setTaskId(TASK_ID).setExecutorId(EXECUTOR_ID).setSubmittedBy("202").setRunAs(runAs).setState(state);
+	}
+
+	private void stubRunRefreshToken(List<OAuthScope> scopes, boolean bound) {
+		when(mockUserManager.getUserInfo(USER_ID_LONG)).thenReturn(userInfo);
+		OAuthRefreshTokenAndMetadata refreshToken = new OAuthRefreshTokenAndMetadata();
+		refreshToken.setRefreshToken("run refresh token");
+		refreshToken.setMetadata(new OAuthRefreshTokenInformation().setTokenId(RUN_REFRESH_TOKEN_ID.toString()));
+		OIDCClaimsRequest noClaims = new OIDCClaimsRequest().setId_token(Collections.emptyMap()).setUserinfo(Collections.emptyMap());
+		when(oauthRefreshTokenManager.createRefreshToken(userInfo, OAUTH_CLIENT_ID, scopes, noClaims, null)).thenReturn(refreshToken);
+		when(mockTaskRunDao.bindRefreshToken(RUN_ID, RUN_REFRESH_TOKEN_ID)).thenReturn(bound);
+	}
+
 	private void stubExecutorConsent(boolean granted) {
 		when(mockClock.currentTimeMillis()).thenReturn(now.getTime());
 		when(mockOauthDao.lookupAuthorizationConsent(USER_ID_LONG, Long.valueOf(OAUTH_CLIENT_ID), EXECUTOR_SCOPE_HASH,
 				new Date(now.getTime() - 365L * 24L * 3600L * 1000L))).thenReturn(granted);
+	}
+
+	private void stubRunAccessToken(List<OAuthScope> scopes) {
+		when(mockAuthDao.getAuthenticatedOn(USER_ID_LONG)).thenReturn(now);
+		when(stackConfiguration.getStackIssuer()).thenReturn(STACK_ISSUER);
+		when(oidcTokenManager.createOIDCaccessToken(eq(USER_ID_LONG), eq(STACK_ISSUER), eq(ppid), eq(OAUTH_CLIENT_ID), eq(now.getTime()),
+				eq(ACCESS_TOKEN_EXPIRATION_TIME_SECONDS), eq(now), eq(RUN_REFRESH_TOKEN_ID.toString()), anyString(), isNull(), eq(scopes),
+				eq(Collections.emptyMap()), eq(RUN_CLAIMS))).thenReturn(RUN_ACCESS_TOKEN);
+	}
+
+	private OAuthBadRequestException assertTokenExchangeRejected(String scope) {
+		return assertThrows(OAuthBadRequestException.class, () -> {
+			// call under test
+			openIDConnectManagerImpl.generateTokenResponseWithTokenExchange(SUBJECT_TOKEN, OAUTH_CLIENT_ID, scope);
+		});
+	}
+
+	// Every rejection of a subject token or its run is the same, so that it never says which check failed
+	private void assertTokenExchangeRejectedWithInvalidGrant() {
+		OAuthBadRequestException e = assertTokenExchangeRejected(null);
+		assertEquals(OAuthErrorCode.invalid_grant, e.getError());
+		assertEquals("Invalid subject token.", e.getErrorDescription());
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithPendingRun() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.PENDING, USER_ID)));
+		stubExecutorConsent(true);
+		stubRunRefreshToken(EXECUTOR_SCOPES, true);
+		stubRunAccessToken(EXECUTOR_SCOPES);
+
+		// call under test
+		OIDCTokenResponse response = openIDConnectManagerImpl.generateTokenResponseWithTokenExchange(SUBJECT_TOKEN, OAUTH_CLIENT_ID, null);
+
+		OIDCTokenResponse expected = new OIDCTokenResponse()
+				.setAccess_token(RUN_ACCESS_TOKEN)
+				.setRefresh_token("run refresh token")
+				.setToken_type("Bearer")
+				.setExpires_in(ACCESS_TOKEN_EXPIRATION_TIME_SECONDS)
+				.setIssued_token_type("urn:ietf:params:oauth:token-type:access_token");
+		assertEquals(expected, response);
+		verify(mockTaskRunDao).update(taskRun(TaskRunState.RUNNING, USER_ID));
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithRunningRunAndScopeSubset() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.RUNNING, USER_ID)));
+		stubExecutorConsent(true);
+		List<OAuthScope> requestedScopes = List.of(OAuthScope.view, OAuthScope.download);
+		stubRunRefreshToken(requestedScopes, true);
+		stubRunAccessToken(requestedScopes);
+
+		// call under test
+		OIDCTokenResponse response = openIDConnectManagerImpl.generateTokenResponseWithTokenExchange(SUBJECT_TOKEN, OAUTH_CLIENT_ID, "view download");
+
+		assertEquals(RUN_ACCESS_TOKEN, response.getAccess_token());
+		verify(mockTaskRunDao, never()).update(any(TaskRun.class));
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithUnverifiedClient() {
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(false);
+
+		assertThrows(OAuthClientNotVerifiedException.class, () -> {
+			// call under test
+			openIDConnectManagerImpl.generateTokenResponseWithTokenExchange(SUBJECT_TOKEN, OAUTH_CLIENT_ID, null);
+		});
+
+		verifyNoInteractions(oidcTokenManager, oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithInvalidSignature() {
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(true);
+		when(oidcTokenManager.parseJWT(SUBJECT_TOKEN)).thenThrow(new IllegalArgumentException("Signature mismatch"));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(oidcTokenManager, never()).consumeTaskRunSubjectToken(anyString());
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithExpiredSubjectToken() {
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(true);
+		when(oidcTokenManager.parseJWT(SUBJECT_TOKEN)).thenThrow(new OAuthUnauthenticatedException(OAuthErrorCode.invalid_token, "The token has expired."));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(oidcTokenManager, never()).consumeTaskRunSubjectToken(anyString());
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithAccessToken() {
+		stubSubjectToken(subjectTokenClaims(TokenType.OIDC_ACCESS_TOKEN, OAUTH_CLIENT_ID));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(oidcTokenManager, never()).consumeTaskRunSubjectToken(anyString());
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithOtherAudience() {
+		stubSubjectToken(subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, "456"));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(oidcTokenManager, never()).consumeTaskRunSubjectToken(anyString());
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithOtherMayActClient() {
+		Claims claims = subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, OAUTH_CLIENT_ID);
+		claims.put("may_act", Map.of("client_id", "456"));
+		stubSubjectToken(claims);
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(oidcTokenManager, never()).consumeTaskRunSubjectToken(anyString());
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithRunOfOtherTask() {
+		Claims claims = subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, OAUTH_CLIENT_ID);
+		claims.put("synapse_task_id", "322");
+		stubSubjectToken(claims);
+		when(oidcTokenManager.consumeTaskRunSubjectToken(SUBJECT_TOKEN_ID)).thenReturn(true);
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(mockUserStatusDao.isDisabled(USER_ID_LONG)).thenReturn(false);
+		when(mockTaskExecutorDao.getExecutorIdForShare(OAUTH_CLIENT_ID)).thenReturn(Optional.of(EXECUTOR_ID));
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.PENDING, USER_ID)));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithConsumedSubjectToken() {
+		stubSubjectToken(subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, OAUTH_CLIENT_ID));
+		when(oidcTokenManager.consumeTaskRunSubjectToken(SUBJECT_TOKEN_ID)).thenReturn(false);
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verifyNoInteractions(mockUserStatusDao, oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithDisabledUser() {
+		stubSubjectToken(subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, OAUTH_CLIENT_ID));
+		when(oidcTokenManager.consumeTaskRunSubjectToken(SUBJECT_TOKEN_ID)).thenReturn(true);
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(mockUserStatusDao.isDisabled(USER_ID_LONG)).thenReturn(true);
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithUnregisteredClient() {
+		stubSubjectToken(subjectTokenClaims(TokenType.TASK_RUN_SUBJECT_TOKEN, OAUTH_CLIENT_ID));
+		when(oidcTokenManager.consumeTaskRunSubjectToken(SUBJECT_TOKEN_ID)).thenReturn(true);
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(mockUserStatusDao.isDisabled(USER_ID_LONG)).thenReturn(false);
+		when(mockTaskExecutorDao.getExecutorIdForShare(OAUTH_CLIENT_ID)).thenReturn(Optional.empty());
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verifyNoInteractions(oauthRefreshTokenManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithRunOfOtherExecutor() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.PENDING, USER_ID).setExecutorId("655")));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithMissingRun() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.empty());
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = TaskRunState.class, names = { "COMPLETED", "NEEDS_ATTENTION" })
+	public void testGenerateTokenResponseWithTokenExchangeWithRunThatCannotStart(TaskRunState state) {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(state, USER_ID)));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithOtherRunAs() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.PENDING, "202")));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithConsentRevoked() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.PENDING, USER_ID)));
+		stubExecutorConsent(false);
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithScopeNotGranted() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.PENDING, USER_ID)));
+		stubExecutorConsent(true);
+
+		OAuthBadRequestException e = assertTokenExchangeRejected("view authorize");
+
+		assertEquals(OAuthErrorCode.invalid_scope, e.getError());
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithRunAlreadyBound() {
+		stubConsumedSubjectTokenOfActiveUser();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.RUNNING, USER_ID)));
+		stubExecutorConsent(true);
+		stubRunRefreshToken(EXECUTOR_SCOPES, false);
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao, never()).update(any(TaskRun.class));
+		verify(oidcTokenManager).parseJWT(SUBJECT_TOKEN);
+		verify(oidcTokenManager).consumeTaskRunSubjectToken(SUBJECT_TOKEN_ID);
+		verifyNoMoreInteractions(oidcTokenManager);
 	}
 
 	@Test
@@ -2271,5 +2606,62 @@ public class OpenIDConnectManagerImplUnitTest {
 		});
 
 		verifyNoInteractions(oidcTokenManager, mockOauthClientDao);
+	}
+
+	private void stubRefreshTokenGrant(Long runId, String issuer, Map<String, Object> additionalClaims) {
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(true);
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(mockClock.currentTimeMillis()).thenReturn(now.getTime());
+		when(mockAuthDao.getAuthenticatedOn(USER_ID_LONG)).thenReturn(now);
+		when(oauthRefreshTokenManager.rotateRefreshToken("refresh token")).thenReturn(createRotatedToken());
+		when(mockTaskRunDao.getRunIdForRefreshToken(1234567L)).thenReturn(Optional.ofNullable(runId));
+		when(oidcTokenManager.createOIDCaccessToken(eq(USER_ID_LONG), eq(issuer), eq(ppid), eq(OAUTH_CLIENT_ID), eq(now.getTime()),
+				eq(ACCESS_TOKEN_EXPIRATION_TIME_SECONDS), eq(now), eq("1234567"), anyString(), isNull(), eq(List.of(OAuthScope.offline_access)),
+				eq(Collections.emptyMap()), eq(additionalClaims))).thenReturn(RUN_ACCESS_TOKEN);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithRefreshTokenWithRunBoundRefreshToken() {
+		stubRefreshTokenGrant(RUN_ID, STACK_ISSUER, RUN_CLAIMS);
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(taskRun(TaskRunState.RUNNING, USER_ID)));
+		when(stackConfiguration.getStackIssuer()).thenReturn(STACK_ISSUER);
+
+		// call under test
+		OIDCTokenResponse response = openIDConnectManagerImpl.generateTokenResponseWithRefreshToken("refresh token", OAUTH_CLIENT_ID, "offline_access", OAUTH_ENDPOINT);
+
+		OIDCTokenResponse expected = new OIDCTokenResponse()
+				.setAccess_token(RUN_ACCESS_TOKEN)
+				.setRefresh_token("new refresh token")
+				.setToken_type("Bearer")
+				.setExpires_in(ACCESS_TOKEN_EXPIRATION_TIME_SECONDS);
+		assertEquals(expected, response);
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithRefreshTokenWithUnboundRefreshToken() {
+		stubRefreshTokenGrant(null, OAUTH_ENDPOINT, Collections.emptyMap());
+		when(mockTaskExecutorDao.isExecutorClient(OAUTH_CLIENT_ID)).thenReturn(false);
+
+		// call under test
+		OIDCTokenResponse response = openIDConnectManagerImpl.generateTokenResponseWithRefreshToken("refresh token", OAUTH_CLIENT_ID, "offline_access", OAUTH_ENDPOINT);
+
+		assertEquals(RUN_ACCESS_TOKEN, response.getAccess_token());
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithRefreshTokenWithExecutorRefreshTokenOfDeletedRun() {
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(true);
+		when(oauthRefreshTokenManager.rotateRefreshToken("refresh token")).thenReturn(createRotatedToken());
+		when(mockTaskRunDao.getRunIdForRefreshToken(1234567L)).thenReturn(Optional.empty());
+		when(mockTaskExecutorDao.isExecutorClient(OAUTH_CLIENT_ID)).thenReturn(true);
+
+		OAuthBadRequestException e = assertThrows(OAuthBadRequestException.class, () -> {
+			// call under test
+			openIDConnectManagerImpl.generateTokenResponseWithRefreshToken("refresh token", OAUTH_CLIENT_ID, "offline_access", OAUTH_ENDPOINT);
+		});
+
+		assertEquals(OAuthErrorCode.invalid_grant, e.getError());
+		assertEquals("The refresh token is bound to no run.", e.getErrorDescription());
+		verifyNoInteractions(oidcTokenManager, mockAuthDao);
 	}
 }

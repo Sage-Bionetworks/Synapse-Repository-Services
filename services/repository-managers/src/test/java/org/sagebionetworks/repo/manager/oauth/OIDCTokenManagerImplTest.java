@@ -676,6 +676,30 @@ public class OIDCTokenManagerImplTest {
 	}
 	
 	@Test
+	public void testCreateOIDCaccessTokenWithAdditionalClaims() {
+		when(mockJwtBuilder.createSignedJWT(any())).thenAnswer(invocation ->
+			jwtBuilder.createSignedJWT((Claims) invocation.getArgument(0)));
+		Map<String, Object> act = Map.of("sub", CLIENT_ID);
+
+		// call under test
+		String accessToken = oidcTokenManager.createOIDCaccessToken(USER_ID, ISSUER, SUBJECT_ID, CLIENT_ID, NOW,
+				AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS, AUTH_TIME, REFRESH_TOKEN_ID, TOKEN_ID, null,
+				Collections.singletonList(OAuthScope.view), Collections.emptyMap(), Map.of(ClaimsJsonUtil.ACT, act));
+
+		Claims claims = jwtParser.parseClaimsJws(accessToken).getBody();
+		assertEquals(act, claims.get(ClaimsJsonUtil.ACT));
+		assertEquals(TokenType.OIDC_ACCESS_TOKEN.name(), claims.get(OIDCClaimName.token_type.name(), String.class));
+		assertEquals(REFRESH_TOKEN_ID, claims.get(OIDCClaimName.refresh_token_id.name(), String.class));
+		verify(mockAccessTokenDao).storeAccessTokenRecord(new OIDCAccessTokenData()
+			.setTokenId(TOKEN_ID)
+			.setRefreshTokenId(Long.valueOf(REFRESH_TOKEN_ID))
+			.setPrincipalId(USER_ID)
+			.setClientId(Long.valueOf(CLIENT_ID))
+			.setCreatedOn(claims.getIssuedAt())
+			.setExpiresOn(claims.getExpiration()));
+	}
+
+	@Test
 	public void testCreateTaskRunSubjectTokenWithRunAndScopes() {
 		when(mockClock.currentTimeMillis()).thenReturn(NOW);
 		when(mockJwtBuilder.createSignedJWT(any())).thenAnswer(invocation ->
@@ -707,6 +731,22 @@ public class OIDCTokenManagerImplTest {
 			.setClientId(Long.valueOf(CLIENT_ID))
 			.setCreatedOn(claims.getIssuedAt())
 			.setExpiresOn(claims.getExpiration()));
+	}
+
+	@Test
+	public void testConsumeTaskRunSubjectTokenWithUnconsumedToken() {
+		when(mockAccessTokenDao.deleteAccessTokenRecord(TOKEN_ID)).thenReturn(true);
+
+		// call under test
+		assertTrue(oidcTokenManager.consumeTaskRunSubjectToken(TOKEN_ID));
+	}
+
+	@Test
+	public void testConsumeTaskRunSubjectTokenWithConsumedToken() {
+		when(mockAccessTokenDao.deleteAccessTokenRecord(TOKEN_ID)).thenReturn(false);
+
+		// call under test
+		assertFalse(oidcTokenManager.consumeTaskRunSubjectToken(TOKEN_ID));
 	}
 
 	@Test

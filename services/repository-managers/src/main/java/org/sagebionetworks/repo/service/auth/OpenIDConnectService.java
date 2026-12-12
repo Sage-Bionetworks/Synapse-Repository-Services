@@ -142,15 +142,18 @@ public interface OpenIDConnectService {
 	/**
 	 * 
 	 * @param verifiedClientId
-	 * @param grantType
+	 * @param grantType the grant_type parameter: the name of an {@link OAuthGrantType}, or for
+	 *        {@link OAuthGrantType#token_exchange} its RFC 8693 URN
 	 * @param authorizationCode
 	 * @param redirectUri
 	 * @param refreshToken
 	 * @param scope
+	 * @param subjectToken
+	 * @param subjectTokenType
 	 * @return
 	 */
-	public OIDCTokenResponse getTokenResponse(String verifiedClientId, OAuthGrantType grantType, String authorizationCode, 
-			String redirectUri, String refreshToken, String scope, String oauthEndpoint);
+	public OIDCTokenResponse getTokenResponse(String verifiedClientId, String grantType, String authorizationCode,
+			String redirectUri, String refreshToken, String scope, String subjectToken, String subjectTokenType, String oauthEndpoint);
 		
 	/**
 	 * 

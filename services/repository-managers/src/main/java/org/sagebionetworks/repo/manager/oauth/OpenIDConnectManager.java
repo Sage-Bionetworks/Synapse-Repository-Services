@@ -43,7 +43,10 @@ public interface OpenIDConnectManager {
 	OIDCTokenResponse generateTokenResponseWithAuthorizationCode(String authorizationCode, String verifiedClientId, String redirectUri, String oauthEndpoint);
 
 	/**
-	 * Obtain an access token and a new refresh token, and conditionally an ID token using a refresh token
+	 * Obtain an access token and a new refresh token, and conditionally an ID token using a refresh token. The access
+	 * token of a refresh token bound to a TaskRun carries the claims of the run's access token and, with the ID token, is
+	 * issued by {@link org.sagebionetworks.StackConfiguration#getStackIssuer()}; an executor's refresh token that is
+	 * bound to no run is rejected with invalid_grant.
 	 * @param refreshToken
 	 * @param verifiedClientId Client ID verified via client authentication
 	 * @param scope
@@ -53,8 +56,26 @@ public interface OpenIDConnectManager {
 	OIDCTokenResponse generateTokenResponseWithRefreshToken(String refreshToken, String verifiedClientId, String scope, String oauthEndpoint);
 
 	/**
+	 * Obtain a TaskRun's access token and its refresh token by RFC 8693 token exchange of the run's subject token. The
+	 * subject token is consumed, so it can be exchanged once. The access token carries an 'act' claim naming the client
+	 * and the run's 'synapse_task_id' and 'synapse_run_id', and is issued by
+	 * {@link org.sagebionetworks.StackConfiguration#getStackIssuer()}, as is the subject token. Both tokens are bound
+	 * to the run: revoking the run's refresh token also revokes the access token.
+	 * 
+	 * @param subjectToken     a subject token from {@link #createTaskRunSubjectToken}
+	 * @param verifiedClientId Client ID verified via client authentication, which must be the subject token's audience
+	 * @param scope            optional, a subset of the subject token's scopes
+	 * @throws org.sagebionetworks.repo.model.oauth.OAuthBadRequestException invalid_grant if the subject token is not a
+	 *                                                                       valid, unused subject token for the client
+	 *                                                                       and a run that can still start, or its
+	 *                                                                       run-as user no longer consents
+	 */
+	OIDCTokenResponse generateTokenResponseWithTokenExchange(String subjectToken, String verifiedClientId, String scope);
+
+	/**
 	 * Mint the single-use subject token Synapse sends an executor to start a run. It names the run, lives for five
-	 * minutes, and cannot authenticate any request.
+	 * minutes, and cannot authenticate any request: it can only be exchanged by the executor's client with
+	 * {@link #generateTokenResponseWithTokenExchange}.
 	 * 
 	 * @param runAsUserId      the user the run acts as
 	 * @param executorClientId the executor's OAuth client, the token's audience
