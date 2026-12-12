@@ -3,12 +3,16 @@ package org.sagebionetworks.repo.service;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.curation.CurationTaskManager;
 import org.sagebionetworks.repo.manager.curation.TaskExecutorManager;
+import org.sagebionetworks.repo.manager.curation.TaskRunManager;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -18,16 +22,19 @@ public class CurationTaskServiceImpl implements CurationTaskService {
 
     private final CurationTaskManager curationTaskManager;
     private final TaskExecutorManager taskExecutorManager;
+    private final TaskRunManager taskRunManager;
     private final UserManager userManager;
 
     @Autowired
     public CurationTaskServiceImpl(
             CurationTaskManager curationTaskManager,
             TaskExecutorManager taskExecutorManager,
+            TaskRunManager taskRunManager,
             UserManager userManager
     ) {
         this.curationTaskManager = curationTaskManager;
         this.taskExecutorManager = taskExecutorManager;
+        this.taskRunManager = taskRunManager;
         this.userManager = userManager;
     }
 
@@ -91,5 +98,15 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     @Override
     public void deleteTaskExecutor(Long userId, String executorId) {
         taskExecutorManager.delete(userManager.getUserInfo(userId), executorId);
+    }
+
+    @Override
+    public TaskRun submitToCurationTask(Long userId, Long taskId, TaskSubmissionRequest request) {
+        return taskRunManager.submit(userManager.getUserInfo(userId), taskId, request);
+    }
+
+    @Override
+    public TaskRunContext getTaskRunContext(Long userId, Long taskId, Long runId) {
+        return taskRunManager.getRunContext(userManager.getUserInfo(userId), taskId, runId);
     }
 }

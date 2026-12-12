@@ -124,6 +124,9 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -4986,6 +4989,13 @@ public interface SynapseClient extends BaseClient {
     TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException;
 
     void deleteTaskExecutor(String executorId) throws SynapseException;
+
+    /**
+     * Submit a batch's sidecar to an Upload Task, which creates a PENDING TaskRun.
+     */
+    TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request) throws SynapseException;
+
+    TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException;
 
     RealmIdList listRealmIds() throws SynapseException ;
     

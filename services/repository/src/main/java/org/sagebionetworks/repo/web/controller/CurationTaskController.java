@@ -18,6 +18,9 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.service.AsynchronousJobServices;
 import org.sagebionetworks.repo.service.CurationTaskService;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -315,5 +318,49 @@ public class CurationTaskController {
             @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
             @PathVariable String executorId) {
         service.deleteTaskExecutor(userId, executorId);
+    }
+
+    /**
+     * Submit a batch's sidecar to an Upload Task. The caller must be the task's assignee, or a member of the assignee
+     * team, and must have uploaded the sidecar. The sidecar must be a JSON object of at most 1 MiB that validates
+     * against the task's sidecarSchemaId and has a string batchId. It is stored as a FileEntity, named by the sidecar's
+     * file name, in the task's submissions folder; a sidecar with the same name is stored as a new version. A valid
+     * submission creates a PENDING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>
+     * of the task's executor. A submission that fails any check creates no run.
+     *
+     * @param userId
+     * @param taskId the ID of the Upload Task
+     * @param request the sidecar's file handle and the contributor's attestation
+     * @return the PENDING run
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_SUBMISSION, method = RequestMethod.POST)
+    public @ResponseBody
+    TaskRun submitToCurationTask(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @RequestBody TaskSubmissionRequest request) {
+        return service.submitToCurationTask(userId, taskId, request);
+    }
+
+    /**
+     * Get a <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> and its task. The
+     * caller needs READ on the task's project.
+     *
+     * @param userId
+     * @param taskId the ID of the task
+     * @param runId the ID of the run
+     * @return the run and its task
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN_ID, method = RequestMethod.GET)
+    public @ResponseBody
+    TaskRunContext getTaskRunContext(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @PathVariable Long runId) {
+        return service.getTaskRunContext(userId, taskId, runId);
     }
 }
