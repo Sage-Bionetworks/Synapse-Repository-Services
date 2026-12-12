@@ -9,6 +9,10 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -93,6 +97,11 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     }
 
     @Override
+    public ListTaskExecutorResponse listTaskExecutors(Long userId, ListTaskExecutorRequest request) {
+        return taskExecutorManager.list(userManager.getUserInfo(userId), request);
+    }
+
+    @Override
     public TaskExecutorRegistration updateTaskExecutor(Long userId, TaskExecutorRegistration registration) {
         return taskExecutorManager.update(userManager.getUserInfo(userId), registration);
     }
@@ -115,6 +124,11 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     @Override
     public TaskRunContext getTaskRunContext(Long userId, Long taskId, Long runId) {
         return taskRunManager.getRunContext(userManager.getUserInfo(userId), taskId, runId);
+    }
+
+    @Override
+    public ListTaskRunResponse listTaskRuns(Long userId, Long taskId, ListTaskRunRequest request) {
+        return taskRunManager.listRuns(userManager.getUserInfo(userId), taskId, request);
     }
 
     @Override

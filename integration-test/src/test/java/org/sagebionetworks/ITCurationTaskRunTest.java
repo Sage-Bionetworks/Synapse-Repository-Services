@@ -42,6 +42,10 @@ import org.sagebionetworks.repo.model.auth.JSONWebTokenHelper;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
@@ -258,6 +262,16 @@ public class ITCurationTaskRunTest {
 		assertEquals("Registers a batch and writes its report", updatedIntake.getDescription());
 		assertEquals(updatedIntake, dataManager.getTaskExecutor(intakeId));
 
+		// call under test - any authenticated user lists the registrations, ordered by executorId
+		List<TaskExecutorRegistration> listed = new ArrayList<>();
+		String executorPageToken = null;
+		do {
+			ListTaskExecutorResponse executorPage = dataManager.listTaskExecutors(new ListTaskExecutorRequest().setNextPageToken(executorPageToken));
+			executorPage.getPage().stream().filter(registration -> executorsToDelete.contains(registration.getExecutorId())).forEach(listed::add);
+			executorPageToken = executorPage.getNextPageToken();
+		} while (executorPageToken != null);
+		assertEquals(List.of(cirro, updatedIntake), listed);
+
 		project = dataManager.createEntity(new Project().setName("ITCurationTaskRunTest" + UUID.randomUUID()));
 		Folder data = dataManager.createEntity(new Folder().setName("data").setParentId(project.getId()));
 		Folder submissions = dataManager.createEntity(new Folder().setName("submissions").setParentId(project.getId()));
@@ -355,6 +369,11 @@ public class ITCurationTaskRunTest {
 		assertEquals(runId, context.getRun().getRunId());
 		assertEquals(TaskRunState.RUNNING, context.getRun().getState());
 
+		// call under test - a run's access token may read only its own run, not list the task's runs
+		String listMessage = assertThrows(SynapseForbiddenException.class, () -> executor.listTaskRuns(taskId, new ListTaskRunRequest()))
+				.getMessage();
+		assertEquals("A run's access token cannot list a task's runs.", listMessage);
+
 		// call under test - a caller whose token is bound to no run needs READ on the project
 		assertEquals(runId, dataManager.getTaskRunContext(taskId, runId).getRun().getRunId());
 
@@ -402,7 +421,7 @@ public class ITCurationTaskRunTest {
 		assertEquals("The token does not match an existing token.", completedRefreshMessage);
 
 		// call under test - once the registration is deleted, a subject token minted before the delete cannot be exchanged
-		contributor.submitToCurationTask(taskId, submission);
+		Long runBeforeDelete = contributor.submitToCurationTask(taskId, submission).getRunId();
 		String subjectTokenBeforeDelete = waitForBody(invocations).getString("subjectToken");
 		adminSynapse.deleteTaskExecutor(intakeId);
 		String deregisteredExchangeMessage = assertThrows(SynapseBadRequestException.class,
@@ -451,9 +470,21 @@ public class ITCurationTaskRunTest {
 
 		// a run's access token stays delegated when its task, and with it the run, is deleted
 		// a resubmitted sidecar is a new version
-		assertEquals(3L, contributor.submitToCurationTask(taskId, submission).getSubmissionVersionNumber());
+		TaskRun resubmitted = contributor.submitToCurationTask(taskId, submission);
+		assertEquals(3L, resubmitted.getSubmissionVersionNumber());
 		OIDCTokenResponse orphanedTokens = exchange(executor, intakeSecret, waitForBody(invocations).getString("subjectToken"));
+
+		// call under test - list the task's runs, newest first
+		ListTaskRunResponse runs = dataManager.listTaskRuns(taskId, new ListTaskRunRequest());
+		assertEquals(new ListTaskRunResponse().setPage(List.of(dataManager.getTaskRunContext(taskId, resubmitted.getRunId()).getRun(),
+				dataManager.getTaskRunContext(taskId, runBeforeDelete).getRun(), dataManager.getTaskRunContext(taskId, runId).getRun())),
+				runs);
+		// call under test - a limit of 1 gets only the newest run
+		assertEquals(new ListTaskRunResponse().setPage(List.of(runs.getPage().get(0))).setNextPageToken("1a1"),
+				dataManager.listTaskRuns(taskId, new ListTaskRunRequest().setLimit(1L)));
+
 		dataManager.deleteMetadataTask(taskId);
+		assertThrows(SynapseNotFoundException.class, () -> dataManager.listTaskRuns(taskId, new ListTaskRunRequest()));
 		executor.removeAuthorizationHeader();
 		executor.setBearerAuthorizationToken(orphanedTokens.getAccess_token());
 		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());

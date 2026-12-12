@@ -4,6 +4,10 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -33,6 +37,8 @@ public interface CurationTaskService {
 
     TaskExecutorRegistration getTaskExecutor(Long userId, String executorId);
 
+    ListTaskExecutorResponse listTaskExecutors(Long userId, ListTaskExecutorRequest request);
+
     TaskExecutorRegistration updateTaskExecutor(Long userId, TaskExecutorRegistration registration);
 
     void deleteTaskExecutor(Long userId, String executorId);
@@ -42,6 +48,8 @@ public interface CurationTaskService {
     TaskRun startTaskRun(Long userId, Long taskId);
 
     TaskRunContext getTaskRunContext(Long userId, Long taskId, Long runId);
+
+    ListTaskRunResponse listTaskRuns(Long userId, Long taskId, ListTaskRunRequest request);
 
     TaskRun updateTaskRunStatus(Long userId, Long taskId, Long runId, TaskRunStatusRequest request);
 

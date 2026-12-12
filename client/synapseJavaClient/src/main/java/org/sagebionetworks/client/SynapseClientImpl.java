@@ -152,6 +152,10 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -6948,6 +6952,11 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     }
 
     @Override
+    public ListTaskExecutorResponse listTaskExecutors(ListTaskExecutorRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/executor/list", request, ListTaskExecutorResponse.class);
+    }
+
+    @Override
     public TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException {
         return putJSONEntity(getRepoEndpoint(), "/curation/executor/" + registration.getExecutorId(), registration, TaskExecutorRegistration.class);
     }
@@ -6970,6 +6979,11 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     @Override
     public TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException {
         return getJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId, TaskRunContext.class);
+    }
+
+    @Override
+    public ListTaskRunResponse listTaskRuns(Long taskId, ListTaskRunRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/list", request, ListTaskRunResponse.class);
     }
 
     @Override

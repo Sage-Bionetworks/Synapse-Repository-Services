@@ -123,6 +123,10 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -4996,6 +5000,11 @@ public interface SynapseClient extends BaseClient {
 
     TaskExecutorRegistration getTaskExecutor(String executorId) throws SynapseException;
 
+    /**
+     * Get a page of every executor registration, ordered by executorId.
+     */
+    ListTaskExecutorResponse listTaskExecutors(ListTaskExecutorRequest request) throws SynapseException;
+
     TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException;
 
     void deleteTaskExecutor(String executorId) throws SynapseException;
@@ -5011,6 +5020,11 @@ public interface SynapseClient extends BaseClient {
     TaskRun startTaskRun(Long taskId) throws SynapseException;
 
     TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException;
+
+    /**
+     * Get a page of a task's runs, newest first.
+     */
+    ListTaskRunResponse listTaskRuns(Long taskId, ListTaskRunRequest request) throws SynapseException;
 
     /**
      * Must be authorized with the run's own access token.

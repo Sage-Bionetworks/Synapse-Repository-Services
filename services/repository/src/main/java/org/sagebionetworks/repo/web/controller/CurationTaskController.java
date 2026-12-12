@@ -17,6 +17,10 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -288,6 +292,24 @@ public class CurationTaskController {
     }
 
     /**
+     * List every executor registration, a page at a time, ordered by executorId. Any authenticated user may list
+     * them; an anonymous caller gets 403.
+     *
+     * @param userId
+     * @param request the nextPageToken of the previous page, or none for the first page
+     * @return a page of registrations and the token for the next page, absent on the last page
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_EXECUTOR_LIST, method = RequestMethod.POST)
+    public @ResponseBody
+    ListTaskExecutorResponse listTaskExecutors(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @RequestBody ListTaskExecutorRequest request) {
+        return service.listTaskExecutors(userId, request);
+    }
+
+    /**
      * Replace an executor's registration. The executor's OAuth client cannot change. Only the Access and Compliance
      * Team or an administrator may update a registration. A change to the executor's scopes needs each run-as user to
      * save their tasks again before the executor is invoked for them.
@@ -389,6 +411,29 @@ public class CurationTaskController {
             @PathVariable Long taskId,
             @PathVariable Long runId) {
         return service.getTaskRunContext(userId, taskId, runId);
+    }
+
+    /**
+     * List a task's <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRuns</a>, a page at a
+     * time, newest first. The caller needs READ on the task's project. An
+     * access token bound to a run may read only that run, so it gets 403 here, as does a caller without READ. A task
+     * that does not exist gets 404.
+     *
+     * @param userId
+     * @param taskId the ID of the task
+     * @param request the limit of the first page, and the nextPageToken of the previous page, or none for the first
+     *                page
+     * @return a page of the task's runs and the token for the next page, absent on the last page
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN_LIST, method = RequestMethod.POST)
+    public @ResponseBody
+    ListTaskRunResponse listTaskRuns(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @RequestBody ListTaskRunRequest request) {
+        return service.listTaskRuns(userId, taskId, request);
     }
 
     /**

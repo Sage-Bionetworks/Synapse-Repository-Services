@@ -1348,10 +1348,12 @@ public class UrlHelpers {
     public static final String CURATION_TASK_EXECUTE_ASYNC_GET = CURATION_TASK_EXECUTE + ASYNC_GET_REQUEST;
     public static final String CURATION_TASK_SUBMISSION = CURATION_TASK_ID + "/submission";
     public static final String CURATION_TASK_RUN = CURATION_TASK_ID + "/run";
+    public static final String CURATION_TASK_RUN_LIST = CURATION_TASK_RUN + LIST;
     public static final String CURATION_TASK_RUN_ID = CURATION_TASK_RUN + "/{runId}";
     public static final String CURATION_TASK_RUN_STATUS = CURATION_TASK_RUN_ID + "/status";
     public static final String CURATION_TASK_RUN_COMPLETE = CURATION_TASK_RUN_ID + "/complete";
     public static final String CURATION_EXECUTOR = "/curation/executor";
+    public static final String CURATION_EXECUTOR_LIST = CURATION_EXECUTOR + LIST;
     public static final String CURATION_EXECUTOR_ID = CURATION_EXECUTOR + "/{executorId}";
 
 	/**
