@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import org.sagebionetworks.repo.manager.AccessControlListManager;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
+import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.EntityType;
@@ -51,26 +52,29 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
     private final EntityManager entityManager;
     private final UserGroupDAO userGroupDao;
     private final TaskExecutorDao taskExecutorDao;
+    private final OpenIDConnectManager openIDConnectManager;
 
     @Autowired
     public CurationTaskManagerImpl(CurationTaskDao curationTaskDao, AuthorizationManager authorizationManager,
             AccessControlListManager aclManager, EntityManager entityManager, UserGroupDAO userGroupDao,
-            TaskExecutorDao taskExecutorDao) {
+            TaskExecutorDao taskExecutorDao, OpenIDConnectManager openIDConnectManager) {
         this.curationTaskDao = curationTaskDao;
         this.authorizationManager = authorizationManager;
         this.aclManager = aclManager;
         this.entityManager = entityManager;
         this.userGroupDao = userGroupDao;
         this.taskExecutorDao = taskExecutorDao;
+        this.openIDConnectManager = openIDConnectManager;
     }
 
     @Override
     @WriteTransaction
     public CurationTask createCurationTask(UserInfo userInfo, CurationTask curationTask) {
-        validateCurationTask(userInfo, curationTask);
+        List<TaskExecutorRegistration> executors = validateAndGetExecutors(userInfo, curationTask);
 
         authorizationManager.canAccess(userInfo, curationTask.getProjectId(), ObjectType.ENTITY, ACCESS_TYPE.CREATE).checkAuthorizationOrElseThrow();
 
+        saveExecutorConsents(userInfo, executors);
         return curationTaskDao.createCurationTask(userInfo.getId(), curationTask);
     }
 
@@ -86,7 +90,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
     @Override
     @WriteTransaction
     public CurationTask updateCurationTask(UserInfo userInfo, CurationTask toUpdate) {
-        validateCurationTask(userInfo, toUpdate);
+        List<TaskExecutorRegistration> executors = validateAndGetExecutors(userInfo, toUpdate);
         ValidateArgument.required(toUpdate.getTaskId(), "taskId");
 
         CurationTask existing = getCurationTask(userInfo, toUpdate.getTaskId());
@@ -104,6 +108,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
             curationTaskDao.clearActiveSessionId(toUpdate.getTaskId());
         }
 
+        saveExecutorConsents(userInfo, executors);
         return curationTaskDao.updateCurationTask(userInfo.getId(), toUpdate);
     }
 
@@ -248,7 +253,10 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
         return null;
     }
 
-    private void validateCurationTask(UserInfo userInfo, CurationTask task) {
+    /**
+     * @return the executors the task names, for which saving the task records the run-as user's consent
+     */
+    private List<TaskExecutorRegistration> validateAndGetExecutors(UserInfo userInfo, CurationTask task) {
         ValidateArgument.required(task, "MetadataTask");
         ValidateArgument.required(task.getProjectId(), "projectId");
         ValidateArgument.required(task.getDataType(), "dataType");
@@ -256,6 +264,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
 
         validateRequestReferences(task);
 
+        List<TaskExecutorRegistration> executors = new ArrayList<>();
         if (task.getTaskProperties() instanceof FileBasedMetadataTaskProperties) {
             FileBasedMetadataTaskProperties fileBasedMetadataTaskProperties = (FileBasedMetadataTaskProperties) task.getTaskProperties();
             ValidateArgument.required(fileBasedMetadataTaskProperties.getFileViewId(), "fileViewId");
@@ -308,15 +317,16 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
             validateFolder(userInfo, uploadProperties.getDataFolderId(), "dataFolderId");
             validateFolder(userInfo, uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
             validateFolder(userInfo, uploadProperties.getReportFolderId(), "reportFolderId");
-            getExecutorSupporting(uploadProperties.getExecutorId(), "executorId", UploadTaskProperties.class);
+            executors.add(getExecutorSupporting(uploadProperties.getExecutorId(), "executorId", UploadTaskProperties.class));
         } else {
             throw new IllegalArgumentException("Unknown CurationTaskProperties concreteType: " + task.getTaskProperties().getConcreteType());
         }
+        return executors;
     }
 
     /**
      * The executor acts as the run-as user, so only that user may name themselves; an administrator cannot do it for
-     * them.
+     * them. Saving records the user's consent, so it must come from the user.
      */
     private void validateRunAs(UserInfo userInfo, Long runAsPrincipalId) {
         ValidateArgument.required(runAsPrincipalId, "runAsPrincipalId");
@@ -338,6 +348,15 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
         ValidateArgument.requirement(executor.getSupportedTaskProperties().contains(propertiesType.getName()),
                 String.format("The executor '%s' does not support %s.", executorId, propertiesType.getSimpleName()));
         return executor;
+    }
+
+    /**
+     * Each invocation of an executor checks the run-as user's consent recorded here.
+     */
+    private void saveExecutorConsents(UserInfo userInfo, List<TaskExecutorRegistration> executors) {
+        for (TaskExecutorRegistration executor : executors) {
+            openIDConnectManager.grantExecutorConsent(userInfo.getId(), executor.getOauthClientId(), executor.getScopes());
+        }
     }
 
     /**

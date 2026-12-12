@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -2185,5 +2186,33 @@ public class OpenIDConnectManagerImplUnitTest {
 	@Test
 	public void testIntrospectToken_nullToken() {
 		assertThrows(IllegalArgumentException.class, () -> openIDConnectManagerImpl.introspectToken(null, null));
+	}
+
+	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
+	// The scopes in name order, after a prefix that keeps the hash apart from an interactive consent's
+	private static final String EXECUTOR_SCOPE_HASH = DigestUtils.sha256Hex("executor:download modify view");
+
+	private void stubExecutorConsent(boolean granted) {
+		when(mockClock.currentTimeMillis()).thenReturn(now.getTime());
+		when(mockOauthDao.lookupAuthorizationConsent(USER_ID_LONG, Long.valueOf(OAUTH_CLIENT_ID), EXECUTOR_SCOPE_HASH,
+				new Date(now.getTime() - 365L * 24L * 3600L * 1000L))).thenReturn(granted);
+	}
+
+	@Test
+	public void testGrantExecutorConsentWithScopesInAnyOrder() {
+		when(mockClock.now()).thenReturn(now);
+
+		// call under test
+		openIDConnectManagerImpl.grantExecutorConsent(USER_ID_LONG, OAUTH_CLIENT_ID, List.of(OAuthScope.modify, OAuthScope.view, OAuthScope.download));
+
+		verify(mockOauthDao).saveAuthorizationConsent(USER_ID_LONG, Long.valueOf(OAUTH_CLIENT_ID), EXECUTOR_SCOPE_HASH, now);
+	}
+
+	@Test
+	public void testHasExecutorConsentWithConsentFromWithinAYear() {
+		stubExecutorConsent(true);
+
+		// call under test
+		assertTrue(openIDConnectManagerImpl.hasExecutorConsent(USER_ID_LONG, OAUTH_CLIENT_ID, EXECUTOR_SCOPES));
 	}
 }

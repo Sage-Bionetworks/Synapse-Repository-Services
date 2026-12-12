@@ -1,9 +1,12 @@
 package org.sagebionetworks.repo.manager.oauth;
 
+import java.util.List;
+
 import org.apache.commons.codec.digest.DigestUtils;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.oauth.OAuthAuthorizationResponse;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.oauth.OAuthTokenIntrospectionResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthTokenRevocationRequest;
 import org.sagebionetworks.repo.model.oauth.OIDCAuthorizationRequest;
@@ -57,6 +60,18 @@ public interface OpenIDConnectManager {
 	 * @throws UnauthorizedException if an associated refresh token is expired
 	 */
 	ValidatedAccessToken validateAccessToken(String accessToken) throws UnauthorizedException;
+
+	/**
+	 * Record the user's consent for an executor's client to act for them, in a TaskRun, with the given scopes. The
+	 * consent lasts as long as an authorization of a client does, and revoking the client's access deletes it.
+	 */
+	void grantExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes);
+
+	/**
+	 * @return true if the user's consent for the executor's client to act for them with the given scopes, in any
+	 *         order, has neither expired nor been revoked
+	 */
+	boolean hasExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes);
 
 	/**
 	 * Return true iff the specified user has already granted consent for the given client, socpe and claims

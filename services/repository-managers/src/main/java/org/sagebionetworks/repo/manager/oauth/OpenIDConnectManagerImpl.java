@@ -18,6 +18,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.sagebionetworks.manager.util.OAuthPermissionUtils;
 import org.sagebionetworks.repo.manager.NotificationManager;
@@ -70,6 +71,10 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 	
 	// token_type=Bearer, as per https://openid.net/specs/openid-connect-core-1_0.html#TokenResponse
 	private static final String TOKEN_TYPE_BEARER = "Bearer";
+
+	// An interactive consent's hash is of a scope and claims string that ends with "null" or "]", which this never
+	// does, so the two cannot collide
+	private static final String EXECUTOR_CONSENT_HASH_PREFIX = "executor:";
 
 	private static final Map<OIDCClaimName, OIDCClaimsRequestDetails> EMAIL_CLAIMS;
 	static {
@@ -250,6 +255,22 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 				Long.valueOf(authorizationRequest.getClientId()), 
 				getScopeHash(authorizationRequest),
 				notBefore);
+	}
+
+	@Override
+	@WriteTransaction
+	public void grantExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes) {
+		oauthDao.saveAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(scopes), clock.now());
+	}
+
+	@Override
+	public boolean hasExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes) {
+		Date notBefore = new Date(clock.currentTimeMillis() - AUTHORIZATION_TIME_OUT_MILLIS);
+		return oauthDao.lookupAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(scopes), notBefore);
+	}
+
+	static String getExecutorScopeHash(List<OAuthScope> scopes) {
+		return DigestUtils.sha256Hex(EXECUTOR_CONSENT_HASH_PREFIX + scopes.stream().map(OAuthScope::name).sorted().collect(Collectors.joining(" ")));
 	}
 
 	@Override
