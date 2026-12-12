@@ -27,10 +27,13 @@ import org.sagebionetworks.repo.model.curation.TaskBundle;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.RecordSetGenerationExecutionProperties;
 import org.sagebionetworks.repo.model.curation.execution.SampleSheetGenerationExecutionProperties;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.GridSupportedTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.grid.AuthorizationMode;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
@@ -47,15 +50,18 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
     private final AccessControlListManager aclManager;
     private final EntityManager entityManager;
     private final UserGroupDAO userGroupDao;
+    private final TaskExecutorDao taskExecutorDao;
 
     @Autowired
     public CurationTaskManagerImpl(CurationTaskDao curationTaskDao, AuthorizationManager authorizationManager,
-            AccessControlListManager aclManager, EntityManager entityManager, UserGroupDAO userGroupDao) {
+            AccessControlListManager aclManager, EntityManager entityManager, UserGroupDAO userGroupDao,
+            TaskExecutorDao taskExecutorDao) {
         this.curationTaskDao = curationTaskDao;
         this.authorizationManager = authorizationManager;
         this.aclManager = aclManager;
         this.entityManager = entityManager;
         this.userGroupDao = userGroupDao;
+        this.taskExecutorDao = taskExecutorDao;
     }
 
     @Override
@@ -292,9 +298,46 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
 
             validateReferencedTask(recordSetProperties.getDestinationTaskId(), "destinationTaskId",
                     RecordBasedMetadataTaskProperties.class, task.getProjectId());
+        } else if (task.getTaskProperties() instanceof UploadTaskProperties uploadProperties) {
+            ValidateArgument.required(uploadProperties.getSourceId(), "sourceId");
+            ValidateArgument.required(uploadProperties.getDataFolderId(), "dataFolderId");
+            ValidateArgument.required(uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
+            ValidateArgument.required(uploadProperties.getReportFolderId(), "reportFolderId");
+            ValidateArgument.required(uploadProperties.getSidecarSchemaId(), "sidecarSchemaId");
+            validateRunAs(userInfo, uploadProperties.getRunAsPrincipalId());
+            validateFolder(userInfo, uploadProperties.getDataFolderId(), "dataFolderId");
+            validateFolder(userInfo, uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
+            validateFolder(userInfo, uploadProperties.getReportFolderId(), "reportFolderId");
+            getExecutorSupporting(uploadProperties.getExecutorId(), "executorId", UploadTaskProperties.class);
         } else {
             throw new IllegalArgumentException("Unknown CurationTaskProperties concreteType: " + task.getTaskProperties().getConcreteType());
         }
+    }
+
+    /**
+     * The executor acts as the run-as user, so only that user may name themselves; an administrator cannot do it for
+     * them.
+     */
+    private void validateRunAs(UserInfo userInfo, Long runAsPrincipalId) {
+        ValidateArgument.required(runAsPrincipalId, "runAsPrincipalId");
+        if (!runAsPrincipalId.equals(userInfo.getId())) {
+            throw new UnauthorizedException("Only the user named by runAsPrincipalId may save this task.");
+        }
+    }
+
+    private void validateFolder(UserInfo userInfo, String folderId, String fieldName) {
+        ValidateArgument.requirement(EntityType.folder.equals(entityManager.getEntityType(userInfo, folderId)),
+                "The " + fieldName + " must be a Folder.");
+    }
+
+    private TaskExecutorRegistration getExecutorSupporting(String executorId, String fieldName,
+            Class<? extends CurationTaskProperties> propertiesType) {
+        ValidateArgument.required(executorId, fieldName);
+        TaskExecutorRegistration executor = taskExecutorDao.get(executorId).orElseThrow(
+                () -> new IllegalArgumentException(String.format("The %s '%s' does not exist.", fieldName, executorId)));
+        ValidateArgument.requirement(executor.getSupportedTaskProperties().contains(propertiesType.getName()),
+                String.format("The executor '%s' does not support %s.", executorId, propertiesType.getSimpleName()));
+        return executor;
     }
 
     /**

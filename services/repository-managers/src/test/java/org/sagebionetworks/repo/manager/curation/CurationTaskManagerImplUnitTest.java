@@ -57,12 +57,16 @@ import org.sagebionetworks.repo.model.curation.TaskState;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.RecordSetGenerationExecutionProperties;
 import org.sagebionetworks.repo.model.curation.execution.SampleSheetGenerationExecutionProperties;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskPropertiesType;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.grid.AuthorizationMode;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.schema.adapter.JSONObjectAdapter;
 import org.sagebionetworks.schema.adapter.JSONObjectAdapterException;
@@ -86,6 +90,9 @@ public class CurationTaskManagerImplUnitTest {
 
     @Mock
     private AuthorizationStatus mockAuthorizationStatus;
+
+    @Mock
+    TaskExecutorDao mockTaskExecutorDao;
 
     @Spy
     @InjectMocks
@@ -1069,6 +1076,175 @@ public class CurationTaskManagerImplUnitTest {
                         .setFolderId(uploadFolderId)
                         .setInstructions("One row per file; sample = file name without extension.")
                         .setDestinationTaskId(destinationTaskId));
+    }
+
+    private TaskExecutorRegistration intakeExecutor() {
+        return new TaskExecutorRegistration().setExecutorId("intake").setOauthClientId("555")
+                .setScopes(List.of(OAuthScope.view, OAuthScope.modify))
+                .setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()));
+    }
+
+    private TaskExecutorRegistration cirroExecutor() {
+        return new TaskExecutorRegistration().setExecutorId("cirro").setOauthClientId("666")
+                .setScopes(List.of(OAuthScope.view, OAuthScope.download))
+                .setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
+    }
+
+    private CurationTask createUploadTask() {
+        return new CurationTask()
+                .setProjectId(projectId)
+                .setDataType("intake:source-1")
+                .setTaskProperties(new UploadTaskProperties()
+                        .setSourceId("source-1")
+                        .setDataFolderId("syn11")
+                        .setSubmissionsFolderId("syn12")
+                        .setReportFolderId("syn13")
+                        .setSidecarSchemaId("org.sage-sidecar-1.0.0")
+                        .setExecutorId("intake")
+                        .setRunAsPrincipalId(userId));
+    }
+
+    private void stubUploadFolders() {
+        when(mockEntityManager.getEntityType(userInfo, "syn11")).thenReturn(EntityType.folder);
+        when(mockEntityManager.getEntityType(userInfo, "syn12")).thenReturn(EntityType.folder);
+        when(mockEntityManager.getEntityType(userInfo, "syn13")).thenReturn(EntityType.folder);
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskProperties() {
+        CurationTask toCreate = createUploadTask();
+        CurationTask createdByDao = new CurationTask().setTaskId(999L);
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+        when(mockAuthorizationManager.canAccess(eq(userInfo), eq(projectId), eq(ObjectType.ENTITY), eq(ACCESS_TYPE.CREATE))).thenReturn(mockAuthorizationStatus);
+        when(mockCurationTaskDao.createCurationTask(userId, toCreate)).thenReturn(createdByDao);
+
+        // call under test
+        CurationTask result = curationTaskManager.createCurationTask(userInfo, toCreate);
+
+        assertSame(createdByDao, result);
+    }
+
+    @Test
+    public void testUpdateCurationTaskWithUploadTaskProperties() {
+        CurationTask toUpdate = createUploadTask().setTaskId(taskId);
+        CurationTask updated = createUploadTask().setTaskId(taskId).setEtag("new-etag");
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+        when(mockCurationTaskDao.getCurationTask(taskId)).thenReturn(Optional.of(createUploadTask().setTaskId(taskId)));
+        when(mockAuthorizationManager.canAccess(eq(userInfo), eq(projectId), eq(ObjectType.ENTITY), eq(ACCESS_TYPE.READ))).thenReturn(mockAuthorizationStatus);
+        when(mockAuthorizationManager.canAccess(eq(userInfo), eq(projectId), eq(ObjectType.ENTITY), eq(ACCESS_TYPE.UPDATE))).thenReturn(mockAuthorizationStatus);
+        when(mockCurationTaskDao.updateCurationTask(userId, toUpdate)).thenReturn(updated);
+
+        // call under test
+        CurationTask result = curationTaskManager.updateCurationTask(userInfo, toUpdate);
+
+        assertEquals(updated, result);
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndRunAsOtherUser() {
+        CurationTask toCreate = createUploadTask();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).setRunAsPrincipalId(202L);
+
+        // call under test
+        String message = assertThrows(UnauthorizedException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("Only the user named by runAsPrincipalId may save this task.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndAdminRunAsOtherUser() {
+        UserInfo admin = new UserInfo(true, 303L, AuthorizationConstants.DEFAULT_REALM_ID);
+        CurationTask toCreate = createUploadTask();
+
+        // call under test
+        assertThrows(UnauthorizedException.class, () -> curationTaskManager.createCurationTask(admin, toCreate));
+
+        verifyNoInteractions(mockTaskExecutorDao, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndMissingRunAs() {
+        CurationTask toCreate = createUploadTask();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).setRunAsPrincipalId(null);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("runAsPrincipalId is required.", message);
+        verifyNoInteractions(mockTaskExecutorDao);
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndMissingSidecarSchemaId() {
+        CurationTask toCreate = createUploadTask();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).setSidecarSchemaId(null);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("sidecarSchemaId is required.", message);
+        verifyNoInteractions(mockTaskExecutorDao);
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndSubmissionsFolderNotFolder() {
+        CurationTask toCreate = createUploadTask();
+        when(mockEntityManager.getEntityType(userInfo, "syn11")).thenReturn(EntityType.folder);
+        when(mockEntityManager.getEntityType(userInfo, "syn12")).thenReturn(EntityType.project);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The submissionsFolderId must be a Folder.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndNonExistentExecutor() {
+        CurationTask toCreate = createUploadTask();
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.empty());
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The executorId 'intake' does not exist.", message);
+        verifyNoInteractions(mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndExecutorNotSupportingUpload() {
+        CurationTask toCreate = createUploadTask();
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(cirroExecutor().setExecutorId("intake")));
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The executor 'intake' does not support UploadTaskProperties.", message);
+        verifyNoInteractions(mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndNoCreateAccess() {
+        CurationTask toCreate = createUploadTask();
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+        when(mockAuthorizationManager.canAccess(eq(userInfo), eq(projectId), eq(ObjectType.ENTITY), eq(ACCESS_TYPE.CREATE)))
+                .thenReturn(AuthorizationStatus.accessDenied("no CREATE"));
+
+        // call under test
+        assertThrows(UnauthorizedException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate));
+
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
     }
 
     private CurationTask createCurationTask() {

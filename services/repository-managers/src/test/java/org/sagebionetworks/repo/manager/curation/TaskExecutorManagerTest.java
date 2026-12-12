@@ -29,7 +29,7 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
-import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -62,7 +62,7 @@ public class TaskExecutorManagerTest {
 				.setOauthClientId("555")
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke")
 				.setScopes(List.of(OAuthScope.view, OAuthScope.modify))
-				.setSupportedTaskProperties(List.of(FileBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch");
 		created = new TaskExecutorRegistration()
 				.setExecutorId("intake")

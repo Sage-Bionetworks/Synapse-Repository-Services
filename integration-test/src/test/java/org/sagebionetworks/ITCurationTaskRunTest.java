@@ -16,7 +16,7 @@ import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
-import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -81,7 +81,7 @@ public class ITCurationTaskRunTest {
 				.setOauthClientId(intakeClient.getClient_id())
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/invoke")
 				.setScopes(EXECUTOR_SCOPES)
-				.setSupportedTaskProperties(List.of(FileBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch"));
 		TaskExecutorRegistration cirro = adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
 				.setExecutorId(cirroId)

@@ -22,7 +22,7 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.SectorIdentifier;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
-import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -98,7 +98,7 @@ class TaskExecutorDaoAutowireTest {
 				.setOauthClientId(clientId)
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/invoke")
 				.setScopes(List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify))
-				.setSupportedTaskProperties(List.of(FileBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch");
 	}
 
@@ -170,7 +170,7 @@ class TaskExecutorDaoAutowireTest {
 				.setOauthClientId(clientTwo)
 				.setLaunch(launch)
 				.setScopes(List.of(OAuthScope.view))
-				.setSupportedTaskProperties(List.of(FileBasedMetadataTaskProperties.class.getName(), RecordBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), RecordBasedMetadataTaskProperties.class.getName()))
 				.setDescription("Runs a pipeline on Cirro")
 				.setCreatedBy("123")
 				.setCreatedOn(new Date(0));
@@ -184,7 +184,7 @@ class TaskExecutorDaoAutowireTest {
 				.setOauthClientId(clientOne)
 				.setLaunch(launch)
 				.setScopes(List.of(OAuthScope.view))
-				.setSupportedTaskProperties(List.of(FileBasedMetadataTaskProperties.class.getName(), RecordBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), RecordBasedMetadataTaskProperties.class.getName()))
 				.setDescription("Runs a pipeline on Cirro")
 				.setCreatedBy(userId.toString())
 				.setCreatedOn(created.getCreatedOn())

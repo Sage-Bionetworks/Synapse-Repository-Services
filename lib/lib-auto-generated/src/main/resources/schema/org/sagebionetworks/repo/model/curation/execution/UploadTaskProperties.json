@@ -1,0 +1,46 @@
+{
+  "description": "The properties of an Upload Task: where a contributor's batch is stored and reported, the sidecar schema a submission must satisfy, and the executor that registers the batch as the run-as user.",
+  "implements": [
+    {
+      "$ref": "org.sagebionetworks.repo.model.curation.CurationTaskProperties"
+    }
+  ],
+  "properties": {
+    "sourceId": {
+      "type": "string",
+      "description": "The identifier of the data source whose batches this task receives."
+    },
+    "dataStorageLocationId": {
+      "type": "integer",
+      "description": "The ID of the storage location in which the executor registers the batch's files."
+    },
+    "dataFolderId": {
+      "type": "string",
+      "description": "The synId of the folder that receives the registered files."
+    },
+    "submissionsFolderId": {
+      "type": "string",
+      "description": "The synId of the folder in which each submitted sidecar is stored as a FileEntity version."
+    },
+    "reportFolderId": {
+      "type": "string",
+      "description": "The synId of the folder that receives each batch's report."
+    },
+    "sidecarSchemaId": {
+      "type": "string",
+      "description": "The $id of the JSON schema every submitted sidecar must validate against."
+    },
+    "reportSchemaId": {
+      "type": "string",
+      "description": "The $id of the JSON schema bound to each batch's report."
+    },
+    "executorId": {
+      "type": "string",
+      "description": "The ID of the TaskExecutorRegistration that runs this task."
+    },
+    "runAsPrincipalId": {
+      "type": "integer",
+      "description": "The principal ID of the user the executor acts as. Only that user may save this value."
+    }
+  }
+}
