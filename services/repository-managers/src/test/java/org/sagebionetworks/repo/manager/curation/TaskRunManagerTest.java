@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -48,12 +49,14 @@ import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
+import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.EntityId;
 import org.sagebionetworks.repo.model.FileEntity;
+import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.CallersContext;
@@ -62,8 +65,11 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
@@ -102,6 +108,8 @@ public class TaskRunManagerTest {
 	@Mock
 	private OpenIDConnectManager mockOpenIDConnectManager;
 	@Mock
+	private OAuthRefreshTokenManager mockRefreshTokenManager;
+	@Mock
 	private FileHandleManager mockFileHandleManager;
 	@Mock
 	private EntityManager mockEntityManager;
@@ -133,7 +141,9 @@ public class TaskRunManagerTest {
 	private static final String SIDECAR_JSON = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}";
 
 	private final Date createdOn = new Date(1_700_000_000_000L);
+	private UserInfo runAsUser;
 	private UserInfo contributor;
+	private UserInfo boundRunToken;
 	private CurationTask uploadTask;
 	private TaskExecutorRegistration intake;
 	private TaskExecutorRegistration cirro;
@@ -145,12 +155,15 @@ public class TaskRunManagerTest {
 		when(mockStackConfiguration.getStackIssuer()).thenReturn("https://repo-prod.dev.sagebase.org/auth/v1");
 		when(mockStackConfiguration.getStackInstance()).thenReturn("123");
 		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockTaskRunDao, mockTaskExecutorDao,
-				mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockFileHandleManager,
+				mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenManager, mockFileHandleManager,
 				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockHttpClient,
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
+		runAsUser = new UserInfo(false, RUN_AS_ID, AuthorizationConstants.DEFAULT_REALM_ID);
+		runAsUser.setContext(new CallersContext());
 		contributor = new UserInfo(false, CONTRIBUTOR_ID, AuthorizationConstants.DEFAULT_REALM_ID, Set.of(CONTRIBUTOR_ID, ASSIGNEE_TEAM_ID));
 		contributor.setContext(new CallersContext());
+		boundRunToken = runToken(TASK_ID, RUN_ID);
 		uploadTask = new CurationTask()
 				.setTaskId(TASK_ID)
 				.setProjectId("syn123")
@@ -876,5 +889,190 @@ public class TaskRunManagerTest {
 
 		// call under test
 		assertThrows(NotFoundException.class, () -> manager.getRunContext(contributor, TASK_ID, RUN_ID));
+	}
+
+	@Test
+	public void testUpdateStatusWithRunningRun() {
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
+		TaskRun expected = runInState(TaskRunState.RUNNING).setProgress(40L).setMessage("Registering file 4 of 10");
+		when(mockTaskRunDao.update(expected)).thenReturn(expected);
+
+		// call under test
+		TaskRun result = manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L).setMessage("Registering file 4 of 10"));
+
+		assertEquals(expected, result);
+	}
+
+	@Test
+	public void testUpdateStatusWithActorAndNoRunClaims() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.updateStatus(runToken(null, null), TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L))).getMessage();
+
+		assertEquals("The access token is not bound to this run.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testUpdateStatusWithUserCredentials() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.updateStatus(runAsUser, TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L))).getMessage();
+
+		assertEquals("Only the run's own access token may change the run.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testUpdateStatusWithTokenBoundToAnotherRun() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.updateStatus(runToken(TASK_ID, RUN_ID + 1), TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L)));
+
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testUpdateStatusWithAnotherTask() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID + 1, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L)));
+
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = TaskRunState.class, names = { "PENDING", "COMPLETED", "NEEDS_ATTENTION" })
+	public void testUpdateStatusWithRunNotRunning(TaskRunState state) {
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(state)));
+
+		// call under test
+		String message = assertThrows(NameConflictException.class, () -> manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L))).getMessage();
+
+		assertEquals("The run is " + state + ", not RUNNING.", message);
+		verify(mockTaskRunDao, never()).update(any());
+	}
+
+	@ParameterizedTest
+	@ValueSource(longs = { -1L, 101L })
+	public void testUpdateStatusWithProgressOutOfRange(long progress) {
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(progress)));
+
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@ParameterizedTest
+	@NullSource
+	@ValueSource(longs = { 0L, 100L })
+	public void testUpdateStatusWithProgressAtBounds(Long progress) {
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
+		TaskRun expected = runInState(TaskRunState.RUNNING).setProgress(progress);
+		when(mockTaskRunDao.update(expected)).thenReturn(expected);
+
+		// call under test
+		TaskRun result = manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID, new TaskRunStatusRequest().setProgress(progress));
+
+		assertEquals(expected, result);
+	}
+
+	private void stubRunningRunForCompletion() {
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
+	}
+
+	private TaskRun completedRun(TaskRunOutcome outcome, String resultFileHandleId) {
+		return runInState(TaskRunState.COMPLETED).setOutcome(outcome).setResultFileHandleId(resultFileHandleId);
+	}
+
+	@Test
+	public void testCompleteWithSucceededOutcome() {
+		stubRunningRunForCompletion();
+		when(mockFileHandleManager.getRawFileHandleUnchecked("fh-report"))
+				.thenReturn(new S3FileHandle().setId("fh-report").setCreatedBy(RUN_AS_ID.toString()));
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, "fh-report");
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, "fh-report"))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED).setResultFileHandleId("fh-report"));
+
+		assertEquals(completed, result);
+		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+	}
+
+	@Test
+	public void testCompleteWithResultFileNotUploadedByRunAs() {
+		stubRunningRunForCompletion();
+		when(mockFileHandleManager.getRawFileHandleUnchecked("fh-report"))
+				.thenReturn(new S3FileHandle().setId("fh-report").setCreatedBy(CONTRIBUTOR_ID.toString()));
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED).setResultFileHandleId("fh-report")));
+
+		verify(mockTaskRunDao, never()).update(any());
+		verifyNoInteractions(mockRefreshTokenManager, mockCurationTaskManager);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = TaskRunState.class, names = { "PENDING", "COMPLETED", "NEEDS_ATTENTION" })
+	public void testCompleteWithRunNotRunning(TaskRunState state) {
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(state)));
+
+		// call under test
+		assertThrows(NameConflictException.class, () -> manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
+
+		verify(mockTaskRunDao, never()).update(any());
+		verifyNoInteractions(mockRefreshTokenManager, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testCompleteWithActorAndNoRunClaims() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.complete(runToken(null, null), TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
+
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testCompleteWithUserCredentials() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.complete(runAsUser, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
+
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testCompleteWithTokenBoundToAnotherRun() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.complete(runToken(TASK_ID, RUN_ID + 1), TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
+
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testCompleteWithAnotherTask() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.complete(boundRunToken, TASK_ID + 1, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
+
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testCompleteWithMissingOutcome() {
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest()));
+
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager);
 	}
 }

@@ -1,0 +1,13 @@
+{
+  "description": "An executor's completion of a RUNNING run. Synapse records the outcome and revokes the run's tokens.",
+  "properties": {
+    "outcome": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome",
+      "description": "How the run went."
+    },
+    "resultFileHandleId": {
+      "type": "string",
+      "description": "Optional. The file handle of the run's result."
+    }
+  }
+}

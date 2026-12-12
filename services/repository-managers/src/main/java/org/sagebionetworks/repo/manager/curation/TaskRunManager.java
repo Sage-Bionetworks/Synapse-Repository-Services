@@ -20,18 +20,22 @@ import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
+import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.FileEntity;
+import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
@@ -43,6 +47,7 @@ import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.schema.ValidationResults;
+import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.util.Clock;
 import org.sagebionetworks.util.ValidateArgument;
@@ -54,8 +59,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Runs curation tasks on their registered executors: a contributor's submission creates a {@link TaskRun}, and the
- * invocation worker hands the executor a single-use subject token.
+ * Runs curation tasks on their registered executors: a contributor's submission creates a {@link TaskRun}, the
+ * invocation worker hands the executor a single-use subject token, and the executor reports through the run's access
+ * token until it completes the run.
  */
 @Service
 public class TaskRunManager {
@@ -84,6 +90,7 @@ public class TaskRunManager {
 	private final OAuthClientDao oauthClientDao;
 	private final UserStatusDao userStatusDao;
 	private final OpenIDConnectManager openIDConnectManager;
+	private final OAuthRefreshTokenManager oauthRefreshTokenManager;
 	private final FileHandleManager fileHandleManager;
 	private final EntityManager entityManager;
 	private final JsonSchemaManager jsonSchemaManager;
@@ -96,7 +103,7 @@ public class TaskRunManager {
 
 	public TaskRunManager(CurationTaskDao curationTaskDao, CurationTaskManager curationTaskManager, TaskRunDao taskRunDao,
 			TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
-			OpenIDConnectManager openIDConnectManager,
+			OpenIDConnectManager openIDConnectManager, OAuthRefreshTokenManager oauthRefreshTokenManager,
 			FileHandleManager fileHandleManager, EntityManager entityManager, JsonSchemaManager jsonSchemaManager,
 			JsonSchemaValidationManager jsonSchemaValidationManager,
 			@Qualifier("webhookHttpClient") HttpClient webhookHttpClient,
@@ -109,6 +116,7 @@ public class TaskRunManager {
 		this.oauthClientDao = oauthClientDao;
 		this.userStatusDao = userStatusDao;
 		this.openIDConnectManager = openIDConnectManager;
+		this.oauthRefreshTokenManager = oauthRefreshTokenManager;
 		this.fileHandleManager = fileHandleManager;
 		this.entityManager = entityManager;
 		this.jsonSchemaManager = jsonSchemaManager;
@@ -209,6 +217,43 @@ public class TaskRunManager {
 			throw new NotFoundException("Run " + runId + " is not a run of task " + taskId);
 		}
 		return new TaskRunContext().setRun(run).setTask(task);
+	}
+
+	/**
+	 * The executor's heartbeat for a RUNNING run, authorized by the run's access token alone.
+	 *
+	 * @throws NameConflictException if the run is not RUNNING
+	 */
+	@WriteTransaction
+	public TaskRun updateStatus(UserInfo user, Long taskId, Long runId, TaskRunStatusRequest request) {
+		ValidateArgument.required(request, "request");
+		Long progress = request.getProgress();
+		ValidateArgument.requirement(progress == null || (progress >= 0 && progress <= 100), "progress must be from 0 to 100.");
+		TaskRun run = getRunningRunForUpdate(user, taskId, runId);
+		return taskRunDao.update(run.setProgress(progress).setMessage(request.getMessage()));
+	}
+
+	/**
+	 * The executor's completion of a RUNNING run, authorized by the run's access token. The run's tokens are revoked,
+	 * so a retried completion is unauthenticated.
+	 *
+	 * @param user the run-as user, whom the run's access token authenticates
+	 * @throws NameConflictException if the run is not RUNNING
+	 */
+	@WriteTransaction
+	public TaskRun complete(UserInfo user, Long taskId, Long runId, TaskRunCompleteRequest request) {
+		ValidateArgument.required(request, "request");
+		ValidateArgument.required(request.getOutcome(), "outcome");
+		TaskRun run = getRunningRunForUpdate(user, taskId, runId);
+		if (request.getResultFileHandleId() != null
+				&& !run.getRunAs().equals(fileHandleManager.getRawFileHandleUnchecked(request.getResultFileHandleId()).getCreatedBy())) {
+			throw new UnauthorizedException("The result file must have been uploaded by the run-as user.");
+		}
+
+		TaskRun completed = taskRunDao.update(run.setState(TaskRunState.COMPLETED).setOutcome(request.getOutcome())
+				.setResultFileHandleId(request.getResultFileHandleId()));
+		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> oauthRefreshTokenManager.revokeRefreshToken(user, tokenId.toString()));
+		return completed;
 	}
 
 	/**
@@ -370,6 +415,21 @@ public class TaskRunManager {
 	 */
 	static boolean isActingForClient(UserInfo user) {
 		return user.getContext().getActorClientId() != null;
+	}
+
+	private TaskRun getRunningRunForUpdate(UserInfo user, Long taskId, Long runId) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(taskId, "taskId");
+		ValidateArgument.required(runId, "runId");
+		if (!isActingForClient(user)) {
+			throw new UnauthorizedException("Only the run's own access token may change the run.");
+		}
+		checkBoundTo(user, taskId, runId);
+		TaskRun run = taskRunDao.getForUpdate(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+		if (TaskRunState.RUNNING != run.getState()) {
+			throw new NameConflictException("The run is " + run.getState() + ", not RUNNING.");
+		}
+		return run;
 	}
 
 	/**
