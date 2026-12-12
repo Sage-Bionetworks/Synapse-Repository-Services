@@ -2,11 +2,13 @@ package org.sagebionetworks.repo.service;
 
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.curation.CurationTaskManager;
+import org.sagebionetworks.repo.manager.curation.TaskExecutorManager;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -15,14 +17,17 @@ import org.springframework.stereotype.Service;
 public class CurationTaskServiceImpl implements CurationTaskService {
 
     private final CurationTaskManager curationTaskManager;
+    private final TaskExecutorManager taskExecutorManager;
     private final UserManager userManager;
 
     @Autowired
     public CurationTaskServiceImpl(
             CurationTaskManager curationTaskManager,
+            TaskExecutorManager taskExecutorManager,
             UserManager userManager
     ) {
         this.curationTaskManager = curationTaskManager;
+        this.taskExecutorManager = taskExecutorManager;
         this.userManager = userManager;
     }
 
@@ -66,5 +71,25 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     public TaskStatus updateTaskStatus(Long userId, Long taskId, TaskStatus statusUpdate) {
         UserInfo userInfo = userManager.getUserInfo(userId);
         return curationTaskManager.updateTaskStatus(userInfo, taskId, statusUpdate);
+    }
+
+    @Override
+    public TaskExecutorRegistration createTaskExecutor(Long userId, TaskExecutorRegistration registration) {
+        return taskExecutorManager.create(userManager.getUserInfo(userId), registration);
+    }
+
+    @Override
+    public TaskExecutorRegistration getTaskExecutor(Long userId, String executorId) {
+        return taskExecutorManager.get(userManager.getUserInfo(userId), executorId);
+    }
+
+    @Override
+    public TaskExecutorRegistration updateTaskExecutor(Long userId, TaskExecutorRegistration registration) {
+        return taskExecutorManager.update(userManager.getUserInfo(userId), registration);
+    }
+
+    @Override
+    public void deleteTaskExecutor(Long userId, String executorId) {
+        taskExecutorManager.delete(userManager.getUserInfo(userId), executorId);
     }
 }

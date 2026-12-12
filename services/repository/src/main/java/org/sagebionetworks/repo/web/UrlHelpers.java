@@ -1346,6 +1346,8 @@ public class UrlHelpers {
     public static final String CURATION_TASK_EXECUTE = CURATION_TASK_ID + "/execute";
     public static final String CURATION_TASK_EXECUTE_ASYNC_START = CURATION_TASK_EXECUTE + ASYNC_START_REQUEST;
     public static final String CURATION_TASK_EXECUTE_ASYNC_GET = CURATION_TASK_EXECUTE + ASYNC_GET_REQUEST;
+    public static final String CURATION_EXECUTOR = "/curation/executor";
+    public static final String CURATION_EXECUTOR_ID = CURATION_EXECUTOR + "/{executorId}";
 
 	/**
 	 * API for creating integration test users

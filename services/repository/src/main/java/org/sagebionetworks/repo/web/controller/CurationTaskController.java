@@ -17,6 +17,7 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.service.AsynchronousJobServices;
 import org.sagebionetworks.repo.service.CurationTaskService;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -242,5 +243,77 @@ public class CurationTaskController {
             @PathVariable String asyncToken) throws Throwable {
         AsynchronousJobStatus jobStatus = asynchronousJobServices.getJobStatusAndThrow(userId, asyncToken);
         return (ComputeTaskExecutionResponse) jobStatus.getResponseBody();
+    }
+
+    /**
+     * Register an executor: a verified OAuth client that runs curation tasks. Only the Access and Compliance Team or an
+     * administrator may register an executor.
+     *
+     * @param userId
+     * @param registration the executor's registration. Exactly one of endpointUrl and launch is set.
+     * @return the created registration
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequestMapping(value = UrlHelpers.CURATION_EXECUTOR, method = RequestMethod.POST)
+    public @ResponseBody
+    TaskExecutorRegistration createTaskExecutor(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @RequestBody TaskExecutorRegistration registration) {
+        return service.createTaskExecutor(userId, registration);
+    }
+
+    /**
+     * Get an executor's registration. Any authenticated user may get it.
+     *
+     * @param userId
+     * @param executorId the ID of the executor
+     * @return the registration
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_EXECUTOR_ID, method = RequestMethod.GET)
+    public @ResponseBody
+    TaskExecutorRegistration getTaskExecutor(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable String executorId) {
+        return service.getTaskExecutor(userId, executorId);
+    }
+
+    /**
+     * Replace an executor's registration. The executor's OAuth client cannot change. Only the Access and Compliance
+     * Team or an administrator may update a registration.
+     *
+     * @param userId
+     * @param executorId the ID of the executor
+     * @param registration the new registration
+     * @return the updated registration
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_EXECUTOR_ID, method = RequestMethod.PUT)
+    public @ResponseBody
+    TaskExecutorRegistration updateTaskExecutor(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable String executorId,
+            @RequestBody TaskExecutorRegistration registration) {
+        registration.setExecutorId(executorId);
+        return service.updateTaskExecutor(userId, registration);
+    }
+
+    /**
+     * Delete an executor's registration. Only the Access and Compliance Team or an administrator may delete a
+     * registration.
+     *
+     * @param userId
+     * @param executorId the ID of the executor
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @RequestMapping(value = UrlHelpers.CURATION_EXECUTOR_ID, method = RequestMethod.DELETE)
+    public void deleteTaskExecutor(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable String executorId) {
+        service.deleteTaskExecutor(userId, executorId);
     }
 }

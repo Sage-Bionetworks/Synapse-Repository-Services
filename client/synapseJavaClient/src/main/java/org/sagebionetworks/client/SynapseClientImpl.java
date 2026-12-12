@@ -152,6 +152,7 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -6908,6 +6909,26 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     public ComputeTaskExecutionResponse getComputeTaskExecutionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException {
         String url = "/curation/task/" + taskId + "/execute/async/get/" + asyncToken;
         return (ComputeTaskExecutionResponse) getAsynchJobResponse(url, ComputeTaskExecutionResponse.class, getRepoEndpoint());
+    }
+
+    @Override
+    public TaskExecutorRegistration createTaskExecutor(TaskExecutorRegistration registration) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/executor", registration, TaskExecutorRegistration.class);
+    }
+
+    @Override
+    public TaskExecutorRegistration getTaskExecutor(String executorId) throws SynapseException {
+        return getJSONEntity(getRepoEndpoint(), "/curation/executor/" + executorId, TaskExecutorRegistration.class);
+    }
+
+    @Override
+    public TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException {
+        return putJSONEntity(getRepoEndpoint(), "/curation/executor/" + registration.getExecutorId(), registration, TaskExecutorRegistration.class);
+    }
+
+    @Override
+    public void deleteTaskExecutor(String executorId) throws SynapseException {
+        deleteUri(getRepoEndpoint(), "/curation/executor/" + executorId);
     }
 
 	@Override

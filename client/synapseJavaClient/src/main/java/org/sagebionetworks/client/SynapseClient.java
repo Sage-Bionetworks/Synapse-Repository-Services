@@ -123,6 +123,7 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -4977,6 +4978,14 @@ public interface SynapseClient extends BaseClient {
     String startComputeTaskExecution(Long taskId) throws SynapseException;
 
     ComputeTaskExecutionResponse getComputeTaskExecutionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException;
+
+    TaskExecutorRegistration createTaskExecutor(TaskExecutorRegistration registration) throws SynapseException;
+
+    TaskExecutorRegistration getTaskExecutor(String executorId) throws SynapseException;
+
+    TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException;
+
+    void deleteTaskExecutor(String executorId) throws SynapseException;
 
     RealmIdList listRealmIds() throws SynapseException ;
     
