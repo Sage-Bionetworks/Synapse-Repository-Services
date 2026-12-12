@@ -1,5 +1,5 @@
 {
-  "description": "The properties of a task that a registered executor runs when a run of the task named by inputTaskId completes.",
+  "description": "The properties of a task that a registered executor runs, either when a run of the task named by inputTaskId completes or when the run-as user starts it.",
   "implements": [
     {
       "$ref": "org.sagebionetworks.repo.model.curation.CurationTaskProperties"

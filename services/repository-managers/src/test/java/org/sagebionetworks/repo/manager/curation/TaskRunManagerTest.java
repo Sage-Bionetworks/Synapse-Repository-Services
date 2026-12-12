@@ -1056,6 +1056,65 @@ public class TaskRunManagerTest {
 		inOrder.verify(mockCurationTaskDao).doesDataTypeExist(123L, "qc:source-1:batch-1");
 	}
 
+	private CurationTask externalExecutionTask() {
+		return new CurationTask().setTaskId(TASK_ID).setProjectId("syn123").setDataType("config:bucket-1")
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId("apply").setRunAsPrincipalId(RUN_AS_ID));
+	}
+
+	private TaskRun manualRun() {
+		return new TaskRun()
+				.setTaskId(TASK_ID)
+				.setTrigger(TaskRunTrigger.MANUAL)
+				.setSubmittedBy(RUN_AS_ID.toString())
+				.setRunAs(RUN_AS_ID.toString())
+				.setExecutorId("apply");
+	}
+
+	@Test
+	public void testStartWithExternalExecutionTask() {
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(externalExecutionTask()));
+		TaskRun created = manualRun().setRunId(RUN_ID).setState(TaskRunState.PENDING);
+		when(mockTaskRunDao.create(manualRun())).thenReturn(created);
+
+		// call under test
+		TaskRun result = manager.start(runAsUser, TASK_ID);
+
+		assertEquals(created, result);
+	}
+
+	@Test
+	public void testStartWithUploadTask() {
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.start(runAsUser, TASK_ID)).getMessage();
+
+		assertEquals("Only an External Execution task can be started.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testStartWithOtherUser() {
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(externalExecutionTask()));
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.start(contributor, TASK_ID)).getMessage();
+
+		assertEquals("Only the task's run-as user may start it.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testStartWithRunAccessToken() {
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(externalExecutionTask()));
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.start(boundRunToken, TASK_ID)).getMessage();
+
+		assertEquals("A run's access token cannot start a run.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
 	@ParameterizedTest
 	@EnumSource(value = TaskRunOutcome.class, mode = EnumSource.Mode.EXCLUDE, names = { "SUCCEEDED" })
 	public void testCompleteWithOutcomeOtherThanSucceeded(TaskRunOutcome outcome) {

@@ -199,6 +199,34 @@ public class TaskRunManager {
 	}
 
 	/**
+	 * The run-as user's start of a run of an External Execution task. The run is PENDING until the invocation worker
+	 * reaches the task's executor.
+	 *
+	 * @throws UnauthorizedException if the caller is not the task's run-as user, or calls with a run's access token
+	 */
+	@WriteTransaction
+	public TaskRun start(UserInfo user, Long taskId) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(taskId, "taskId");
+		CurationTask task = getTask(taskId);
+		if (!(task.getTaskProperties() instanceof ExternalExecutionTaskProperties external)) {
+			throw new IllegalArgumentException("Only an External Execution task can be started.");
+		}
+		if (!user.getId().equals(external.getRunAsPrincipalId())) {
+			throw new UnauthorizedException("Only the task's run-as user may start it.");
+		}
+		if (isActingForClient(user)) {
+			throw new UnauthorizedException("A run's access token cannot start a run.");
+		}
+		return taskRunDao.create(new TaskRun()
+				.setTaskId(taskId)
+				.setTrigger(TaskRunTrigger.MANUAL)
+				.setSubmittedBy(user.getId().toString())
+				.setRunAs(user.getId().toString())
+				.setExecutorId(external.getExecutorId()));
+	}
+
+	/**
 	 * Invokes the executor of each run that is due. No transaction is held during an executor's HTTP request.
 	 */
 	public void invokeDueRuns() {
