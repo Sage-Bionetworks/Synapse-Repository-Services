@@ -1188,6 +1188,11 @@ public class StackConfigurationImpl implements StackConfiguration {
 		return String.format(template, configuration.getProperty(StackConstants.STACK_PROPERTY_NAME));
 	}
 
+	@Override
+	public String getStackIssuer() {
+		return String.format(configuration.getProperty("org.sagebionetworks.oauth.stack.issuer"), getStack());
+	}
+
 	/**
 	 * @return the Synapse base URL
 	 */

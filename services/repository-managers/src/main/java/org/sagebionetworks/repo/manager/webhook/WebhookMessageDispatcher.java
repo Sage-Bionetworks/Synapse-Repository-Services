@@ -90,7 +90,7 @@ public class WebhookMessageDispatcher {
 	@Autowired
 	public void configure(StackConfiguration config) {
 		this.userAgent = "Synapse-Webhook/" + config.getStackInstance();
-		this.tokenIssuer = "https://repo-prod." + config.getStack() + ".sagebase.org/auth/v1";
+		this.tokenIssuer = config.getStackIssuer();
 	}
 
 	public void dispatchMessage(Message message) {

@@ -216,4 +216,12 @@ public class StackConfigurationImplUnitTest {
 		assertEquals("https://md2html.prod.sagebase.org/md2html", config.getMarkdownServiceEndpoint());
 	}
 
+	@Test
+	public void testGetStackIssuerWithStackTemplate() {
+		when(mockProperties.getProperty("org.sagebionetworks.oauth.stack.issuer")).thenReturn("https://repo-prod.%s.sagebase.org/auth/v1");
+		when(mockProperties.getProperty("org.sagebionetworks.stack")).thenReturn("prod");
+		// call under test
+		assertEquals("https://repo-prod.prod.sagebase.org/auth/v1", config.getStackIssuer());
+	}
+
 }

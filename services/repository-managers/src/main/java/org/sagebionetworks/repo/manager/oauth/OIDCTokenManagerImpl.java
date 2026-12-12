@@ -40,6 +40,7 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 	private static final String NONCE = "nonce";
 	// the time window during which the client will consider the returned claims to be valid
 	private static final long ID_TOKEN_EXPIRATION_TIME_SECONDS = 60L; // a minute
+	private static final long TASK_RUN_SUBJECT_TOKEN_EXPIRATION_TIME_SECONDS = 300L;
 	
 	private JsonWebKeySet jsonWebKeySet;
 
@@ -196,6 +197,21 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 		boolean persistToken = true;
 		
 		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, now, expirationTimeSeconds, authTime, refreshTokenId, accessTokenId, identityProviderName, scopes, oidcClaims, persistToken);
+	}
+
+	@Override
+	@WriteTransaction
+	public String createTaskRunSubjectToken(Long userId, String issuer, String subject, String oauthClientId, Long taskId, Long runId,
+			List<OAuthScope> scopes) {
+		// Persisted like an access token so that it can be consumed once, but with its own token_type, which no request
+		// can authenticate with
+		Map<String, Object> subjectTokenClaims = Map.of(
+				OIDCClaimName.token_type.name(), TokenType.TASK_RUN_SUBJECT_TOKEN,
+				ClaimsJsonUtil.MAY_ACT, Map.of(ClaimsJsonUtil.MAY_ACT_CLIENT_ID, oauthClientId),
+				ClaimsJsonUtil.SYNAPSE_TASK_ID, taskId.toString(),
+				ClaimsJsonUtil.SYNAPSE_RUN_ID, runId.toString());
+		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, clock.currentTimeMillis(), TASK_RUN_SUBJECT_TOKEN_EXPIRATION_TIME_SECONDS,
+				null, null, UUID.randomUUID().toString(), null, scopes, Collections.emptyMap(), true, subjectTokenClaims);
 	}
 
 	@Override

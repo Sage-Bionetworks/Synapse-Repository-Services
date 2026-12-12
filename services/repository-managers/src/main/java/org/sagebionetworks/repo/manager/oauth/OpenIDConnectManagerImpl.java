@@ -869,4 +869,18 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 	}
 
 
+
+	@Override
+	public String createTaskRunSubjectToken(Long runAsUserId, String executorClientId, Long taskId, Long runId, List<OAuthScope> scopes,
+			String oauthEndpoint) {
+		ValidateArgument.required(runAsUserId, "runAsUserId");
+		ValidateArgument.required(executorClientId, "executorClientId");
+		ValidateArgument.required(taskId, "taskId");
+		ValidateArgument.required(runId, "runId");
+		ValidateArgument.required(scopes, "scopes");
+		ValidateArgument.required(oauthEndpoint, "oauthEndpoint");
+		return oidcTokenManager.createTaskRunSubjectToken(runAsUserId, oauthEndpoint, ppid(runAsUserId.toString(), executorClientId), executorClientId,
+				taskId, runId, scopes);
+	}
+
 }

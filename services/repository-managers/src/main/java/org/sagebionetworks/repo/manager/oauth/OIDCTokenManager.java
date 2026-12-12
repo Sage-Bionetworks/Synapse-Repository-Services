@@ -58,6 +58,22 @@ public interface OIDCTokenManager {
 			String refreshTokenId, String accessTokenId, IdentityProviderName identityProviderName, List<OAuthScope> scopes, Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims);
 
 	/**
+	 * Create the single-use subject token that starts a TaskRun: a token of type TASK_RUN_SUBJECT_TOKEN, naming the
+	 * client that may act for the user and the run's task and run, that expires in five minutes. A record for the token is persisted so that it can be consumed once.
+	 *
+	 * @param userId        the user the run acts as
+	 * @param issuer        the token issuer, Synapse
+	 * @param subject       the pairwise ID of the user for the client
+	 * @param oauthClientId the executor's OAuth client, the token's audience and the client that may act
+	 * @param taskId        the ID of the run's task
+	 * @param runId         the ID of the run
+	 * @param scopes        the scopes the run's access token may be granted
+	 * @return a serialized JSON Web Token
+	 */
+	String createTaskRunSubjectToken(Long userId, String issuer, String subject, String oauthClientId, Long taskId, Long runId,
+			List<OAuthScope> scopes);
+
+	/**
 	 * Create a personal access token which is used as a bearer token to authorize requests.  The
 	 * authority is specified by the 'scopes' and 'oidcClaims' param's.
 	 * @param issuer the token issuer, Synapse

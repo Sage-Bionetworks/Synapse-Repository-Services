@@ -21,6 +21,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -674,6 +675,40 @@ public class OIDCTokenManagerImplTest {
 		verify(mockAccessTokenDao).deleteExpiredTokens();
 	}
 	
+	@Test
+	public void testCreateTaskRunSubjectTokenWithRunAndScopes() {
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
+		when(mockJwtBuilder.createSignedJWT(any())).thenAnswer(invocation ->
+			jwtBuilder.createSignedJWT((Claims) invocation.getArgument(0)));
+		List<OAuthScope> scopes = Arrays.asList(OAuthScope.view, OAuthScope.modify);
+
+		// call under test
+		String subjectToken = oidcTokenManager.createTaskRunSubjectToken(USER_ID, ISSUER, SUBJECT_ID, CLIENT_ID, 321L, 789L, scopes);
+
+		Claims claims = jwtParser.parseClaimsJws(subjectToken).getBody();
+		assertEquals(Set.of("iss", "aud", "sub", "iat", "nbf", "exp", "jti", "token_type", "may_act", "synapse_task_id", "synapse_run_id",
+				"access"), claims.keySet());
+		assertEquals(TokenType.TASK_RUN_SUBJECT_TOKEN.name(), claims.get(OIDCClaimName.token_type.name(), String.class));
+		assertEquals(Map.of("client_id", CLIENT_ID), claims.get("may_act"));
+		assertEquals("321", claims.get("synapse_task_id"));
+		assertEquals("789", claims.get("synapse_run_id"));
+		assertEquals(ISSUER, claims.getIssuer());
+		assertEquals(CLIENT_ID, claims.getAudience());
+		assertEquals(SUBJECT_ID, claims.getSubject());
+		assertEquals(NOW / 1000L, claims.getIssuedAt().getTime() / 1000L);
+		assertEquals(NOW / 1000L, claims.getNotBefore().getTime() / 1000L);
+		assertEquals(NOW / 1000L + 300L, claims.getExpiration().getTime() / 1000L);
+		assertEquals(scopes, ClaimsJsonUtil.getScopeFromClaims(claims));
+		// persisted with no refresh token, so that it can be consumed once
+		verify(mockAccessTokenDao).storeAccessTokenRecord(new OIDCAccessTokenData()
+			.setTokenId(claims.getId())
+			.setRefreshTokenId(null)
+			.setPrincipalId(USER_ID)
+			.setClientId(Long.valueOf(CLIENT_ID))
+			.setCreatedOn(claims.getIssuedAt())
+			.setExpiresOn(claims.getExpiration()));
+	}
+
 	@Test
 	public void testCreateWebhookMessageToken() throws Exception {
 		Date now = new Date();

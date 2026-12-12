@@ -53,6 +53,20 @@ public interface OpenIDConnectManager {
 	OIDCTokenResponse generateTokenResponseWithRefreshToken(String refreshToken, String verifiedClientId, String scope, String oauthEndpoint);
 
 	/**
+	 * Mint the single-use subject token Synapse sends an executor to start a run. It names the run, lives for five
+	 * minutes, and cannot authenticate any request.
+	 * 
+	 * @param runAsUserId      the user the run acts as
+	 * @param executorClientId the executor's OAuth client, the token's audience
+	 * @param taskId           the run's task
+	 * @param runId
+	 * @param scopes           the scopes the exchanged access token grants
+	 * @param oauthEndpoint    the token's issuer
+	 */
+	String createTaskRunSubjectToken(Long runAsUserId, String executorClientId, Long taskId, Long runId, List<OAuthScope> scopes,
+			String oauthEndpoint);
+
+	/**
 	 * Given an OAuth access token with an audience and subject, 'decode' the
 	 * subject to find the Synapse user id and return it.
 	 * @param accessToken

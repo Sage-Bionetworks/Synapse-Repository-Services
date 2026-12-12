@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager.getScopeHash;
@@ -2188,6 +2189,9 @@ public class OpenIDConnectManagerImplUnitTest {
 		assertThrows(IllegalArgumentException.class, () -> openIDConnectManagerImpl.introspectToken(null, null));
 	}
 
+	private static final String SUBJECT_TOKEN = "subject token";
+	private static final Long TASK_ID = 321L;
+	private static final Long RUN_ID = 789L;
 	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
 	// The scopes in name order, after a prefix that keeps the hash apart from an interactive consent's
 	private static final String EXECUTOR_SCOPE_HASH = DigestUtils.sha256Hex("executor:download modify view");
@@ -2214,5 +2218,27 @@ public class OpenIDConnectManagerImplUnitTest {
 
 		// call under test
 		assertTrue(openIDConnectManagerImpl.hasExecutorConsent(USER_ID_LONG, OAUTH_CLIENT_ID, EXECUTOR_SCOPES));
+	}
+
+		@Test
+	public void testCreateTaskRunSubjectTokenWithPairwiseSubject() {
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(oidcTokenManager.createTaskRunSubjectToken(USER_ID_LONG, OAUTH_ENDPOINT, ppid, OAUTH_CLIENT_ID, TASK_ID, RUN_ID, EXECUTOR_SCOPES))
+				.thenReturn(SUBJECT_TOKEN);
+
+		// call under test
+		String subjectToken = openIDConnectManagerImpl.createTaskRunSubjectToken(USER_ID_LONG, OAUTH_CLIENT_ID, TASK_ID, RUN_ID, EXECUTOR_SCOPES, OAUTH_ENDPOINT);
+
+		assertEquals(SUBJECT_TOKEN, subjectToken);
+	}
+
+	@Test
+	public void testCreateTaskRunSubjectTokenWithNullRunId() {
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			openIDConnectManagerImpl.createTaskRunSubjectToken(USER_ID_LONG, OAUTH_CLIENT_ID, TASK_ID, null, EXECUTOR_SCOPES, OAUTH_ENDPOINT);
+		});
+
+		verifyNoInteractions(oidcTokenManager, mockOauthClientDao);
 	}
 }

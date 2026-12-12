@@ -794,6 +794,12 @@ public interface StackConfiguration {
 	public String getMarkdownServiceEndpoint();
 
 	/**
+	 * @return the issuer of the stack's own tokens, the URL of its OIDC discovery document without
+	 *         '/.well-known/openid-configuration': of webhook message tokens and of every token of a TaskRun
+	 */
+	public String getStackIssuer();
+
+	/**
 	 * @return the Synapse base URL
 	 */
 	public String getSynapseBaseUrl();
