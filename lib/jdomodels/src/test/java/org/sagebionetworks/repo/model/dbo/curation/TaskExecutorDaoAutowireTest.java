@@ -22,9 +22,9 @@ import org.sagebionetworks.repo.model.UserGroupDAO;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.SectorIdentifier;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
+import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
-import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -202,7 +202,7 @@ class TaskExecutorDaoAutowireTest {
 				.setOauthClientId(clientTwo)
 				.setLaunch(launch)
 				.setScopes(List.of(OAuthScope.view))
-				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), RecordBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), ExternalExecutionTaskProperties.class.getName()))
 				.setDescription("Runs a pipeline on Cirro")
 				.setCreatedBy("123")
 				.setCreatedOn(new Date(0));
@@ -216,7 +216,7 @@ class TaskExecutorDaoAutowireTest {
 				.setOauthClientId(clientOne)
 				.setLaunch(launch)
 				.setScopes(List.of(OAuthScope.view))
-				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), RecordBasedMetadataTaskProperties.class.getName()))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), ExternalExecutionTaskProperties.class.getName()))
 				.setDescription("Runs a pipeline on Cirro")
 				.setCreatedBy(userId.toString())
 				.setCreatedOn(created.getCreatedOn())

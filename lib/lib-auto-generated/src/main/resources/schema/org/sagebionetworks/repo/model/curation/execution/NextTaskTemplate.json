@@ -1,0 +1,17 @@
+{
+  "description": "A task to create, in the same project and with the same run-as user, when a run completes with the outcome SUCCEEDED. The new task has ExternalExecutionTaskProperties whose input is the completed run, and it is run immediately.",
+  "properties": {
+    "dataType": {
+      "type": "string",
+      "description": "The new task's dataType, which must contain '&#36;{batchId}'. '&#36;{sourceId}' is replaced with the source task's sourceId and '&#36;{batchId}' with the run's batchId. A submission whose dataType would exceed 256 characters is rejected."
+    },
+    "assigneePrincipalId": {
+      "type": "string",
+      "description": "Optional. The principal ID of the user or team assigned to the new task."
+    },
+    "executorId": {
+      "type": "string",
+      "description": "The ID of the TaskExecutorRegistration that runs the new task."
+    }
+  }
+}

@@ -37,4 +37,16 @@ public interface CurationTaskDao {
 
     Set<Long> getDistinctProjectIds();
 
+    /**
+     * @return true if the project has a task with the given dataType, compared as the unique key on (dataType,
+     *         project) compares it
+     */
+    boolean doesDataTypeExist(Long projectId, String dataType);
+
+    /**
+     * @return the task's etag, holding the task's row lock until the transaction ends
+     * @throws org.sagebionetworks.repo.web.NotFoundException if the task does not exist
+     */
+    String getEtagForCurationTaskForUpdate(Long taskId);
+
 }

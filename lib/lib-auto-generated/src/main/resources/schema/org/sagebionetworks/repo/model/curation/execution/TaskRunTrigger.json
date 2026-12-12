@@ -5,6 +5,10 @@
     {
       "name": "SUBMISSION",
       "description": "A contributor's submission to an Upload Task."
+    },
+    {
+      "name": "ON_COMPLETED",
+      "description": "The completion of a run of the task whose NextTaskTemplate created this task."
     }
   ]
 }

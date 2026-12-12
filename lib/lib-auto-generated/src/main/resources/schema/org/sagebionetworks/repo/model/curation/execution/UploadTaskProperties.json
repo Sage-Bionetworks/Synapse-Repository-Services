@@ -41,6 +41,10 @@
     "runAsPrincipalId": {
       "type": "integer",
       "description": "The principal ID of the user the executor acts as. Only that user may save this value, with their own credentials rather than an executor's access token, and saving it records their consent for the executor."
+    },
+    "nextTaskTemplate": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate",
+      "description": "Optional. The task created and run each time a run of this task completes with the outcome SUCCEEDED, once per batch."
     }
   }
 }

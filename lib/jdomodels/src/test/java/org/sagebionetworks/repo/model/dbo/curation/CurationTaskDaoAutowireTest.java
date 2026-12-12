@@ -1,6 +1,7 @@
 package org.sagebionetworks.repo.model.dbo.curation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -873,6 +874,25 @@ class CurationTaskDaoAutowireTest {
 
         dao.deleteCurationTask(created1.getTaskId());
         dao.deleteCurationTask(created2.getTaskId());
+    }
+
+    @Test
+    public void testDoesDataTypeExistWithCaseAndOtherProject() {
+        CurationTask created = dao.createCurationTask(userId, new CurationTask()
+                .setProjectId(project1.getId())
+                .setDataType("qc:source-1:batch-1")
+                .setTaskProperties(createTaskProperties(CurationTaskPropertiesType.FILE_BASED)));
+        Long project1Id = KeyFactory.stringToKey(project1.getId());
+        Long project2Id = KeyFactory.stringToKey(project2.getId());
+
+        // call under test
+        assertTrue(dao.doesDataTypeExist(project1Id, "qc:source-1:batch-1"));
+        // the unique key's collation ignores case
+        assertTrue(dao.doesDataTypeExist(project1Id, "QC:SOURCE-1:BATCH-1"));
+        assertFalse(dao.doesDataTypeExist(project1Id, "qc:source-1:batch-2"));
+        assertFalse(dao.doesDataTypeExist(project2Id, "qc:source-1:batch-1"));
+
+        dao.deleteCurationTask(created.getTaskId());
     }
 
     private CurationTaskProperties createTaskProperties(CurationTaskPropertiesType taskType) {

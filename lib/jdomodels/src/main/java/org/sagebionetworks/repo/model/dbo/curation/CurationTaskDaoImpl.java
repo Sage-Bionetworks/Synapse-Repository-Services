@@ -321,8 +321,16 @@ public class CurationTaskDaoImpl implements CurationTaskDao {
                 "SELECT DISTINCT PROJECT_ID FROM CURATION_TASK", Long.class));
     }
 
+    @Override
+    public boolean doesDataTypeExist(Long projectId, String dataType) {
+        return jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) > 0 FROM CURATION_TASK WHERE PROJECT_ID = ? AND DATA_TYPE = ?", Boolean.class,
+                projectId, dataType);
+    }
+
+    @Override
     @MandatoryWriteTransaction
-    String getEtagForCurationTaskForUpdate(Long taskId) {
+    public String getEtagForCurationTaskForUpdate(Long taskId) {
         String sql = "SELECT " + COL_CURATION_TASK_ETAG + " FROM " + TABLE_CURATION_TASK + " WHERE "
                 + COL_CURATION_TASK_ID + " = ? "
                 + "FOR UPDATE";
