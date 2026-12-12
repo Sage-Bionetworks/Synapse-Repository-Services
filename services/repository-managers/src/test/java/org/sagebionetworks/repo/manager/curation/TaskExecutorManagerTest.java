@@ -30,9 +30,9 @@ import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
+import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
-import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -112,7 +112,7 @@ public class TaskExecutorManagerTest {
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch")
 						.setCirroClientId("cirro-client").setProjectId("cirro-project").setPipelineId("qc-pipeline"))
 				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
-				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
 		stubACTAndVerifiedClient("666");
 		when(mockTaskExecutorDao.create(101L, cirro)).thenReturn(cirro);
 
@@ -129,7 +129,7 @@ public class TaskExecutorManagerTest {
 				.setOauthClientId("666")
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://example.org/launch"))
 				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
-				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
 		stubACTAndVerifiedClient("666");
 
 		// call under test

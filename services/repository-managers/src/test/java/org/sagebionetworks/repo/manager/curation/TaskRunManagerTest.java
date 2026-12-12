@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,9 +44,11 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
@@ -53,16 +56,21 @@ import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
+import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.EntityId;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.NameConflictException;
+import org.sagebionetworks.repo.model.ObjectType;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
 import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
+import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -74,7 +82,6 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
-import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
@@ -97,6 +104,8 @@ public class TaskRunManagerTest {
 	private CurationTaskDao mockCurationTaskDao;
 	@Mock
 	private CurationTaskManager mockCurationTaskManager;
+	@Mock
+	private AuthorizationManager mockAuthorizationManager;
 	@Mock
 	private TaskRunDao mockTaskRunDao;
 	@Mock
@@ -154,7 +163,7 @@ public class TaskRunManagerTest {
 	public void before() {
 		when(mockStackConfiguration.getStackIssuer()).thenReturn("https://repo-prod.dev.sagebase.org/auth/v1");
 		when(mockStackConfiguration.getStackInstance()).thenReturn("123");
-		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockTaskRunDao, mockTaskExecutorDao,
+		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockAuthorizationManager, mockTaskRunDao, mockTaskExecutorDao,
 				mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenManager, mockFileHandleManager,
 				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockHttpClient,
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
@@ -176,7 +185,11 @@ public class TaskRunManagerTest {
 						.setReportFolderId("syn13")
 						.setSidecarSchemaId("org.sage-sidecar-1.0.0")
 						.setExecutorId("intake")
-						.setRunAsPrincipalId(RUN_AS_ID));
+						.setRunAsPrincipalId(RUN_AS_ID)
+						.setNextTaskTemplate(new NextTaskTemplate()
+								.setDataType("qc:${sourceId}:${batchId}")
+								.setAssigneePrincipalId("401")
+								.setExecutorId("cirro")));
 		intake = new TaskExecutorRegistration()
 				.setExecutorId("intake")
 				.setOauthClientId("555")
@@ -188,7 +201,7 @@ public class TaskRunManagerTest {
 				.setOauthClientId("666")
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"))
 				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
-				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
 		sidecarSchema = new JsonSchema().set$id("org.sage-sidecar-1.0.0");
 		// The largest sidecar accepted
 		sidecar = new S3FileHandle().setId("fh-1").setFileName("batch-1.sidecar.json").setCreatedBy(CONTRIBUTOR_ID.toString())
@@ -359,7 +372,7 @@ public class TaskRunManagerTest {
 	public void testSubmitWithNotUploadTask() {
 		CurationTask qcTask = new CurationTask().setTaskId(TASK_ID).setProjectId("syn123")
 				.setAssigneePrincipalId(ASSIGNEE_TEAM_ID.toString())
-				.setTaskProperties(new RecordBasedMetadataTaskProperties());
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId("cirro"));
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(qcTask));
 
 		// call under test
@@ -434,6 +447,19 @@ public class TaskRunManagerTest {
 
 		assertEquals("The file is larger than 1048576 bytes.", message);
 		verifyNoInteractions(mockJsonSchemaValidationManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+	}
+
+	@Test
+	public void testSubmitWithBatchIdMakingNextDataTypeTooLong() throws IOException {
+		// qc:source-1: and 245 characters is one more than CURATION_TASK.DATA_TYPE holds
+		String json = new JSONObject().put("batchId", "b".repeat(245)).toString();
+		stubSidecar(json, true);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
+
+		assertEquals("The batchId makes the next task's dataType longer than 256 characters.", message);
+		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
 	@ParameterizedTest
@@ -527,7 +553,7 @@ public class TaskRunManagerTest {
 
 	@Test
 	public void testInvokeDueRunsWithAcceptedCirroLaunch() throws Exception {
-		TaskRun qcRun = pendingRun().setExecutorId("cirro");
+		TaskRun qcRun = pendingRun().setExecutorId("cirro").setTrigger(TaskRunTrigger.ON_COMPLETED);
 		stubClaimedRun(qcRun, cirro, 1L);
 		stubResponse(202);
 		stubPendingRunForUpdate();
@@ -995,6 +1021,21 @@ public class TaskRunManagerTest {
 		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, "fh-report");
 		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, "fh-report"))).thenReturn(completed);
 		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
+				.thenReturn(AuthorizationStatus.authorized());
+		CurationTask expectedNextTask = new CurationTask()
+				.setProjectId("syn123")
+				.setDataType("qc:source-1:batch-1")
+				.setAssigneePrincipalId("401")
+				.setTaskProperties(new ExternalExecutionTaskProperties()
+						.setExecutorId("cirro")
+						.setRunAsPrincipalId(RUN_AS_ID)
+						.setInputTaskId(TASK_ID)
+						.setInputRunId(RUN_ID));
+		when(mockCurationTaskDao.createCurationTask(RUN_AS_ID, expectedNextTask))
+				.thenReturn(new CurationTask().setTaskId(988L));
 
 		// call under test
 		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
@@ -1002,6 +1043,93 @@ public class TaskRunManagerTest {
 
 		assertEquals(completed, result);
 		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockTaskRunDao).create(new TaskRun()
+				.setTaskId(988L)
+				.setTrigger(TaskRunTrigger.ON_COMPLETED)
+				.setSubmittedBy(RUN_AS_ID.toString())
+				.setRunAs(RUN_AS_ID.toString())
+				.setExecutorId("cirro"));
+		// The run's access token completes the run, so it records no consent
+		verifyNoInteractions(mockCurationTaskManager, mockOpenIDConnectManager);
+		InOrder inOrder = inOrder(mockCurationTaskDao);
+		inOrder.verify(mockCurationTaskDao).getEtagForCurationTaskForUpdate(TASK_ID);
+		inOrder.verify(mockCurationTaskDao).doesDataTypeExist(123L, "qc:source-1:batch-1");
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = TaskRunOutcome.class, mode = EnumSource.Mode.EXCLUDE, names = { "SUCCEEDED" })
+	public void testCompleteWithOutcomeOtherThanSucceeded(TaskRunOutcome outcome) {
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(outcome, null);
+		when(mockTaskRunDao.update(completedRun(outcome, null))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(outcome));
+
+		assertEquals(completed, result);
+		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verifyNoInteractions(mockCurationTaskManager, mockFileHandleManager);
+		verify(mockCurationTaskDao, never()).doesDataTypeExist(any(), any());
+		verify(mockTaskRunDao, never()).create(any());
+	}
+
+	@Test
+	public void testCompleteWithNextTaskDataTypeAlreadyInProject() {
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(true);
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		assertEquals(completed, result);
+		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verifyNoInteractions(mockCurationTaskManager);
+		verify(mockTaskRunDao, never()).create(any());
+	}
+
+	@Test
+	public void testCompleteWithRunAsLackingCreate() {
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
+				.thenReturn(AuthorizationStatus.accessDenied("no CREATE"));
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		assertEquals(completed, result);
+		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+		verify(mockTaskRunDao, never()).create(any());
+	}
+
+	@Test
+	public void testCompleteWithNoNextTaskTemplate() {
+		((UploadTaskProperties) uploadTask.getTaskProperties()).setNextTaskTemplate(null);
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+
+		// call under test
+		manager.complete(boundRunToken, TASK_ID, RUN_ID, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		verifyNoInteractions(mockCurationTaskManager);
+		verify(mockCurationTaskDao, never()).doesDataTypeExist(any(), any());
+		verify(mockTaskRunDao, never()).create(any());
 	}
 
 	@Test

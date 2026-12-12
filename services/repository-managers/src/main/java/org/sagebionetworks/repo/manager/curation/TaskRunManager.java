@@ -17,6 +17,7 @@ import org.apache.logging.log4j.Logger;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
@@ -24,16 +25,21 @@ import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
+import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.NameConflictException;
+import org.sagebionetworks.repo.model.ObjectType;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
+import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
@@ -46,6 +52,7 @@ import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
+import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.schema.ValidationResults;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -79,12 +86,17 @@ public class TaskRunManager {
 
 	// The sidecar is read into memory on a request thread
 	static final int MAX_SIDECAR_BYTES = 1_048_576;
+	// The size of CURATION_TASK.DATA_TYPE
+	static final int MAX_DATA_TYPE_LENGTH = 256;
+	static final String BATCH_ID_VARIABLE = "${batchId}";
 
 	private static final String BATCH_ID = "batchId";
+	private static final String SOURCE_ID_VARIABLE = "${sourceId}";
 	private static final int NO_ANSWER = -1;
 
 	private final CurationTaskDao curationTaskDao;
 	private final CurationTaskManager curationTaskManager;
+	private final AuthorizationManager authorizationManager;
 	private final TaskRunDao taskRunDao;
 	private final TaskExecutorDao taskExecutorDao;
 	private final OAuthClientDao oauthClientDao;
@@ -101,8 +113,8 @@ public class TaskRunManager {
 	private final String userAgent;
 	private final String tokenIssuer;
 
-	public TaskRunManager(CurationTaskDao curationTaskDao, CurationTaskManager curationTaskManager, TaskRunDao taskRunDao,
-			TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
+	public TaskRunManager(CurationTaskDao curationTaskDao, CurationTaskManager curationTaskManager,
+			AuthorizationManager authorizationManager, TaskRunDao taskRunDao, TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
 			OpenIDConnectManager openIDConnectManager, OAuthRefreshTokenManager oauthRefreshTokenManager,
 			FileHandleManager fileHandleManager, EntityManager entityManager, JsonSchemaManager jsonSchemaManager,
 			JsonSchemaValidationManager jsonSchemaValidationManager,
@@ -111,6 +123,7 @@ public class TaskRunManager {
 			StackConfiguration stackConfiguration) {
 		this.curationTaskDao = curationTaskDao;
 		this.curationTaskManager = curationTaskManager;
+		this.authorizationManager = authorizationManager;
 		this.taskRunDao = taskRunDao;
 		this.taskExecutorDao = taskExecutorDao;
 		this.oauthClientDao = oauthClientDao;
@@ -136,7 +149,8 @@ public class TaskRunManager {
 	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, or calls
 	 *                                  with a run's access token
 	 * @throws IllegalArgumentException if the attestation is not accepted, the sidecar is over 1 MiB or is not a JSON
-	 *                                  object that matches the task's sidecar schema and has a string batchId
+	 *                                  object that matches the task's sidecar schema and has a string batchId, or the
+	 *                                  batchId makes the next task's dataType too long
 	 */
 	public TaskRun submit(UserInfo user, Long taskId, TaskSubmissionRequest request) {
 		ValidateArgument.required(user, "user");
@@ -163,6 +177,11 @@ public class TaskRunManager {
 		ValidateArgument.requirement(sidecar.getContentSize() != null && sidecar.getContentSize() <= MAX_SIDECAR_BYTES,
 				"The sidecar must be at most " + MAX_SIDECAR_BYTES + " bytes.");
 		String batchId = validateSidecar(upload.getSidecarSchemaId(), sidecar.getId());
+		// The completion that creates the next task must not fail on its dataType
+		if (upload.getNextTaskTemplate() != null) {
+			ValidateArgument.requirement(getNextDataType(upload, batchId).length() <= MAX_DATA_TYPE_LENGTH,
+					"The batchId makes the next task's dataType longer than " + MAX_DATA_TYPE_LENGTH + " characters.");
+		}
 
 		return readCommitedTransactionTemplate.execute(status -> {
 			FileEntity stored = storeSidecar(user, upload.getSubmissionsFolderId(), sidecar);
@@ -235,7 +254,8 @@ public class TaskRunManager {
 
 	/**
 	 * The executor's completion of a RUNNING run, authorized by the run's access token. The run's tokens are revoked,
-	 * so a retried completion is unauthenticated.
+	 * so a retried completion is unauthenticated. When the outcome is SUCCEEDED, an Upload Task's next task is created
+	 * with a run of its own, once per batch, if the run-as user may still create in the task's project.
 	 *
 	 * @param user the run-as user, whom the run's access token authenticates
 	 * @throws NameConflictException if the run is not RUNNING
@@ -253,6 +273,9 @@ public class TaskRunManager {
 		TaskRun completed = taskRunDao.update(run.setState(TaskRunState.COMPLETED).setOutcome(request.getOutcome())
 				.setResultFileHandleId(request.getResultFileHandleId()));
 		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> oauthRefreshTokenManager.revokeRefreshToken(user, tokenId.toString()));
+		if (TaskRunOutcome.SUCCEEDED == request.getOutcome()) {
+			startNextTask(user, getTask(taskId), completed);
+		}
 		return completed;
 	}
 
@@ -408,6 +431,47 @@ public class TaskRunManager {
 		// A null label defaults to the new version's number, where the current label would collide
 		entityManager.updateEntity(user, existing.setDataFileHandleId(sidecar.getId()).setVersionLabel(null), true, null);
 		return entityManager.getEntity(user, entityId, FileEntity.class);
+	}
+
+	private void startNextTask(UserInfo runAs, CurationTask task, TaskRun run) {
+		if (!(task.getTaskProperties() instanceof UploadTaskProperties upload) || upload.getNextTaskTemplate() == null) {
+			return;
+		}
+		NextTaskTemplate template = upload.getNextTaskTemplate();
+		String dataType = getNextDataType(upload, run.getBatchId());
+		// Completions of the task's runs take turns here, so that a batch's next task is created once
+		curationTaskDao.getEtagForCurationTaskForUpdate(task.getTaskId());
+		if (curationTaskDao.doesDataTypeExist(KeyFactory.stringToKey(task.getProjectId()), dataType)) {
+			// An earlier run of the same batch already started the next task.
+			return;
+		}
+		// The run-as user may have lost CREATE since saving the task; refusing would roll back the completion
+		if (!authorizationManager.canAccess(runAs, task.getProjectId(), ObjectType.ENTITY, ACCESS_TYPE.CREATE).isAuthorized()) {
+			return;
+		}
+		// The run-as user checked the template and consented to its executor when they saved this task; the run's own
+		// access token, which authenticates this completion, must not record consent again
+		CurationTask next = curationTaskDao.createCurationTask(runAs.getId(), new CurationTask()
+				.setProjectId(task.getProjectId())
+				.setDataType(dataType)
+				.setAssigneePrincipalId(template.getAssigneePrincipalId())
+				.setTaskProperties(new ExternalExecutionTaskProperties()
+						.setExecutorId(template.getExecutorId())
+						.setRunAsPrincipalId(runAs.getId())
+						.setInputTaskId(task.getTaskId())
+						.setInputRunId(run.getRunId())));
+		taskRunDao.create(new TaskRun()
+				.setTaskId(next.getTaskId())
+				.setTrigger(TaskRunTrigger.ON_COMPLETED)
+				.setSubmittedBy(run.getRunAs())
+				.setRunAs(run.getRunAs())
+				.setExecutorId(template.getExecutorId()));
+	}
+
+	private static String getNextDataType(UploadTaskProperties upload, String batchId) {
+		return upload.getNextTaskTemplate().getDataType()
+				.replace(SOURCE_ID_VARIABLE, upload.getSourceId())
+				.replace(BATCH_ID_VARIABLE, batchId);
 	}
 
 	/**

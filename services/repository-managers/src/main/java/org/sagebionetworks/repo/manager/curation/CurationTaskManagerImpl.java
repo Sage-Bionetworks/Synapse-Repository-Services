@@ -26,6 +26,8 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskBundle;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.RecordSetGenerationExecutionProperties;
 import org.sagebionetworks.repo.model.curation.execution.SampleSheetGenerationExecutionProperties;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -318,6 +320,24 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
             validateFolder(userInfo, uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
             validateFolder(userInfo, uploadProperties.getReportFolderId(), "reportFolderId");
             executors.add(getExecutorSupporting(uploadProperties.getExecutorId(), "executorId", UploadTaskProperties.class));
+
+            NextTaskTemplate template = uploadProperties.getNextTaskTemplate();
+            if (template != null) {
+                ValidateArgument.required(template.getDataType(), "nextTaskTemplate.dataType");
+                // Each batch gets its own next task, which an existing dataType would skip
+                ValidateArgument.requirement(template.getDataType().contains(TaskRunManager.BATCH_ID_VARIABLE),
+                        "nextTaskTemplate.dataType must contain " + TaskRunManager.BATCH_ID_VARIABLE + ".");
+                validatePrincipalExists(template.getAssigneePrincipalId(), "nextTaskTemplate.assigneePrincipalId");
+                executors.add(getExecutorSupporting(template.getExecutorId(), "nextTaskTemplate.executorId",
+                        ExternalExecutionTaskProperties.class));
+            }
+        } else if (task.getTaskProperties() instanceof ExternalExecutionTaskProperties externalProperties) {
+            validateRunAs(userInfo, externalProperties.getRunAsPrincipalId());
+            if (externalProperties.getInputTaskId() != null) {
+                validateReferencedTask(externalProperties.getInputTaskId(), "inputTaskId", UploadTaskProperties.class, task.getProjectId());
+            }
+            executors.add(getExecutorSupporting(externalProperties.getExecutorId(), "executorId",
+                    ExternalExecutionTaskProperties.class));
         } else {
             throw new IllegalArgumentException("Unknown CurationTaskProperties concreteType: " + task.getTaskProperties().getConcreteType());
         }
