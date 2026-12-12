@@ -589,4 +589,23 @@ public class OAuthRefreshTokenDaoAutowiredTest {
 		assertTrue(oauthRefreshTokenDao.getRefreshTokenMetadata(tokenToNotRevoke.getTokenId()).isPresent());
 		
 	}
+
+	@Test
+	public void testDeleteAllTokensForClientWithTokensOfTwoUsersAndTwoClients() {
+		OAuthClient client2 = createClient(UUID.randomUUID().toString(), "https://baz.bat");
+		final String OTHER_USER_ID = AuthorizationConstants.BOOTSTRAP_PRINCIPAL.ANONYMOUS_USER.getPrincipalId().toString();
+
+		OAuthRefreshTokenInformation tokenToRevoke1 = createRefreshToken(client.getClient_id(), userId);
+		// Belongs to a different user, same client:
+		OAuthRefreshTokenInformation tokenToRevoke2 = createRefreshToken(client.getClient_id(), OTHER_USER_ID);
+		// Belongs to the same user, a different client:
+		OAuthRefreshTokenInformation tokenToNotRevoke = createRefreshToken(client2.getClient_id(), userId);
+
+		// Call under test
+		oauthRefreshTokenDao.deleteAllTokensForClient(client.getClient_id());
+
+		assertFalse(oauthRefreshTokenDao.getRefreshTokenMetadata(tokenToRevoke1.getTokenId()).isPresent());
+		assertFalse(oauthRefreshTokenDao.getRefreshTokenMetadata(tokenToRevoke2.getTokenId()).isPresent());
+		assertTrue(oauthRefreshTokenDao.getRefreshTokenMetadata(tokenToNotRevoke.getTokenId()).isPresent());
+	}
 }

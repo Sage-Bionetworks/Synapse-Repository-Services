@@ -302,8 +302,8 @@ public class CurationTaskController {
     }
 
     /**
-     * Delete an executor's registration. Only the Access and Compliance Team or an administrator may delete a
-     * registration.
+     * Delete an executor's registration and revoke every refresh token of its OAuth client, with the access tokens
+     * they issued. Only the Access and Compliance Team or an administrator may delete a registration.
      *
      * @param userId
      * @param executorId the ID of the executor

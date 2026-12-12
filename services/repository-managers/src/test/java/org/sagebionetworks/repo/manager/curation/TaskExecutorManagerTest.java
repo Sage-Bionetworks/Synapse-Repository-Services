@@ -26,6 +26,7 @@ import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.metadata.FileBasedMetadataTaskProperties;
@@ -41,6 +42,8 @@ public class TaskExecutorManagerTest {
 	private TaskExecutorDao mockTaskExecutorDao;
 	@Mock
 	private OAuthClientDao mockOAuthClientDao;
+	@Mock
+	private OAuthRefreshTokenDao mockOAuthRefreshTokenDao;
 	@Mock
 	private AuthorizationManager mockAuthorizationManager;
 
@@ -340,11 +343,25 @@ public class TaskExecutorManagerTest {
 	@Test
 	public void testDeleteWithACT() {
 		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(created));
 
 		// call under test
 		manager.delete(actUser, "intake");
 
 		verify(mockTaskExecutorDao).delete("intake");
+		verify(mockOAuthRefreshTokenDao).deleteAllTokensForClient(created.getOauthClientId());
+	}
+
+	@Test
+	public void testDeleteWithUnknownExecutor() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(actUser)).thenReturn(true);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.empty());
+
+		// call under test
+		assertThrows(NotFoundException.class, () -> manager.delete(actUser, "intake"));
+
+		verify(mockTaskExecutorDao, never()).delete("intake");
+		verifyNoInteractions(mockOAuthRefreshTokenDao);
 	}
 
 	@Test
@@ -354,6 +371,6 @@ public class TaskExecutorManagerTest {
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.delete(actUser, "intake"));
 
-		verifyNoInteractions(mockTaskExecutorDao);
+		verifyNoInteractions(mockTaskExecutorDao, mockOAuthRefreshTokenDao);
 	}
 }

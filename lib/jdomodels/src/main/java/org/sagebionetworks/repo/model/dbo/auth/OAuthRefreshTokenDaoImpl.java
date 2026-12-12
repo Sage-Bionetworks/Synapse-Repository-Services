@@ -299,6 +299,14 @@ public class OAuthRefreshTokenDaoImpl implements OAuthRefreshTokenDao {
 		namedParameterJdbcTemplate.update(DELETE_TOKEN_BY_CLIENT_USER_PAIR, params);
 	}
 
+	@WriteTransaction
+	@Override
+	public void deleteAllTokensForClient(String clientId) {
+		ValidateArgument.required(clientId, "Client ID");
+		namedParameterJdbcTemplate.update("DELETE FROM OAUTH_REFRESH_TOKEN WHERE CLIENT_ID = :clientId",
+				new MapSqlParameterSource("clientId", clientId));
+	}
+
 	@Override
 	@WriteTransaction
 	public void deleteLeastRecentlyUsedTokensOverLimit(String userId, String clientId, Long maxNumberOfTokens) {

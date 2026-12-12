@@ -10,6 +10,7 @@ import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -34,12 +35,14 @@ public class TaskExecutorManager {
 
 	private final TaskExecutorDao taskExecutorDao;
 	private final OAuthClientDao oauthClientDao;
+	private final OAuthRefreshTokenDao oauthRefreshTokenDao;
 	private final AuthorizationManager authorizationManager;
 
 	public TaskExecutorManager(TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao,
-			AuthorizationManager authorizationManager) {
+			OAuthRefreshTokenDao oauthRefreshTokenDao, AuthorizationManager authorizationManager) {
 		this.taskExecutorDao = taskExecutorDao;
 		this.oauthClientDao = oauthClientDao;
+		this.oauthRefreshTokenDao = oauthRefreshTokenDao;
 		this.authorizationManager = authorizationManager;
 	}
 
@@ -60,7 +63,7 @@ public class TaskExecutorManager {
 		ValidateArgument.required(user, "user");
 		ValidateArgument.required(executorId, "executorId");
 		AuthorizationUtils.disallowAnonymous(user);
-		return taskExecutorDao.get(executorId).orElseThrow(() -> new NotFoundException("Executor not found: " + executorId));
+		return getRegistration(executorId);
 	}
 
 	/**
@@ -75,11 +78,20 @@ public class TaskExecutorManager {
 		return taskExecutorDao.update(registration);
 	}
 
+	/**
+	 * Deletes the registration and every refresh token of its OAuth client, with the access tokens they issued.
+	 */
 	@WriteTransaction
 	public void delete(UserInfo user, String executorId) {
 		checkACTOrAdmin(user);
 		ValidateArgument.required(executorId, "executorId");
+		String clientId = getRegistration(executorId).getOauthClientId();
 		taskExecutorDao.delete(executorId);
+		oauthRefreshTokenDao.deleteAllTokensForClient(clientId);
+	}
+
+	private TaskExecutorRegistration getRegistration(String executorId) {
+		return taskExecutorDao.get(executorId).orElseThrow(() -> new NotFoundException("Executor not found: " + executorId));
 	}
 
 	private void validate(UserInfo user, TaskExecutorRegistration registration) {
