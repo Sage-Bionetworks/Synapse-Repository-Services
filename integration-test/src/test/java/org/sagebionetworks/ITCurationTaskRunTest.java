@@ -43,8 +43,11 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
@@ -349,6 +352,11 @@ public class ITCurationTaskRunTest {
 		// call under test - a caller whose token is bound to no run needs READ on the project
 		assertEquals(runId, dataManager.getTaskRunContext(taskId, runId).getRun().getRunId());
 
+		// call under test - status
+		TaskRun reported = executor.updateTaskRunStatus(taskId, runId, new TaskRunStatusRequest().setProgress(50L).setMessage("Registering files"));
+		assertEquals(50L, reported.getProgress());
+		assertEquals("Registering files", reported.getMessage());
+
 		// call under test - refresh; the new access token is bound to the run as well
 		executor.removeAuthorizationHeader();
 		executor.setBasicAuthorizationCredentials(intakeSecret.getClient_id(), intakeSecret.getClient_secret());
@@ -357,10 +365,24 @@ public class ITCurationTaskRunTest {
 		assertEquals(issuer, claimsOf(refreshedTokens.getAccess_token()).getIssuer());
 		executor.removeAuthorizationHeader();
 		executor.setBearerAuthorizationToken(refreshedTokens.getAccess_token());
-		assertEquals(runId, executor.getTaskRunContext(taskId, runId).getRun().getRunId());
+		assertEquals(75L, executor.updateTaskRunStatus(taskId, runId, new TaskRunStatusRequest().setProgress(75L)).getProgress());
 
 		// the run's access token acts as the run-as user
 		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
+
+		// call under test - complete
+		TaskRun completed = executor.completeTaskRun(taskId, runId, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+		assertEquals(TaskRunState.COMPLETED, completed.getState());
+		assertEquals(TaskRunOutcome.SUCCEEDED, completed.getOutcome());
+		assertThrows(SynapseUnauthorizedException.class, executor::getMyProfile);
+		// a retried completion is unauthenticated, which an executor treats as done
+		assertThrows(SynapseUnauthorizedException.class, () -> executor.completeTaskRun(taskId, runId,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
+		executor.removeAuthorizationHeader();
+		executor.setBasicAuthorizationCredentials(intakeSecret.getClient_id(), intakeSecret.getClient_secret());
+		String completedRefreshMessage = assertThrows(SynapseBadRequestException.class, () -> executor.getTokenResponse(
+				OAuthGrantType.refresh_token, null, null, refreshedTokens.getRefresh_token(), null, null)).getMessage();
+		assertEquals("The token does not match an existing token.", completedRefreshMessage);
 
 		// call under test - once the registration is deleted, a subject token minted before the delete cannot be exchanged
 		contributor.submitToCurationTask(taskId, submission);

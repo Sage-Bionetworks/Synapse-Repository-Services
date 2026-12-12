@@ -154,7 +154,9 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
@@ -6963,6 +6965,16 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     @Override
     public TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException {
         return getJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId, TaskRunContext.class);
+    }
+
+    @Override
+    public TaskRun updateTaskRunStatus(Long taskId, Long runId, TaskRunStatusRequest request) throws SynapseException {
+        return putJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/status", request, TaskRun.class);
+    }
+
+    @Override
+    public TaskRun completeTaskRun(Long taskId, Long runId, TaskRunCompleteRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/complete", request, TaskRun.class);
     }
 
 	@Override

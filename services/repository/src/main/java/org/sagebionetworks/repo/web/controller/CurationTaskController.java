@@ -19,7 +19,9 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.service.AsynchronousJobServices;
 import org.sagebionetworks.repo.service.CurationTaskService;
@@ -309,8 +311,9 @@ public class CurationTaskController {
 
     /**
      * Delete an executor's registration and revoke every refresh token of its OAuth client, with the access tokens
-     * they issued. Runs of the executor that have not started then need attention. Only the Access and Compliance
-     * Team or an administrator may delete a registration.
+     * they issued. Runs of the executor that have not started then need attention, and runs that have started can no
+     * longer report their status or complete. Only the Access and Compliance Team or an administrator may delete a
+     * registration.
      *
      * @param userId
      * @param executorId the ID of the executor
@@ -366,5 +369,51 @@ public class CurationTaskController {
             @PathVariable Long taskId,
             @PathVariable Long runId) {
         return service.getTaskRunContext(userId, taskId, runId);
+    }
+
+    /**
+     * Report the progress of a RUNNING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>.
+     * Only the run's own access token may call this; any other caller gets 403, and a run that is not RUNNING gets 409.
+     *
+     * @param userId
+     * @param taskId the ID of the task
+     * @param runId the ID of the run
+     * @param request the run's progress, from 0 to 100, and a short message
+     * @return the updated run
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN_STATUS, method = RequestMethod.PUT)
+    public @ResponseBody
+    TaskRun updateTaskRunStatus(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @PathVariable Long runId,
+            @RequestBody TaskRunStatusRequest request) {
+        return service.updateTaskRunStatus(userId, taskId, runId, request);
+    }
+
+    /**
+     * Complete a RUNNING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> with its
+     * outcome. Only the run's own access token may call this; any other caller gets 403, and a run that is not RUNNING
+     * gets 409. A resultFileHandleId must name a file uploaded by the run-as user. Completion revokes the run's tokens,
+     * so a retried completion gets 401, which an executor treats as done.
+     *
+     * @param userId
+     * @param taskId the ID of the task
+     * @param runId the ID of the run
+     * @param request the run's outcome and optional result file
+     * @return the COMPLETED run
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN_COMPLETE, method = RequestMethod.POST)
+    public @ResponseBody
+    TaskRun completeTaskRun(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @PathVariable Long runId,
+            @RequestBody TaskRunCompleteRequest request) {
+        return service.completeTaskRun(userId, taskId, runId, request);
     }
 }

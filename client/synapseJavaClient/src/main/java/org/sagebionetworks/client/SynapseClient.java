@@ -125,7 +125,9 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
@@ -5004,6 +5006,16 @@ public interface SynapseClient extends BaseClient {
     TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request) throws SynapseException;
 
     TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException;
+
+    /**
+     * Must be authorized with the run's own access token.
+     */
+    TaskRun updateTaskRunStatus(Long taskId, Long runId, TaskRunStatusRequest request) throws SynapseException;
+
+    /**
+     * Must be authorized with the run's own access token, which completion revokes.
+     */
+    TaskRun completeTaskRun(Long taskId, Long runId, TaskRunCompleteRequest request) throws SynapseException;
 
     RealmIdList listRealmIds() throws SynapseException ;
     
