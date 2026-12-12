@@ -6963,6 +6963,11 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     }
 
     @Override
+    public TaskRun startTaskRun(Long taskId) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run", null, TaskRun.class);
+    }
+
+    @Override
     public TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException {
         return getJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId, TaskRunContext.class);
     }

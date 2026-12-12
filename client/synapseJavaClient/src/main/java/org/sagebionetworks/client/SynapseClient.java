@@ -5005,6 +5005,11 @@ public interface SynapseClient extends BaseClient {
      */
     TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request) throws SynapseException;
 
+    /**
+     * As the task's run-as user, start a run of an External Execution task, which creates a PENDING TaskRun.
+     */
+    TaskRun startTaskRun(Long taskId) throws SynapseException;
+
     TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException;
 
     /**

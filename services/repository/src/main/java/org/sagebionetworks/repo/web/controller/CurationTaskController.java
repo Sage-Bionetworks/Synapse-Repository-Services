@@ -352,6 +352,26 @@ public class CurationTaskController {
     }
 
     /**
+     * Start a run of an External Execution task. Only the task's run-as user may start it, with their own credentials
+     * rather than a run's access token. The new
+     * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> has trigger MANUAL and is
+     * PENDING until Synapse invokes the task's executor.
+     *
+     * @param userId
+     * @param taskId the ID of the External Execution task
+     * @return the PENDING run
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN, method = RequestMethod.POST)
+    public @ResponseBody
+    TaskRun startTaskRun(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId) {
+        return service.startTaskRun(userId, taskId);
+    }
+
+    /**
      * Get a <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> and its task. An
      * access token bound to a run may get only that run. Any other caller needs READ on the task's project.
      *

@@ -108,6 +108,11 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     }
 
     @Override
+    public TaskRun startTaskRun(Long userId, Long taskId) {
+        return taskRunManager.start(userManager.getUserInfo(userId), taskId);
+    }
+
+    @Override
     public TaskRunContext getTaskRunContext(Long userId, Long taskId, Long runId) {
         return taskRunManager.getRunContext(userManager.getUserInfo(userId), taskId, runId);
     }

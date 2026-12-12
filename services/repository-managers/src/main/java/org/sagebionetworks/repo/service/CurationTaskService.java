@@ -39,6 +39,8 @@ public interface CurationTaskService {
 
     TaskRun submitToCurationTask(Long userId, Long taskId, TaskSubmissionRequest request);
 
+    TaskRun startTaskRun(Long userId, Long taskId);
+
     TaskRunContext getTaskRunContext(Long userId, Long taskId, Long runId);
 
     TaskRun updateTaskRunStatus(Long userId, Long taskId, Long runId, TaskRunStatusRequest request);

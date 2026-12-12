@@ -376,13 +376,16 @@ public class ITCurationTaskRunTest {
 		// the run's access token acts as the run-as user
 		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
 
-		// a run's access token cannot record the run-as user's consent
+		// a run's access token can neither record the run-as user's consent nor start a run
 		CurationTask manualTask = new CurationTask()
 				.setProjectId(project.getId())
 				.setDataType("manual:qc")
 				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(cirroId).setRunAsPrincipalId(dataManagerId));
 		String saveMessage = assertThrows(SynapseForbiddenException.class, () -> executor.createCurationTask(manualTask)).getMessage();
 		assertEquals("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.", saveMessage);
+		Long manualTaskId = dataManager.createCurationTask(manualTask).getTaskId();
+		String startMessage = assertThrows(SynapseForbiddenException.class, () -> executor.startTaskRun(manualTaskId)).getMessage();
+		assertEquals("A run's access token cannot start a run.", startMessage);
 
 		// call under test - complete
 		TaskRun completed = executor.completeTaskRun(taskId, runId, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
@@ -437,6 +440,14 @@ public class ITCurationTaskRunTest {
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED_WITH_FINDINGS));
 		assertEquals(TaskRunState.COMPLETED, qcCompleted.getState());
 		assertEquals(TaskRunOutcome.SUCCEEDED_WITH_FINDINGS, qcCompleted.getOutcome());
+
+		// call under test - the run-as user starts a run of an External Execution task
+		TaskRun started = dataManager.startTaskRun(manualTaskId);
+		assertEquals(TaskRunTrigger.MANUAL, started.getTrigger());
+		assertEquals(TaskRunState.PENDING, started.getState());
+		Claims manualSubjectClaims = claimsOf(waitForBody(launches).getString("subjectToken"));
+		assertEquals(manualTaskId.toString(), manualSubjectClaims.get("synapse_task_id", String.class));
+		assertEquals(started.getRunId().toString(), manualSubjectClaims.get("synapse_run_id", String.class));
 
 		// a run's access token stays delegated when its task, and with it the run, is deleted
 		// a resubmitted sidecar is a new version
