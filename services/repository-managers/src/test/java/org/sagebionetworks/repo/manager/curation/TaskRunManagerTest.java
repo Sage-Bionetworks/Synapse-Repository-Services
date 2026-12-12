@@ -2,31 +2,53 @@ package org.sagebionetworks.repo.manager.curation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Flow;
 
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
+import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
@@ -34,7 +56,10 @@ import org.sagebionetworks.repo.model.EntityId;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
+import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
@@ -43,14 +68,18 @@ import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestati
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
+import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.schema.JsonSchema;
 import org.sagebionetworks.repo.model.schema.ValidationResults;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.Clock;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -64,6 +93,14 @@ public class TaskRunManagerTest {
 	@Mock
 	private TaskRunDao mockTaskRunDao;
 	@Mock
+	private TaskExecutorDao mockTaskExecutorDao;
+	@Mock
+	private OAuthClientDao mockOAuthClientDao;
+	@Mock
+	private UserStatusDao mockUserStatusDao;
+	@Mock
+	private OpenIDConnectManager mockOpenIDConnectManager;
+	@Mock
 	private FileHandleManager mockFileHandleManager;
 	@Mock
 	private EntityManager mockEntityManager;
@@ -72,7 +109,17 @@ public class TaskRunManagerTest {
 	@Mock
 	private JsonSchemaValidationManager mockJsonSchemaValidationManager;
 	@Mock
+	private HttpClient mockHttpClient;
+	@Mock
 	private TransactionTemplate mockTransactionTemplate;
+	@Mock
+	private Clock mockClock;
+	@Mock
+	private StackConfiguration mockStackConfiguration;
+	@Mock
+	private HttpResponse<Void> mockResponse;
+	@Captor
+	private ArgumentCaptor<HttpRequest> requestCaptor;
 
 	private TaskRunManager manager;
 
@@ -81,18 +128,25 @@ public class TaskRunManagerTest {
 	private static final Long RUN_AS_ID = 101L;
 	private static final Long CONTRIBUTOR_ID = 201L;
 	private static final Long ASSIGNEE_TEAM_ID = 301L;
+	private static final String SUBJECT_TOKEN = "the-subject-token";
 	private static final String SIDECAR_JSON = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}";
 
 	private final Date createdOn = new Date(1_700_000_000_000L);
 	private UserInfo contributor;
 	private CurationTask uploadTask;
+	private TaskExecutorRegistration intake;
+	private TaskExecutorRegistration cirro;
 	private JsonSchema sidecarSchema;
 	private FileHandle sidecar;
 
 	@BeforeEach
 	public void before() {
-		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockTaskRunDao, mockFileHandleManager,
-				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockTransactionTemplate);
+		when(mockStackConfiguration.getStackIssuer()).thenReturn("https://repo-prod.dev.sagebase.org/auth/v1");
+		when(mockStackConfiguration.getStackInstance()).thenReturn("123");
+		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockTaskRunDao, mockTaskExecutorDao,
+				mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockFileHandleManager,
+				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockHttpClient,
+				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
 		contributor = new UserInfo(false, CONTRIBUTOR_ID, AuthorizationConstants.DEFAULT_REALM_ID, Set.of(CONTRIBUTOR_ID, ASSIGNEE_TEAM_ID));
 		uploadTask = new CurationTask()
@@ -108,6 +162,18 @@ public class TaskRunManagerTest {
 						.setSidecarSchemaId("org.sage-sidecar-1.0.0")
 						.setExecutorId("intake")
 						.setRunAsPrincipalId(RUN_AS_ID));
+		intake = new TaskExecutorRegistration()
+				.setExecutorId("intake")
+				.setOauthClientId("555")
+				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke")
+				.setScopes(List.of(OAuthScope.view, OAuthScope.modify))
+				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()));
+		cirro = new TaskExecutorRegistration()
+				.setExecutorId("cirro")
+				.setOauthClientId("666")
+				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"))
+				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
+				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName()));
 		sidecarSchema = new JsonSchema().set$id("org.sage-sidecar-1.0.0");
 		// The largest sidecar accepted
 		sidecar = new S3FileHandle().setId("fh-1").setFileName("batch-1.sidecar.json").setCreatedBy(CONTRIBUTOR_ID.toString())
@@ -129,6 +195,10 @@ public class TaskRunManagerTest {
 				.setAttestationTextVersion("v1")
 				.setCreatedOn(createdOn)
 				.setModifiedOn(createdOn);
+	}
+
+	private TaskRun runInState(TaskRunState state) {
+		return pendingRun().setState(state);
 	}
 
 	private TaskSubmissionRequest submission() {
@@ -339,6 +409,365 @@ public class TaskRunManagerTest {
 
 		assertEquals("The sidecar must have a string batchId.", message);
 		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+	}
+
+	/**
+	 * Stubs a due PENDING run of the given executor whose claim succeeds as the given attempt, and whose executor
+	 * passes every check before an invocation.
+	 */
+	private void stubClaimedRun(TaskRun run, TaskExecutorRegistration executor, long attempt) {
+		Date now = new Date(createdOn.getTime() + 1_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE)).thenReturn(List.of(RUN_ID));
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(run));
+		when(mockTaskRunDao.claimAttempt(RUN_ID, now, new Date(now.getTime() + 10_000L))).thenReturn(Optional.of(attempt));
+		when(mockTaskExecutorDao.get(executor.getExecutorId())).thenReturn(Optional.of(executor));
+		when(mockOAuthClientDao.isOauthClientVerified(executor.getOauthClientId())).thenReturn(true);
+		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(false);
+		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, executor.getOauthClientId(), executor.getScopes())).thenReturn(true);
+		when(mockOpenIDConnectManager.createTaskRunSubjectToken(RUN_AS_ID, executor.getOauthClientId(), TASK_ID, RUN_ID,
+				executor.getScopes(), "https://repo-prod.dev.sagebase.org/auth/v1")).thenReturn(SUBJECT_TOKEN);
+	}
+
+	private void stubResponse(int status) throws Exception {
+		when(mockHttpClient.send(requestCaptor.capture(), eq(TaskRunManager.DISCARDING_BODY_HANDLER))).thenReturn(mockResponse);
+		when(mockResponse.statusCode()).thenReturn(status);
+	}
+
+	private void stubPendingRunForUpdate() {
+		stubTransactionToRunCallback();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+	}
+
+	private static String bodyOf(HttpRequest request) throws Exception {
+		CompletableFuture<String> body = new CompletableFuture<>();
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		request.bodyPublisher().orElseThrow().subscribe(new Flow.Subscriber<ByteBuffer>() {
+			@Override
+			public void onSubscribe(Flow.Subscription subscription) {
+				subscription.request(Long.MAX_VALUE);
+			}
+
+			@Override
+			public void onNext(ByteBuffer item) {
+				byte[] chunk = new byte[item.remaining()];
+				item.get(chunk);
+				bytes.writeBytes(chunk);
+			}
+
+			@Override
+			public void onError(Throwable throwable) {
+				body.completeExceptionally(throwable);
+			}
+
+			@Override
+			public void onComplete() {
+				body.complete(bytes.toString(StandardCharsets.UTF_8));
+			}
+		});
+		return body.get();
+	}
+
+	@Test
+	public void testInvokeDueRunsWithAcceptedHttpsInvocation() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		stubResponse(202);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		HttpRequest request = requestCaptor.getValue();
+		assertEquals(URI.create("https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke"), request.uri());
+		assertEquals("POST", request.method());
+		assertEquals(Optional.of(Duration.ofSeconds(10)), request.timeout());
+		assertEquals(Optional.of("application/json"), request.headers().firstValue("Content-Type"));
+		assertEquals(Optional.of("Synapse-Executor-Invoker/123"), request.headers().firstValue("User-Agent"));
+		assertEquals(Map.of("taskId", TASK_ID.intValue(), "runId", RUN_ID.intValue(), "subjectToken", SUBJECT_TOKEN),
+				new JSONObject(bodyOf(request)).toMap());
+		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithAcceptedCirroLaunch() throws Exception {
+		TaskRun qcRun = pendingRun().setExecutorId("cirro");
+		stubClaimedRun(qcRun, cirro, 1L);
+		stubResponse(202);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		HttpRequest request = requestCaptor.getValue();
+		assertEquals(URI.create("https://xyz789.lambda-url.us-east-1.on.aws/launch"), request.uri());
+		// A launch passes through Cirro, so it carries no Synapse ID
+		assertEquals(Map.of("subjectToken", SUBJECT_TOKEN, "input", "synapse-run://samplesheet.csv"), new JSONObject(bodyOf(request)).toMap());
+		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithConflict() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 2L);
+		stubResponse(409);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 429, 500, 502, 503, 599 })
+	public void testInvokeDueRunsWithRetryableStatus(int status) throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		stubResponse(status);
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verifyNoInteractions(mockTransactionTemplate);
+		verify(mockTaskRunDao, never()).update(any());
+	}
+
+	@Test
+	public void testInvokeDueRunsWithTimeout() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 3L);
+		when(mockHttpClient.send(requestCaptor.capture(), eq(TaskRunManager.DISCARDING_BODY_HANDLER)))
+				.thenThrow(new HttpTimeoutException("request timed out"));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verifyNoInteractions(mockTransactionTemplate);
+		verify(mockTaskRunDao, never()).update(any());
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 200, 204, 301, 400, 401, 403, 404 })
+	public void testInvokeDueRunsWithRejectingStatus(int status) throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		stubResponse(status);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION)
+				.setMessage("The executor rejected the invocation with status " + status + "."));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithRetryableStatusOnLastAttempt() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 5L);
+		stubResponse(503);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithTimeoutOnLastAttempt() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 5L);
+		when(mockHttpClient.send(requestCaptor.capture(), eq(TaskRunManager.DISCARDING_BODY_HANDLER)))
+				.thenThrow(new HttpTimeoutException("request timed out"));
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED));
+	}
+
+	/**
+	 * Stubs a due run whose claim succeeds as the given attempt, leaving the checks before an invocation unstubbed.
+	 */
+	private void stubClaim(long attempt) {
+		Date now = new Date(createdOn.getTime() + 1_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE)).thenReturn(List.of(RUN_ID));
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+		when(mockTaskRunDao.claimAttempt(RUN_ID, now, new Date(now.getTime() + 10_000L))).thenReturn(Optional.of(attempt));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithAttemptsUsed() {
+		stubClaim(6L);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED));
+		verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithClaimLost() {
+		Date now = new Date(createdOn.getTime() + 1_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE)).thenReturn(List.of(RUN_ID));
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+		when(mockTaskRunDao.claimAttempt(RUN_ID, now, new Date(now.getTime() + 10_000L))).thenReturn(Optional.empty());
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockHttpClient, mockTransactionTemplate);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithExecutorNoLongerRegistered() {
+		stubClaim(1L);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.empty());
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage("The run's executor is no longer registered."));
+		verifyNoInteractions(mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithClientNotVerified() {
+		stubClaim(1L);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(false);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage("The executor's OAuth client is not verified."));
+		verifyNoInteractions(mockUserStatusDao, mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithClientDeleted() {
+		stubClaim(1L);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenThrow(new NotFoundException("no such client"));
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage("The executor's OAuth client is not verified."));
+		verifyNoInteractions(mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithRunAsUserLocked() {
+		stubClaim(1L);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
+		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(true);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage("The run-as user's account is locked."));
+		verifyNoInteractions(mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithConsentRevoked() {
+		stubClaim(1L);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
+		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(false);
+		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, "555", intake.getScopes())).thenReturn(false);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(
+				"The run-as user has not consented to the executor's scopes. Saving the task again as the run-as user records the consent."));
+		verify(mockOpenIDConnectManager, never()).createTaskRunSubjectToken(any(), any(), any(), any(), any(), any());
+		verifyNoInteractions(mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithFailedRunContinuesWithNextRun() throws Exception {
+		Long brokenRunId = 443L;
+		Date now = new Date(createdOn.getTime() + 1_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE)).thenReturn(List.of(brokenRunId, RUN_ID));
+		when(mockTaskRunDao.get(brokenRunId)).thenThrow(new IllegalStateException("database unavailable"));
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+		when(mockTaskRunDao.claimAttempt(RUN_ID, now, new Date(now.getTime() + 10_000L))).thenReturn(Optional.of(1L));
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
+		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(false);
+		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, "555", intake.getScopes())).thenReturn(true);
+		when(mockOpenIDConnectManager.createTaskRunSubjectToken(RUN_AS_ID, "555", TASK_ID, RUN_ID, intake.getScopes(),
+				"https://repo-prod.dev.sagebase.org/auth/v1")).thenReturn(SUBJECT_TOKEN);
+		stubResponse(202);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+		verify(mockTaskRunDao, never()).claimAttempt(eq(brokenRunId), any(), any());
+	}
+
+	@Test
+	public void testInvokeDueRunsWithInterruptedThread() {
+		Date now = new Date(createdOn.getTime() + 1_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE)).thenReturn(List.of(RUN_ID));
+		Thread.currentThread().interrupt();
+
+		try {
+			// call under test
+			manager.invokeDueRuns();
+		} finally {
+			assertTrue(Thread.interrupted());
+		}
+
+		verify(mockTaskRunDao).getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithNoDueRuns() {
+		Date now = new Date(createdOn.getTime());
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE)).thenReturn(List.of());
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao, never()).claimAttempt(anyLong(), any(), any());
+		verifyNoInteractions(mockHttpClient);
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+			// elapsed since createdOn (ms), expected delay to the next attempt (ms)
+			"0, 10000",
+			"1999, 10000",
+			"10000, 20000",
+			"11500, 20000",
+			"30000, 40000",
+			"70000, 80000",
+			"150000, 160000",
+			"3600000, 160000" })
+	public void testGetNextAttemptOnWithElapsedTime(long elapsedMs, long expectedDelayMs) {
+		Date now = new Date(createdOn.getTime() + elapsedMs);
+
+		// call under test
+		Date next = TaskRunManager.getNextAttemptOn(createdOn, now);
+
+		assertEquals(new Date(now.getTime() + expectedDelayMs), next);
 	}
 
 	@Test

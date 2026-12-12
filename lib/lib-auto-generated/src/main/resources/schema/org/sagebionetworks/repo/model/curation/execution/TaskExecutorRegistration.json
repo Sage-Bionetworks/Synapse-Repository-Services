@@ -1,5 +1,5 @@
 {
-  "description": "A trusted OAuth client registered to run curation tasks. Only the Access and Compliance Team may create or change a registration.",
+  "description": "A trusted OAuth client registered to run curation tasks. Synapse invokes it with a single-use subject token. Only the Access and Compliance Team may create or change a registration.",
   "properties": {
     "executorId": {
       "type": "string",

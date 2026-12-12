@@ -249,8 +249,8 @@ public class CurationTaskController {
     }
 
     /**
-     * Register an executor: a verified OAuth client that runs curation tasks. Only the Access and Compliance Team or an
-     * administrator may register an executor.
+     * Register an executor: a verified OAuth client that runs curation tasks. Synapse invokes the executor with a
+     * single-use subject token. Only the Access and Compliance Team or an administrator may register an executor.
      *
      * @param userId
      * @param registration the executor's registration. Exactly one of endpointUrl and launch is set.
@@ -285,7 +285,8 @@ public class CurationTaskController {
 
     /**
      * Replace an executor's registration. The executor's OAuth client cannot change. Only the Access and Compliance
-     * Team or an administrator may update a registration.
+     * Team or an administrator may update a registration. A change to the executor's scopes needs each run-as user to
+     * save their tasks again before the executor is invoked for them.
      *
      * @param userId
      * @param executorId the ID of the executor
@@ -306,7 +307,8 @@ public class CurationTaskController {
 
     /**
      * Delete an executor's registration and revoke every refresh token of its OAuth client, with the access tokens
-     * they issued. Only the Access and Compliance Team or an administrator may delete a registration.
+     * they issued. Runs of the executor that have not started then need attention. Only the Access and Compliance
+     * Team or an administrator may delete a registration.
      *
      * @param userId
      * @param executorId the ID of the executor
@@ -326,7 +328,7 @@ public class CurationTaskController {
      * against the task's sidecarSchemaId and has a string batchId. It is stored as a FileEntity, named by the sidecar's
      * file name, in the task's submissions folder; a sidecar with the same name is stored as a new version. A valid
      * submission creates a PENDING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>
-     * of the task's executor. A submission that fails any check creates no run.
+     * of the task's executor, which Synapse then invokes. A submission that fails any check creates no run.
      *
      * @param userId
      * @param taskId the ID of the Upload Task

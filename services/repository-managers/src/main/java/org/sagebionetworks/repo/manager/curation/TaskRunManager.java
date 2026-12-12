@@ -2,67 +2,122 @@ package org.sagebionetworks.repo.manager.curation;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse.BodyHandler;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Duration;
+import java.util.Date;
+import java.util.Optional;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
+import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
+import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.schema.ValidationResults;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.Clock;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Runs curation tasks on their registered executors: a contributor's submission creates a {@link TaskRun}.
+ * Runs curation tasks on their registered executors: a contributor's submission creates a {@link TaskRun}, and the
+ * invocation worker hands the executor a single-use subject token.
  */
 @Service
 public class TaskRunManager {
+
+	private static final Logger LOG = LogManager.getLogger(TaskRunManager.class);
+
+	static final int MAX_ATTEMPTS = 5;
+	static final long BACKOFF_BASE_MS = 10_000L;
+	static final long DUE_RUNS_PER_CYCLE = 10L;
+	static final String CIRRO_INPUT = "synapse-run://samplesheet.csv";
+	static final String ATTEMPTS_USED = "Every invocation attempt failed.";
+	static final BodyHandler<Void> DISCARDING_BODY_HANDLER = BodyHandlers.discarding();
+	// An executor verifies and exchanges the subject token before it answers, which takes longer than a webhook's 2 s
+	static final Duration INVOCATION_TIMEOUT = Duration.ofSeconds(10);
 
 	// The sidecar is read into memory on a request thread
 	static final int MAX_SIDECAR_BYTES = 1_048_576;
 
 	private static final String BATCH_ID = "batchId";
+	private static final int NO_ANSWER = -1;
 
 	private final CurationTaskDao curationTaskDao;
 	private final CurationTaskManager curationTaskManager;
 	private final TaskRunDao taskRunDao;
+	private final TaskExecutorDao taskExecutorDao;
+	private final OAuthClientDao oauthClientDao;
+	private final UserStatusDao userStatusDao;
+	private final OpenIDConnectManager openIDConnectManager;
 	private final FileHandleManager fileHandleManager;
 	private final EntityManager entityManager;
 	private final JsonSchemaManager jsonSchemaManager;
 	private final JsonSchemaValidationManager jsonSchemaValidationManager;
+	private final HttpClient webhookHttpClient;
 	private final TransactionTemplate readCommitedTransactionTemplate;
+	private final Clock clock;
+	private final String userAgent;
+	private final String tokenIssuer;
 
 	public TaskRunManager(CurationTaskDao curationTaskDao, CurationTaskManager curationTaskManager, TaskRunDao taskRunDao,
+			TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
+			OpenIDConnectManager openIDConnectManager,
 			FileHandleManager fileHandleManager, EntityManager entityManager, JsonSchemaManager jsonSchemaManager,
 			JsonSchemaValidationManager jsonSchemaValidationManager,
-			@Qualifier("readCommitedTransactionTemplate") TransactionTemplate readCommitedTransactionTemplate) {
+			@Qualifier("webhookHttpClient") HttpClient webhookHttpClient,
+			@Qualifier("readCommitedTransactionTemplate") TransactionTemplate readCommitedTransactionTemplate, Clock clock,
+			StackConfiguration stackConfiguration) {
 		this.curationTaskDao = curationTaskDao;
 		this.curationTaskManager = curationTaskManager;
 		this.taskRunDao = taskRunDao;
+		this.taskExecutorDao = taskExecutorDao;
+		this.oauthClientDao = oauthClientDao;
+		this.userStatusDao = userStatusDao;
+		this.openIDConnectManager = openIDConnectManager;
 		this.fileHandleManager = fileHandleManager;
 		this.entityManager = entityManager;
 		this.jsonSchemaManager = jsonSchemaManager;
 		this.jsonSchemaValidationManager = jsonSchemaValidationManager;
+		this.webhookHttpClient = webhookHttpClient;
 		this.readCommitedTransactionTemplate = readCommitedTransactionTemplate;
+		this.clock = clock;
+		this.userAgent = "Synapse-Executor-Invoker/" + stackConfiguration.getStackInstance();
+		this.tokenIssuer = stackConfiguration.getStackIssuer();
 	}
 
 	/**
@@ -112,6 +167,26 @@ public class TaskRunManager {
 	}
 
 	/**
+	 * Invokes the executor of each run that is due. No transaction is held during an executor's HTTP request.
+	 */
+	public void invokeDueRuns() {
+		// ponytail: nothing moves a RUNNING run whose heartbeat stopped to NEEDS_ATTENTION, so a run whose executor died
+		// stays RUNNING; a sweep here needs the last heartbeat as an indexed column
+		for (Long runId : taskRunDao.getDueRunIds(clock.now(), DUE_RUNS_PER_CYCLE)) {
+			// An interrupted send returns at once, which would use up an attempt without an invocation
+			if (Thread.currentThread().isInterrupted()) {
+				return;
+			}
+			try {
+				invoke(runId);
+			} catch (RuntimeException e) {
+				// The class alone, as a message could carry request details.
+				LOG.warn("Invocation of run {} failed with {}", runId, e.getClass().getName());
+			}
+		}
+	}
+
+	/**
 	 * Get a run and its task. The caller needs READ on the task's project.
 	 */
 	public TaskRunContext getRunContext(UserInfo user, Long taskId, Long runId) {
@@ -124,6 +199,121 @@ public class TaskRunManager {
 			throw new NotFoundException("Run " + runId + " is not a run of task " + taskId);
 		}
 		return new TaskRunContext().setRun(run).setTask(task);
+	}
+
+	/**
+	 * Attempt n of a run is due BACKOFF_BASE_MS × (2^(n-1) - 1) after the run was created, and the attempt after it
+	 * BACKOFF_BASE_MS × 2^(n-1) after attempt n.
+	 */
+	static Date getNextAttemptOn(Date createdOn, Date now) {
+		// ponytail: claimAttempt takes nextAttemptOn before it returns the attempt number, so the attempt is inferred from
+		// createdOn; a late worker can only lengthen a delay, never add an attempt. Let claimAttempt schedule from its
+		// own count if delays must be exact.
+		long elapsedSlots = Math.max(0L, now.getTime() - createdOn.getTime()) / BACKOFF_BASE_MS;
+		int attempt = Math.min(MAX_ATTEMPTS, 64 - Long.numberOfLeadingZeros(elapsedSlots + 1));
+		return new Date(now.getTime() + (BACKOFF_BASE_MS << (attempt - 1)));
+	}
+
+	private void invoke(Long runId) {
+		Optional<TaskRun> due = taskRunDao.get(runId);
+		if (due.isEmpty()) {
+			return;
+		}
+		TaskRun run = due.get();
+		Date now = clock.now();
+		// Empty when another worker claimed the attempt or the run has started.
+		Optional<Long> claimed = taskRunDao.claimAttempt(runId, now, getNextAttemptOn(run.getCreatedOn(), now));
+		if (claimed.isEmpty()) {
+			return;
+		}
+		long attempt = claimed.get();
+		if (attempt > MAX_ATTEMPTS) {
+			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, ATTEMPTS_USED);
+			return;
+		}
+		TaskExecutorRegistration executor = taskExecutorDao.get(run.getExecutorId()).orElse(null);
+		Long runAs = Long.valueOf(run.getRunAs());
+		Optional<String> problem = getInvocationProblem(executor, runAs);
+		if (problem.isPresent()) {
+			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, problem.get());
+			return;
+		}
+		String subjectToken = openIDConnectManager.createTaskRunSubjectToken(runAs, executor.getOauthClientId(), run.getTaskId(), runId,
+				executor.getScopes(), tokenIssuer);
+		int status = send(buildInvocation(executor, run, subjectToken));
+		LOG.info("Invocation attempt {} of run {} answered with status {}", attempt, runId, status);
+		recordResponse(runId, attempt, status);
+	}
+
+	private Optional<String> getInvocationProblem(TaskExecutorRegistration executor, Long runAs) {
+		if (executor == null) {
+			return Optional.of("The run's executor is no longer registered.");
+		}
+		if (!TaskExecutorManager.isClientVerified(oauthClientDao, executor.getOauthClientId())) {
+			return Optional.of("The executor's OAuth client is not verified.");
+		}
+		if (userStatusDao.isDisabled(runAs)) {
+			return Optional.of("The run-as user's account is locked.");
+		}
+		if (!openIDConnectManager.hasExecutorConsent(runAs, executor.getOauthClientId(), executor.getScopes())) {
+			return Optional.of("The run-as user has not consented to the executor's scopes. Saving the task again as the run-as user records the consent.");
+		}
+		return Optional.empty();
+	}
+
+	/**
+	 * A Cirro launch passes through the Cirro service, so it carries no Synapse ID: the workflow reads its task and run
+	 * from the subject token's claims.
+	 */
+	private HttpRequest buildInvocation(TaskExecutorRegistration executor, TaskRun run, String subjectToken) {
+		JSONObject body = new JSONObject().put("subjectToken", subjectToken);
+		if (executor.getLaunch() != null) {
+			body.put("input", CIRRO_INPUT);
+		} else {
+			body.put("taskId", run.getTaskId()).put("runId", run.getRunId());
+		}
+		return HttpRequest.newBuilder(URI.create(TaskExecutorManager.getInvocationUrl(executor)))
+				.timeout(INVOCATION_TIMEOUT)
+				.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+				.header(HttpHeaders.USER_AGENT, userAgent)
+				.POST(BodyPublishers.ofString(body.toString()))
+				.build();
+	}
+
+	private int send(HttpRequest request) {
+		try {
+			return webhookHttpClient.send(request, DISCARDING_BODY_HANDLER).statusCode();
+		} catch (IOException e) {
+			return NO_ANSWER;
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return NO_ANSWER;
+		}
+	}
+
+	/**
+	 * A 409 means the executor already accepted a replay of the subject token. 429, 5xx and no answer are retried with
+	 * a new subject token while attempts remain.
+	 */
+	private void recordResponse(Long runId, long attempt, int status) {
+		if (status == HttpStatus.ACCEPTED.value() || status == HttpStatus.CONFLICT.value()) {
+			setStateIfPending(runId, TaskRunState.RUNNING, null);
+		} else if (status == HttpStatus.TOO_MANY_REQUESTS.value() || status / 100 == 5 || status == NO_ANSWER) {
+			if (attempt >= MAX_ATTEMPTS) {
+				setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, ATTEMPTS_USED);
+			}
+		} else {
+			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, "The executor rejected the invocation with status " + status + ".");
+		}
+	}
+
+	/**
+	 * A run leaves PENDING only if no one else moved it.
+	 */
+	private void setStateIfPending(Long runId, TaskRunState state, String message) {
+		readCommitedTransactionTemplate.execute(status -> taskRunDao.getForUpdate(runId)
+				.filter(run -> TaskRunState.PENDING == run.getState())
+				.map(run -> taskRunDao.update(run.setState(state).setMessage(message))));
 	}
 
 	private String validateSidecar(String sidecarSchemaId, String fileHandleId) {
