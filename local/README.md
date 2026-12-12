@@ -38,7 +38,7 @@ SYNAPSE_LOCAL_WEB=../SynapseWebClient ./local/synapse up
 
 The web client is built in a container (about 15 minutes the first time, 4 after that), so the build writes only its usual `target/`, `node/`, `node_modules/` and `.pnpm-store/` into that checkout.
 It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and LocalStack through `org.sagebionetworks.web.client.connect.src`.
-Set `SYNAPSE_LOCAL_WEB` for every later command of the same stack, such as `restart` or `status`.
+Later commands, such as `restart` or `verify`, keep the web client until `down`.
 
 To sign in, either run synapse-web-monorepo's sign-in app against the stack, which the web client sends a `localhost` user to:
 

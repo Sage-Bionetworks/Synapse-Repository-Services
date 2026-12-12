@@ -18,6 +18,11 @@ if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
 	export SYNAPSE_LOCAL_WEB
 fi
 cd "$(dirname "$0")"
+# The web client checkout that up started the stack with, so that every later command keeps it until down
+if [ -z "${SYNAPSE_LOCAL_WEB:-}" ] && [ -f .state/web-checkout ]; then
+	SYNAPSE_LOCAL_WEB="$(cat .state/web-checkout)"
+	export SYNAPSE_LOCAL_WEB
+fi
 DC=(docker compose -f compose.yml)
 [ -z "${SYNAPSE_LOCAL_WEB:-}" ] || DC+=(-f compose.web.yml)
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
@@ -82,7 +87,7 @@ wait_backend() {
 
 seed() {
 	say "Seeding a certified test user"
-	"${DC[@]}" run --rm tools python -u seed.py
+	"${DC[@]}" run --rm --no-deps tools python -u seed.py
 }
 
 addresses() {
@@ -100,11 +105,14 @@ EOF
 case "${1:-}" in
 	up)
 		preflight
+		[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "$SYNAPSE_LOCAL_WEB" > .state/web-checkout
 		stack_builder_config
 		"${DC[@]}" up -d mysql localstack
 		[ "${2:-}" = --no-build ] || build
+		"${DC[@]}" up -d backend
+		# The companions share the backend's network: recreate them with it, or they keep the old one
 		# shellcheck disable=SC2046
-		"${DC[@]}" up -d --build backend $(companions)
+		"${DC[@]}" up -d --build --force-recreate --no-deps $(companions)
 		wait_backend
 		seed
 		addresses ;;
@@ -118,7 +126,7 @@ case "${1:-}" in
 	verify)
 		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
 		say "Verifying the running stack"
-		"${DC[@]}" run --rm tools python -u verify.py
+		"${DC[@]}" run --rm --no-deps tools python -u verify.py
 		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 		if "${DC[@]}" logs --no-log-prefix backend 2>/dev/null \
 			| grep -E 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' | head -5 | grep .; then
@@ -138,7 +146,7 @@ case "${1:-}" in
 		reports=../integration-test/target/failsafe-reports
 		rm -rf "$reports"
 		rc=0
-		"${DC[@]}" run --rm it bash local/backend.sh it "$@" || rc=$?
+		"${DC[@]}" run --rm --no-deps it bash local/backend.sh it "$@" || rc=$?
 		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 		if grep -lE 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' \
 			"$reports"/*.txt 2>/dev/null; then
@@ -150,6 +158,7 @@ case "${1:-}" in
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
 		say "Stopping the stack and deleting its data"
-		docker compose -f compose.yml -f compose.web.yml --profile tools down -v --remove-orphans ;;
+		docker compose -f compose.yml -f compose.web.yml --profile tools down -v --remove-orphans
+		rm -f .state/web-checkout ;;
 	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
