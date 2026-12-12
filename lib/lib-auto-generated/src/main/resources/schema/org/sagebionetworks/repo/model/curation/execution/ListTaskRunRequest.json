@@ -4,6 +4,10 @@
     "nextPageToken": {
       "type": "string",
       "description": "Optional. Forward the 'nextPageToken' of the previous response to get the next page. Omit it to get the first page."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Optional. The most runs the first page holds, from 1 to 50; 50 when omitted. Later pages keep the first page's limit."
     }
   }
 }

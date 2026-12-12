@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +32,8 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
@@ -331,6 +334,44 @@ public class TaskExecutorManagerTest {
 
 		// call under test
 		assertThrows(NotFoundException.class, () -> manager.get(actUser, "intake"));
+	}
+
+	@Test
+	public void testListWithAuthenticatedUser() {
+		UserInfo anyUser = new UserInfo(false, 202L, AuthorizationConstants.DEFAULT_REALM_ID);
+		TaskExecutorRegistration cirro = new TaskExecutorRegistration().setExecutorId("cirro").setOauthClientId("666")
+				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"));
+		when(mockTaskExecutorDao.list(51L, 0L)).thenReturn(new ArrayList<>(List.of(cirro, created)));
+
+		// call under test
+		ListTaskExecutorResponse response = manager.list(anyUser, new ListTaskExecutorRequest());
+
+		assertEquals(new ListTaskExecutorResponse().setPage(List.of(cirro, created)), response);
+		verifyNoInteractions(mockAuthorizationManager);
+	}
+
+	@Test
+	public void testListWithNextPage() {
+		TaskExecutorRegistration cirro = new TaskExecutorRegistration().setExecutorId("cirro").setOauthClientId("666");
+		when(mockTaskExecutorDao.list(2L, 1L)).thenReturn(new ArrayList<>(List.of(cirro, created)));
+
+		// call under test
+		ListTaskExecutorResponse response = manager.list(actUser, new ListTaskExecutorRequest().setNextPageToken("1a1"));
+
+		assertEquals(new ListTaskExecutorResponse().setPage(List.of(cirro)).setNextPageToken("1a2"), response);
+	}
+
+	@Test
+	public void testListWithAnonymous() {
+		Long anonymousId = AuthorizationConstants.BOOTSTRAP_PRINCIPAL.ANONYMOUS_USER.getPrincipalId();
+		UserInfo anonymous = new UserInfo(false, anonymousId, AuthorizationConstants.DEFAULT_REALM_ID);
+		anonymous.setRealmAnonymousUserId(anonymousId);
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.list(anonymous, new ListTaskExecutorRequest())).getMessage();
+
+		assertEquals("Must login to perform this action", message);
+		verifyNoInteractions(mockTaskExecutorDao);
 	}
 
 	@Test

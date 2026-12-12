@@ -10,6 +10,7 @@ import java.net.http.HttpResponse.BodyHandler;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
@@ -28,12 +29,15 @@ import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.NameConflictException;
+import org.sagebionetworks.repo.model.NextPageToken;
 import org.sagebionetworks.repo.model.ObjectType;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
@@ -264,6 +268,30 @@ public class TaskRunManager {
 			throw new NotFoundException("Run " + runId + " is not a run of task " + taskId);
 		}
 		return new TaskRunContext().setRun(run).setTask(task);
+	}
+
+	/**
+	 * A page of the task's runs, newest first. The caller needs READ on the task's project.
+	 *
+	 * @throws IllegalArgumentException if the limit is not from 1 to 50
+	 * @throws UnauthorizedException    if the caller lacks READ on the task's project, or calls with a run's access
+	 *                                  token, which may read only its own run
+	 * @throws NotFoundException        if the task does not exist
+	 */
+	public ListTaskRunResponse listRuns(UserInfo user, Long taskId, ListTaskRunRequest request) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(taskId, "taskId");
+		ValidateArgument.required(request, "request");
+		if (isActingForClient(user)) {
+			throw new UnauthorizedException("A run's access token cannot list a task's runs.");
+		}
+		long limit = request.getLimit() == null ? NextPageToken.DEFAULT_LIMIT : request.getLimit();
+		ValidateArgument.requirement(limit >= 1 && limit <= NextPageToken.MAX_LIMIT, "limit must be from 1 to " + NextPageToken.MAX_LIMIT + ".");
+		// READ on the task's project, and 404 for a task that does not exist
+		curationTaskManager.getCurationTask(user, taskId);
+		NextPageToken token = new NextPageToken(request.getNextPageToken(), limit, NextPageToken.MAX_LIMIT);
+		List<TaskRun> page = taskRunDao.list(taskId, token.getLimitForQuery(), token.getOffset());
+		return new ListTaskRunResponse().setPage(page).setNextPageToken(token.getNextPageTokenForCurrentResults(page));
 	}
 
 	/**

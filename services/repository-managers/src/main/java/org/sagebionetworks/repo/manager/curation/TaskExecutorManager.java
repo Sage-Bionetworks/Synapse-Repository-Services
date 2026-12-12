@@ -2,16 +2,20 @@ package org.sagebionetworks.repo.manager.curation;
 
 import java.net.URI;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
+import org.sagebionetworks.repo.model.NextPageToken;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -68,6 +72,20 @@ public class TaskExecutorManager {
 		ValidateArgument.required(executorId, "executorId");
 		AuthorizationUtils.disallowAnonymous(user);
 		return getRegistration(executorId);
+	}
+
+	/**
+	 * A page of every registration, ordered by executorId.
+	 *
+	 * @throws UnauthorizedException if the caller is anonymous
+	 */
+	public ListTaskExecutorResponse list(UserInfo user, ListTaskExecutorRequest request) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(request, "request");
+		AuthorizationUtils.disallowAnonymous(user);
+		NextPageToken token = new NextPageToken(request.getNextPageToken());
+		List<TaskExecutorRegistration> page = taskExecutorDao.list(token.getLimitForQuery(), token.getOffset());
+		return new ListTaskExecutorResponse().setPage(page).setNextPageToken(token.getNextPageTokenForCurrentResults(page));
 	}
 
 	/**

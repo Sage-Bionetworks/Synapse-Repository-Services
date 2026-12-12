@@ -25,6 +25,7 @@ import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,8 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
@@ -915,6 +918,93 @@ public class TaskRunManagerTest {
 
 		// call under test
 		assertThrows(NotFoundException.class, () -> manager.getRunContext(contributor, TASK_ID, RUN_ID));
+	}
+
+	@Test
+	public void testListRunsWithReadAccess() {
+		TaskRun newer = runInState(TaskRunState.COMPLETED).setRunId(RUN_ID + 1).setOutcome(TaskRunOutcome.SUCCEEDED);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.list(TASK_ID, 51L, 0L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+
+		// call under test
+		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest());
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(newer, pendingRun())), response);
+	}
+
+	@Test
+	public void testListRunsWithNextPage() {
+		TaskRun newer = runInState(TaskRunState.RUNNING).setRunId(RUN_ID + 1);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.list(TASK_ID, 2L, 3L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+
+		// call under test
+		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest().setNextPageToken("1a3"));
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(newer)).setNextPageToken("1a4"), response);
+	}
+
+	@Test
+	public void testListRunsWithLimit() {
+		TaskRun newer = runInState(TaskRunState.RUNNING).setRunId(RUN_ID + 1);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.list(TASK_ID, 2L, 0L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+
+		// call under test
+		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest().setLimit(1L));
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(newer)).setNextPageToken("1a1"), response);
+	}
+
+	@ParameterizedTest
+	@ValueSource(longs = { 0L, 51L })
+	public void testListRunsWithLimitOutOfRange(long limit) {
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class,
+				() -> manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest().setLimit(limit))).getMessage();
+
+		assertEquals("limit must be from 1 to 50.", message);
+		verifyNoInteractions(mockCurationTaskManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testListRunsWithActorAndNoRunClaims() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class,
+				() -> manager.listRuns(runToken(null, null), TASK_ID, new ListTaskRunRequest())).getMessage();
+
+		assertEquals("A run's access token cannot list a task's runs.", message);
+		verifyNoInteractions(mockCurationTaskManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testListRunsWithRunAccessToken() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class,
+				() -> manager.listRuns(runToken(TASK_ID, RUN_ID), TASK_ID, new ListTaskRunRequest())).getMessage();
+
+		assertEquals("A run's access token cannot list a task's runs.", message);
+		verifyNoInteractions(mockCurationTaskManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testListRunsWithNoReadAccess() {
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenThrow(new UnauthorizedException("no READ"));
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest()));
+
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testListRunsWithNonExistentTask() {
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenThrow(new NotFoundException("Task not found: " + TASK_ID));
+
+		// call under test
+		assertThrows(NotFoundException.class, () -> manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest()));
+
+		verifyNoInteractions(mockTaskRunDao);
 	}
 
 	@Test
