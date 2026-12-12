@@ -1437,4 +1437,24 @@ public class StackConfigurationImpl implements StackConfiguration {
 	public Long getBedrockConverseSocketTimeoutSeconds() {
 		return Long.valueOf(configuration.getProperty("org.sagebionetworks.bedrock.converse.socket.timeout.seconds"));
 	}
+
+	@Override
+	public boolean isOpenSearchEnabled() {
+		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.opensearch.enabled"));
+	}
+
+	@Override
+	public boolean isBedrockEnabled() {
+		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.bedrock.enabled"));
+	}
+
+	@Override
+	public boolean isGridWebsocketEnabled() {
+		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.grid.websocket.enabled"));
+	}
+
+	@Override
+	public boolean isRequestThrottleEnabled() {
+		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.request.throttle.enabled"));
+	}
 }

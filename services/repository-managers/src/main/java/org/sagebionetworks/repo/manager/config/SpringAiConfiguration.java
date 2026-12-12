@@ -62,6 +62,11 @@ public class SpringAiConfiguration {
 	 * never rejects valid JSON, it only additionally accepts input the strict parser refused. Applied
 	 * once at startup so any code that resolves this @Configuration gets the behavior.
 	 */
+	/**
+	 * The code interpreter and memory identifier of a stack with Bedrock turned off, which names no resource.
+	 */
+	static final String BEDROCK_DISABLED_ID = "bedrock-disabled";
+
 	@PostConstruct
 	public void configureToolArgumentJsonParsing() {
 		JsonParser.getObjectMapper().getFactory()
@@ -122,6 +127,9 @@ public class SpringAiConfiguration {
 	@Bean
 	public String codeInterpreterIdentifier(AwsCredentialsProvider credentialProvider,
 			StackConfiguration stackConfig) {
+		if (!stackConfig.isBedrockEnabled()) {
+			return BEDROCK_DISABLED_ID;
+		}
 		String expectedName = stackConfig.getStack() + "_" + stackConfig.getStackInstance() + "_code_interpreter";
 		try (BedrockAgentCoreControlClient controlClient = BedrockAgentCoreControlClient.builder()
 				.credentialsProvider(credentialProvider)
@@ -168,6 +176,9 @@ public class SpringAiConfiguration {
 	 * prefix (mirrors {@link #lookupCodeInterpreterIdentifier}).
 	 */
 	private String lookupMemoryIdentifier(AwsCredentialsProvider credentialProvider, StackConfiguration stackConfig) {
+		if (!stackConfig.isBedrockEnabled()) {
+			return BEDROCK_DISABLED_ID;
+		}
 		String expectedPrefix = stackConfig.getStack() + "_" + stackConfig.getStackInstance() + "_curie_memory";
 		try (BedrockAgentCoreControlClient controlClient = BedrockAgentCoreControlClient.builder()
 				.credentialsProvider(credentialProvider)

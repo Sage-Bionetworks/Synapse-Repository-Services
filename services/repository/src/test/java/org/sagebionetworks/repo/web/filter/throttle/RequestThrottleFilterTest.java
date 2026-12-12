@@ -17,6 +17,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.cloudwatch.Consumer;
 import org.sagebionetworks.cloudwatch.ProfileData;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
@@ -35,6 +36,8 @@ public class RequestThrottleFilterTest {
 	private RequestThrottlerCleanup mockRequestThrottlerCleanup;
 	@Mock
 	private Consumer mockConsumer;
+	@Mock
+	private StackConfiguration mockStackConfiguration;
 
 	private MockHttpServletRequest mockRequest;
 	private MockHttpServletResponse mockResponse;
@@ -61,6 +64,20 @@ public class RequestThrottleFilterTest {
 		mockRequest.setCookies(new Cookie(SESSION_ID_COOKIE_NAME, sessionId));
 
 		ReflectionTestUtils.setField(filter, "consumer", mockConsumer);
+		ReflectionTestUtils.setField(filter, "stackConfiguration", mockStackConfiguration);
+		when(mockStackConfiguration.isRequestThrottleEnabled()).thenReturn(true);
+	}
+
+	@Test
+	public void testDoFilterWithThrottleDisabled() throws Exception {
+		when(mockStackConfiguration.isRequestThrottleEnabled()).thenReturn(false);
+
+		//method under test
+		filter.doFilter(mockRequest, mockResponse, mockFilterChain);
+
+		verify(mockFilterChain).doFilter(mockRequest, mockResponse);
+		verifyNoMoreInteractions(mockRequestThrottler);
+		verifyNoMoreInteractions(mockFilterChain);
 	}
 
 	@Test

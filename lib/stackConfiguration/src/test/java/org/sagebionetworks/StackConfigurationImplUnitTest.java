@@ -1,7 +1,9 @@
 package org.sagebionetworks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -216,4 +218,31 @@ public class StackConfigurationImplUnitTest {
 		assertEquals("https://md2html.prod.sagebase.org/md2html", config.getMarkdownServiceEndpoint());
 	}
 
+	@Test
+	public void testIsOpenSearchEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.opensearch.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.isOpenSearchEnabled());
+	}
+
+	@Test
+	public void testIsBedrockEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.bedrock.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.isBedrockEnabled());
+	}
+
+	@Test
+	public void testIsGridWebsocketEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.grid.websocket.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.isGridWebsocketEnabled());
+	}
+
+	@Test
+	public void testIsRequestThrottleEnabledWithTrue() {
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("true");
+		// call under test
+		assertTrue(config.isRequestThrottleEnabled());
+	}
 }

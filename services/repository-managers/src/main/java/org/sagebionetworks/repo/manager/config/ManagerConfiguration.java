@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpClient.Redirect;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -440,6 +441,9 @@ public class ManagerConfiguration {
 	@Bean
 	public OpenSearchClient synSearchOssClient(OpenSearchServerlessClient openSearchServerlessClient,
 			AwsCredentialsProvider credentialProvider, StackConfiguration config, SdkHttpClient httpClient) {
+		if (!config.isOpenSearchEnabled()) {
+			return unreachableOpenSearchClient(httpClient, credentialProvider, "aoss");
+		}
 		String collectionName = config.getStack() + "-" + config.getStackInstance() + "-synsearch";
 
 		CollectionDetail collection = openSearchServerlessClient.batchGetCollection(req -> req.names(collectionName))
@@ -469,6 +473,9 @@ public class ManagerConfiguration {
 	public OpenSearchClient searchIndexManagedClient(
 			software.amazon.awssdk.services.opensearch.OpenSearchClient searchIndexManagementClient,
 			AwsCredentialsProvider credentialProvider, StackConfiguration config, SdkHttpClient httpClient) {
+		if (!config.isOpenSearchEnabled()) {
+			return unreachableOpenSearchClient(httpClient, credentialProvider, "es");
+		}
 		String domainName = config.getStack() + "-" + config.getStackInstance() + "-synidx";
 
 		DomainStatus domainStatus = searchIndexManagementClient.describeDomain(req -> req.domainName(domainName))
@@ -496,12 +503,40 @@ public class ManagerConfiguration {
 			@Qualifier("searchIndexManagedClient") OpenSearchClient searchIndexManagedClient,
 			software.amazon.awssdk.services.opensearch.OpenSearchClient searchIndexManagementClient,
 			StackConfiguration config) {
+		if (!config.isOpenSearchEnabled()) {
+			return NO_SEMANTIC_EMBEDDING;
+		}
 		String domainName = config.getStack() + "-" + config.getStackInstance() + "-synidx";
 		String accountId = Arn.fromString(searchIndexManagementClient.describeDomain(req -> req.domainName(domainName))
 				.domainStatus().arn()).accountId().orElseThrow();
 		return new SemanticEmbeddingBootstrapperImpl(searchIndexManagedClient,
 				new SemanticEmbeddingModelRegistrar(searchIndexManagedClient,
 						"arn:aws:iam::" + accountId + ":role/" + domainName + "-bedrock-embed"));
+	}
+
+	/**
+	 * The bootstrapper of a stack with search turned off: no model is ever deployed.
+	 */
+	static final SemanticEmbeddingBootstrapper NO_SEMANTIC_EMBEDDING = new SemanticEmbeddingBootstrapper() {
+
+		@Override
+		public Optional<SemanticEmbeddingModel> getModel() {
+			return Optional.empty();
+		}
+
+		@Override
+		public void bootstrapSemanticEmbedding() {
+		}
+	};
+
+	/**
+	 * A client for a stack with search turned off: built without looking up a collection or domain, its every call
+	 * fails to connect.
+	 */
+	static OpenSearchClient unreachableOpenSearchClient(SdkHttpClient httpClient,
+			AwsCredentialsProvider credentialProvider, String signingService) {
+		return new OpenSearchClient(new AwsSdk2Transport(httpClient, "localhost.invalid", signingService,
+				Region.US_EAST_1, AwsSdk2TransportOptions.builder().setCredentials(credentialProvider).build()));
 	}
 
 	/**
@@ -568,6 +603,11 @@ public class ManagerConfiguration {
 	@Bean
 	public Map<AgentSuffix, String> stackBedrockAgentIds(BedrockAgentClient bedrockAgentClient,
 			StackConfiguration stackConfig) {
+	    if (!stackConfig.isBedrockEnabled()) {
+	        // AgentManagerImpl requires an ID for every suffix; this one names no agent
+	        return Arrays.stream(AgentSuffix.values())
+	                .collect(Collectors.toMap(suffix -> suffix, suffix -> SpringAiConfiguration.BEDROCK_DISABLED_ID));
+	    }
 	    String stackPrefix = stackConfig.getStack() + "-" + stackConfig.getStackInstance() + "-";
 	    
 	    return bedrockAgentClient.listAgentsPaginator(ListAgentsRequest.builder().build()).stream()
@@ -608,6 +648,10 @@ public class ManagerConfiguration {
 	public WebsocketApi createWebsocketApi(ApiGatewayV2Client client, StackConfiguration stackConfig) {
 		String gridWebsocketApiName = String.format("%s-%s-grid-websocket", stackConfig.getStack(),
 				stackConfig.getStackInstance());
+		if (!stackConfig.isGridWebsocketEnabled()) {
+			return new WebsocketApi().setApiId("disabled").setApiEndpoint("wss://localhost.invalid")
+					.setApiName(gridWebsocketApiName).setStageName("disabled");
+		}
 		Api api = findWebsocketApi(client, gridWebsocketApiName);
 		Stage stage = client.getStages(GetStagesRequest.builder().apiId(api.apiId()).build()).items().stream()
 				.findFirst().get();

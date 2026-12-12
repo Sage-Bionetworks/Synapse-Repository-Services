@@ -1004,4 +1004,27 @@ public interface StackConfiguration {
 	 * @return The Claude Opus model ID.
 	 */
 	String getModelIdClaudeOpus();
+
+	/**
+	 * @return false when the stack has no OpenSearch Serverless collection or OpenSearch domain, so search clients are
+	 *         built without looking either up and every search call fails.
+	 */
+	boolean isOpenSearchEnabled();
+
+	/**
+	 * @return false when the stack has no Bedrock agents or AgentCore resources, so they are not looked up at
+	 *         startup and the AI agent features are unavailable.
+	 */
+	boolean isBedrockEnabled();
+
+	/**
+	 * @return false when the stack has no API Gateway websocket API for the grid, so it is not looked up at startup and
+	 *         real-time grid sessions are unavailable.
+	 */
+	boolean isGridWebsocketEnabled();
+
+	/**
+	 * @return false to turn off the per-user request throttles, for a stack with a single developer.
+	 */
+	boolean isRequestThrottleEnabled();
 }
