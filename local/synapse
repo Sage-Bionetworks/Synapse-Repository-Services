@@ -9,10 +9,17 @@
 #   ./local/synapse logs      follow the backend's log
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
 #
-# Needs Docker with 6 GB of memory. The host's ~/.m2/repository is read, never written.
+# SYNAPSE_LOCAL_WEB=<a SynapseWebClient checkout> adds the synapse.org web client, built from it, on 127.0.0.1:8888.
+#
+# Needs Docker with 6 GB of memory (8 GB with the web client). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
+if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+	SYNAPSE_LOCAL_WEB="$(cd "$SYNAPSE_LOCAL_WEB" && pwd)" || exit 1
+	export SYNAPSE_LOCAL_WEB
+fi
 cd "$(dirname "$0")"
 DC=(docker compose -f compose.yml)
+[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || DC+=(-f compose.web.yml)
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 STACK_BUILDER_REF=${STACK_BUILDER_REF:-develop}
 export SYNAPSE_LOCAL_UID="$(id -u)" SYNAPSE_LOCAL_GID="$(id -g)"
@@ -30,7 +37,7 @@ preflight() {
 			if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "Port $port is in use by another program."; fi
 		done
 	fi
-	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2
+	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home
 }
 
 # Synapse-Stack-Builder names the buckets, topics and queues of a stack: from a checkout when STACK_BUILDER_DIR is
@@ -51,7 +58,14 @@ stack_builder_config() {
 build() {
 	say "Building the checkout (first run about 10 minutes)"
 	"${DC[@]}" run --rm --no-deps backend bash local/backend.sh build
+	if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+		say "Building the web client in $SYNAPSE_LOCAL_WEB (first run about 15 minutes)"
+		"${DC[@]}" run --rm --no-deps web-build
+	fi
 }
+
+# The services that run beside the backend, in its network
+companions() { echo proxy markdown ${SYNAPSE_LOCAL_WEB:+web}; }
 
 wait_backend() {
 	say "Starting the backend (about 3 minutes)"
@@ -80,6 +94,7 @@ addresses() {
   Python      SYNAPSE_CONFIG_FILE=local/.state/synapseConfig (synapseclient, pointed at this stack)
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (sign in with the test user's token cookie; see local/README.md)"
 }
 
 case "${1:-}" in
@@ -88,15 +103,17 @@ case "${1:-}" in
 		stack_builder_config
 		"${DC[@]}" up -d mysql localstack
 		[ "${2:-}" = --no-build ] || build
-		"${DC[@]}" up -d --build backend proxy markdown
+		# shellcheck disable=SC2046
+		"${DC[@]}" up -d --build backend $(companions)
 		wait_backend
 		seed
 		addresses ;;
 	restart)
 		build
 		"${DC[@]}" restart backend
-		# proxy and markdown share the backend's network, so they restart with it
-		"${DC[@]}" up -d --force-recreate --no-deps proxy markdown
+		# The companions share the backend's network, so they restart with it
+		# shellcheck disable=SC2046
+		"${DC[@]}" up -d --force-recreate --no-deps $(companions)
 		wait_backend ;;
 	verify)
 		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
@@ -107,7 +124,14 @@ case "${1:-}" in
 			| grep -E 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' | head -5 | grep .; then
 			die "The backend called real AWS (with the fake key, so nothing happened there); see the lines above."
 		fi
-		echo "  OK    no call reached real AWS (checked the backend's log)" ;;
+		echo "  OK    no call reached real AWS (checked the backend's log)"
+		if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+			policy=$(curl -sfI -m 30 http://localhost:8888/ | grep -i '^content-security-policy:' || true)
+			case "$policy" in
+				*"http://localhost:8080"*) echo "  OK    the web client answers, and its page may call the local API" ;;
+				*) die "The web client does not answer on http://localhost:8888, or its policy blocks the local API." ;;
+			esac
+		fi ;;
 	it)
 		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
 		shift
@@ -126,6 +150,6 @@ case "${1:-}" in
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
 		say "Stopping the stack and deleting its data"
-		"${DC[@]}" --profile tools down -v --remove-orphans ;;
-	*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+		docker compose -f compose.yml -f compose.web.yml --profile tools down -v --remove-orphans ;;
+	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

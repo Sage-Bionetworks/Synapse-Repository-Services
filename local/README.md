@@ -28,6 +28,26 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 
 To run another branch, check it out and run `./local/synapse restart`, or `down` then `up` for an empty stack.
 
+## The synapse.org web client
+
+Name a [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient) checkout to build it too and serve it on `http://localhost:8888`:
+
+```bash
+SYNAPSE_LOCAL_WEB=../SynapseWebClient ./local/synapse up
+```
+
+The web client is built in a container (about 15 minutes the first time, 4 after that), so the build writes only its usual `target/`, `node/`, `node_modules/` and `.pnpm-store/` into that checkout.
+It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and LocalStack through `org.sagebionetworks.web.client.connect.src`.
+Set `SYNAPSE_LOCAL_WEB` for every later command of the same stack, such as `restart` or `status`.
+
+To sign in, either run synapse-web-monorepo's sign-in app against the stack, which the web client sends a `localhost` user to:
+
+```bash
+pnpm exec nx run SageAccountWeb:start --mode localhost      # in a synapse-web-monorepo checkout: http://localhost:3000
+```
+
+and sign in with the test user's name and password from `local/.state/user.json`, or set the cookie `org.sagebionetworks.security.user.login.token` on `localhost:8888` to its access token.
+
 ## What runs where
 
 | Piece | Where |
@@ -37,6 +57,7 @@ To run another branch, check it out and run `./local/synapse restart`, or `down`
 | Test user | `local/.state/user.json`: the user `local-user`, certified, with its password and a fresh access token |
 | Python client | `SYNAPSE_CONFIG_FILE=local/.state/synapseConfig` points synapseclient at the stack, as the test user |
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
+| Web client, with `SYNAPSE_LOCAL_WEB` | `http://localhost:8888` |
 
 The context path `/services-repository-develop-SNAPSHOT` is part of the stack's own address: the stack builds its endpoints and its OAuth issuer from it.
 
