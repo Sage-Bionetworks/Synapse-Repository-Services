@@ -68,7 +68,7 @@ wait_backend() {
 
 seed() {
 	say "Seeding a certified test user"
-	"${DC[@]}" run --rm tools python -u seed.py
+	"${DC[@]}" run --rm --no-deps tools python -u seed.py
 }
 
 addresses() {
@@ -88,7 +88,9 @@ case "${1:-}" in
 		stack_builder_config
 		"${DC[@]}" up -d mysql localstack
 		[ "${2:-}" = --no-build ] || build
-		"${DC[@]}" up -d --build backend proxy markdown
+		"${DC[@]}" up -d backend
+		# proxy and markdown share the backend's network: recreate them with it, or they keep the old one
+		"${DC[@]}" up -d --build --force-recreate --no-deps proxy markdown
 		wait_backend
 		seed
 		addresses ;;
@@ -101,7 +103,7 @@ case "${1:-}" in
 	verify)
 		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
 		say "Verifying the running stack"
-		"${DC[@]}" run --rm tools python -u verify.py
+		"${DC[@]}" run --rm --no-deps tools python -u verify.py
 		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 		if "${DC[@]}" logs --no-log-prefix backend 2>/dev/null \
 			| grep -E 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' | head -5 | grep .; then
@@ -114,7 +116,7 @@ case "${1:-}" in
 		reports=../integration-test/target/failsafe-reports
 		rm -rf "$reports"
 		rc=0
-		"${DC[@]}" run --rm it bash local/backend.sh it "$@" || rc=$?
+		"${DC[@]}" run --rm --no-deps it bash local/backend.sh it "$@" || rc=$?
 		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 		if grep -lE 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' \
 			"$reports"/*.txt 2>/dev/null; then
