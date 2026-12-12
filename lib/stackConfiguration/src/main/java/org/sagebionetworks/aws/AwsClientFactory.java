@@ -3,6 +3,8 @@ package org.sagebionetworks.aws;
 import java.util.HashMap;
 import java.util.Map;
 
+import com.amazonaws.client.builder.AwsClientBuilder;
+import com.amazonaws.client.builder.AwsClientBuilder.EndpointConfiguration;
 import com.amazonaws.regions.Regions;
 import com.amazonaws.services.athena.AmazonAthena;
 import com.amazonaws.services.athena.AmazonAthenaClientBuilder;
@@ -17,9 +19,25 @@ import com.amazonaws.services.sqs.AmazonSQSClientBuilder;
 
 /**
  * A factory for creating AWS clients using credential chains.
- *
+ * <p>
+ * When the AWS SDK's standard endpoint override, the <code>AWS_ENDPOINT_URL</code> environment variable, is set (for
+ * example to an AWS emulator), every client this factory builds sends its requests there. The SDK v2 clients honor
+ * the same variable on their own.
  */
 public class AwsClientFactory {
+
+	static final String ENDPOINT_OVERRIDE = System.getenv("AWS_ENDPOINT_URL");
+
+	/**
+	 * @param endpointOverride the endpoint every request goes to, or null for the region's AWS endpoint
+	 * @return the builder, set to the given region, or to the override signed for that region
+	 */
+	static <B extends AwsClientBuilder<B, ?>> B withRegionOrEndpoint(B builder, Regions region, String endpointOverride) {
+		if (endpointOverride == null) {
+			return builder.withRegion(region);
+		}
+		return builder.withEndpointConfiguration(new EndpointConfiguration(endpointOverride, region.getName()));
+	}
 
 	/*
 	 * AmazonS3ClientBuilder takes as a parameter a value from com.amazonaws.regions.Regions,
@@ -51,9 +69,10 @@ public class AwsClientFactory {
 		for (Regions region: Regions.values() ) {
 			AmazonS3ClientBuilder builder = AmazonS3ClientBuilder.standard();
 			builder.withCredentials(SynapseAWSCredentialsProviderChain.getInstance());
-			builder.withRegion(region);
+			withRegionOrEndpoint(builder, region, ENDPOINT_OVERRIDE);
 			builder.withPathStyleAccessEnabled(true);
-			builder.withForceGlobalBucketAccessEnabled(true);
+			// Global bucket access retries a request at the bucket's real regional endpoint, bypassing an override.
+			builder.withForceGlobalBucketAccessEnabled(ENDPOINT_OVERRIDE == null);
 			AmazonS3 amazonS3 = builder.build();
 			regionSpecificS3Clients.put(getS3RegionForAWSRegions(region), amazonS3);
 		}
@@ -66,6 +85,10 @@ public class AwsClientFactory {
 	 * @return
 	 */
 	public static TransferManager createTransferManager() {
+		if (ENDPOINT_OVERRIDE != null) {
+			return new TransferManager(withRegionOrEndpoint(AmazonS3ClientBuilder.standard(), Regions.US_EAST_1, ENDPOINT_OVERRIDE)
+					.withCredentials(SynapseAWSCredentialsProviderChain.getInstance()).withPathStyleAccessEnabled(true).build());
+		}
 		return new TransferManager(SynapseAWSCredentialsProviderChain.getInstance());
 	}
 
@@ -76,7 +99,7 @@ public class AwsClientFactory {
 	 */
 	public static AmazonSQS createAmazonSQSClient() {
 		AmazonSQSClientBuilder builder = AmazonSQSClientBuilder.standard();
-		builder.withRegion(Regions.US_EAST_1);
+		withRegionOrEndpoint(builder, Regions.US_EAST_1, ENDPOINT_OVERRIDE);
 		builder.withCredentials(SynapseAWSCredentialsProviderChain.getInstance());
 		return builder.build();
 	}
@@ -85,8 +108,7 @@ public class AwsClientFactory {
 	 * @return An instance of AmazonAthena client using the synapse credential chain
 	 */
 	public static AmazonAthena createAmazonAthenaClient() {
-		return AmazonAthenaClientBuilder.standard()
-				.withRegion(Regions.US_EAST_1)
+		return withRegionOrEndpoint(AmazonAthenaClientBuilder.standard(), Regions.US_EAST_1, ENDPOINT_OVERRIDE)
 				.withCredentials(SynapseAWSCredentialsProviderChain.getInstance())
 				.build();
 	}
@@ -95,8 +117,7 @@ public class AwsClientFactory {
 	 * @return An instance of AWSGlue client using the synapse credential chain
 	 */
 	public static AWSGlue createAmazonGlueClient() {
-		return AWSGlueClientBuilder.standard()
-				.withRegion(Regions.US_EAST_1)
+		return withRegionOrEndpoint(AWSGlueClientBuilder.standard(), Regions.US_EAST_1, ENDPOINT_OVERRIDE)
 				.withCredentials(SynapseAWSCredentialsProviderChain.getInstance())
 				.build();
 	}

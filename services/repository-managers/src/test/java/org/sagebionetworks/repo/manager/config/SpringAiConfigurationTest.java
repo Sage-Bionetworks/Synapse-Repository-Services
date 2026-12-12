@@ -1,17 +1,25 @@
 package org.sagebionetworks.repo.manager.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.sagebionetworks.StackConfiguration;
 import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.util.json.JsonParser;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.services.bedrockagentcore.BedrockAgentCoreClient;
 
 /**
  * Verifies that {@link SpringAiConfiguration#configureToolArgumentJsonParsing()} makes Spring AI's
@@ -65,5 +73,32 @@ public class SpringAiConfigurationTest {
 		Map<String, Object> parsed = ModelOptionsUtils.jsonToMap(MULTILINE_TOOL_ARGS);
 
 		assertEquals("import os\nprint(os.getcwd())", parsed.get("script"));
+	}
+
+	@Test
+	public void testCodeInterpreterIdentifierWithBedrockDisabled() {
+		StackConfiguration mockConfig = mock(StackConfiguration.class);
+		AwsCredentialsProvider mockCredentialProvider = mock(AwsCredentialsProvider.class);
+		when(mockConfig.isBedrockEnabled()).thenReturn(false);
+
+		// call under test
+		String identifier = new SpringAiConfiguration().codeInterpreterIdentifier(mockCredentialProvider, mockConfig);
+
+		assertEquals(SpringAiConfiguration.BEDROCK_DISABLED_ID, identifier);
+		verifyNoInteractions(mockCredentialProvider);
+	}
+
+	@Test
+	public void testCurieChatMemoryRepositoryWithBedrockDisabled() {
+		StackConfiguration mockConfig = mock(StackConfiguration.class);
+		AwsCredentialsProvider mockCredentialProvider = mock(AwsCredentialsProvider.class);
+		BedrockAgentCoreClient mockAgentCoreClient = mock(BedrockAgentCoreClient.class);
+		when(mockConfig.isBedrockEnabled()).thenReturn(false);
+
+		// call under test
+		assertNotNull(new SpringAiConfiguration().curieChatMemoryRepository(mockAgentCoreClient, mockCredentialProvider,
+				mockConfig));
+
+		verifyNoInteractions(mockCredentialProvider, mockAgentCoreClient);
 	}
 }
