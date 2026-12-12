@@ -1577,6 +1577,34 @@ public class OpenIDConnectManagerImplUnitTest {
 		verify(oidcTokenManager).parseJWT(token);
 	}
 
+	private Claims delegatedAccessTokenClaims(String token, String refreshTokenId) {
+		when(oidcTokenManager.parseJWT(token)).thenReturn(mockJWT);
+		Claims claims = ClaimsWithAuthTime.newClaims();
+		claims.setId("tokenId");
+		claims.put(OIDCClaimName.token_type.name(), TokenType.OIDC_ACCESS_TOKEN.name());
+		claims.put(OIDCClaimName.refresh_token_id.name(), refreshTokenId);
+		claims.putAll(RUN_CLAIMS);
+		ClaimsJsonUtil.addAccessClaims(EXECUTOR_SCOPES, Collections.emptyMap(), claims);
+		when(mockJWT.getBody()).thenReturn(claims);
+		when(oauthRefreshTokenManager.isRefreshTokenActive(refreshTokenId)).thenReturn(true);
+		when(oidcTokenManager.doesOIDCAccessTokenExist("tokenId")).thenReturn(true);
+		claims.setAudience(OAUTH_CLIENT_ID);
+		when(mockOauthClientDao.getSectorIdentifierSecretForClient(OAUTH_CLIENT_ID)).thenReturn(clientSpecificEncodingSecret);
+		when(mockOauthClientDao.isOauthClientVerified(OAUTH_CLIENT_ID)).thenReturn(true);
+		claims.setSubject(openIDConnectManagerImpl.ppid(USER_ID, OAUTH_CLIENT_ID));
+		return claims;
+	}
+
+	@Test
+	public void testValidateAccessTokenWithRunAccessToken() {
+		String token = "run access token";
+		delegatedAccessTokenClaims(token, RUN_REFRESH_TOKEN_ID.toString());
+
+		// method under test
+		assertEquals(new ValidatedAccessToken(USER_ID, null, null, OAUTH_CLIENT_ID, TASK_ID, RUN_ID),
+				openIDConnectManagerImpl.validateAccessToken(token));
+	}
+
 	@Test
 	public void testValidateAccessTokenWithImpersonatingUserIdClaimReturnsImpersonatingUserIdAlongsideTargetUser() {
 
@@ -1598,7 +1626,7 @@ public class OpenIDConnectManagerImplUnitTest {
 		claims.setSubject(openIDConnectManagerImpl.ppid(USER_ID, OAUTH_CLIENT_ID));
 
 		// method under test
-		assertEquals(new ValidatedAccessToken(USER_ID, null, "999"), openIDConnectManagerImpl.validateAccessToken(token));
+		assertEquals(new ValidatedAccessToken(USER_ID, null, "999", null, null, null), openIDConnectManagerImpl.validateAccessToken(token));
 	}
 
 	@Test
@@ -2192,7 +2220,10 @@ public class OpenIDConnectManagerImplUnitTest {
 	private static final String SUBJECT_TOKEN = "subject token";
 	private static final Long TASK_ID = 321L;
 	private static final Long RUN_ID = 789L;
+	private static final Long RUN_REFRESH_TOKEN_ID = 555L;
 	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
+	private static final Map<String, Object> RUN_CLAIMS = Map.of("act", Map.of("sub", OAUTH_CLIENT_ID),
+			"synapse_task_id", TASK_ID.toString(), "synapse_run_id", RUN_ID.toString());
 	// The scopes in name order, after a prefix that keeps the hash apart from an interactive consent's
 	private static final String EXECUTOR_SCOPE_HASH = DigestUtils.sha256Hex("executor:download modify view");
 

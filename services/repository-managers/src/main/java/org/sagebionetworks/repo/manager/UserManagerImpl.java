@@ -11,12 +11,12 @@ import java.util.UUID;
 
 import org.sagebionetworks.repo.manager.principal.NewUserUtils;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.CertifiedUsersDAO;
 import org.sagebionetworks.repo.model.DatastoreException;
 import org.sagebionetworks.repo.model.GroupMembersDAO;
 import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.RealmDao;
-import org.sagebionetworks.repo.model.IdentityProviderThreadLocal;
 import org.sagebionetworks.repo.model.SessionIdThreadLocal;
 import org.sagebionetworks.repo.model.TeamConstants;
 import org.sagebionetworks.repo.model.UnauthorizedException;
@@ -257,13 +257,17 @@ public class UserManagerImpl implements UserManager {
 		ui.setRealmPublicUsersId(Long.valueOf(realmPrincipals.getPublicGroup()));
 		ui.setTwoFactorAuthEnabled(authDAO.isTwoFactorAuthEnabled(principalId));
 		ui.setCertified(certifiedUsersDAO.isCertifiedUser(principalId.toString()));
-		// The identity provider travels with the UserInfo, so that anything making an authorization
-		// decision can see how this caller authenticated. Absent for a principal that this request did
-		// not authenticate, such as one whose UserInfo is built on the caller's behalf, and for work that
-		// does not arise from a request.
+		// What the caller's access token says travels with the UserInfo, so that anything making an
+		// authorization decision can see how this caller authenticated and which client acts for them.
+		// Absent for a principal that this request did not authenticate, such as one whose UserInfo is
+		// built on the caller's behalf, and for work that does not arise from a request.
+		CallersContext tokenContext = CallersContextThreadLocal.get(principalId).orElseGet(CallersContext::new);
 		ui.setContext(new CallersContext()
 				.setSessionId(SessionIdThreadLocal.getThreadsSessionId().orElse("missing"))
-				.setIdentityProvider(IdentityProviderThreadLocal.get(principalId).orElse(null)));
+				.setIdentityProvider(tokenContext.getIdentityProvider())
+				.setActorClientId(tokenContext.getActorClientId())
+				.setTaskId(tokenContext.getTaskId())
+				.setTaskRunId(tokenContext.getTaskRunId()));
 		return ui;
 	}
 

@@ -378,7 +378,23 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 			identityProviderName = IdentityProviderName.valueOf(identityProviderNameString);
 		}
 		String impersonatingUserId = claims.get(OIDCClaimName.impersonating_user_id.name(), String.class);
-		return new ValidatedAccessToken(userId, identityProviderName, StringUtils.isNotEmpty(impersonatingUserId) ? impersonatingUserId : null);
+		// A run's access token names its client and its run in signed claims, so it stays bound when the run is gone
+		return new ValidatedAccessToken(userId, identityProviderName, StringUtils.isNotEmpty(impersonatingUserId) ? impersonatingUserId : null,
+				getClientIdClaim(claims, ClaimsJsonUtil.ACT, Claims.SUBJECT), getLongClaim(claims, ClaimsJsonUtil.SYNAPSE_TASK_ID),
+				getLongClaim(claims, ClaimsJsonUtil.SYNAPSE_RUN_ID));
+	}
+
+	/*
+	 * The client named by the 'act' or 'may_act' claim, or null if the token has none
+	 */
+	private static String getClientIdClaim(Claims claims, String claimName, String clientIdName) {
+		Map<?, ?> claim = claims.get(claimName, Map.class);
+		return claim == null ? null : (String) claim.get(clientIdName);
+	}
+
+	private static Long getLongClaim(Claims claims, String claimName) {
+		String value = claims.get(claimName, String.class);
+		return value == null ? null : Long.valueOf(value);
 	}
 	
 	void addClaimsToMap(final String userId,final String subject,  Map<OIDCClaimName, OIDCClaimsRequestDetails> claims, String oauthEndpoint, Map<OIDCClaimName,Object> result) {

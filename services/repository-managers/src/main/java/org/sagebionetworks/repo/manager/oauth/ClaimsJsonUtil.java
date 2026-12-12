@@ -25,10 +25,11 @@ public class ClaimsJsonUtil {
 	private static final String VALUE = "value";
 	private static final String VALUES = "values";
 	
-	// Claims of the TaskRun subject token. They are not OIDCClaimNames, which are published as claims_supported.
-	// 'may_act' is as per https://www.rfc-editor.org/rfc/rfc8693#section-4.4
+	// Claims of the TaskRun subject and access tokens. They are not OIDCClaimNames, which are published as claims_supported.
+	// 'may_act' and 'act' are as per https://www.rfc-editor.org/rfc/rfc8693#section-4.1 and #section-4.4
 	static final String MAY_ACT = "may_act";
 	static final String MAY_ACT_CLIENT_ID = "client_id";
+	static final String ACT = "act";
 	static final String SYNAPSE_TASK_ID = "synapse_task_id";
 	static final String SYNAPSE_RUN_ID = "synapse_run_id";
 

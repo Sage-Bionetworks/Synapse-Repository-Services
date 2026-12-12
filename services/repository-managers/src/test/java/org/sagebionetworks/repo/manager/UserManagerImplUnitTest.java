@@ -33,9 +33,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.CertifiedUsersDAO;
 import org.sagebionetworks.repo.model.GroupMembersDAO;
-import org.sagebionetworks.repo.model.IdentityProviderThreadLocal;
 import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.SessionIdThreadLocal;
@@ -143,7 +143,7 @@ public class UserManagerImplUnitTest {
 	@AfterEach
 	public void after() {
 		SessionIdThreadLocal.clearThreadsSessionId();
-		IdentityProviderThreadLocal.clear();
+		CallersContextThreadLocal.clear();
 	}
 	
 	@Test
@@ -183,7 +183,7 @@ public class UserManagerImplUnitTest {
 	}
 	
 	@Test
-	public void testGetUserInfoWithCallersIdentityProvider() {
+	public void testGetUserInfoWithCallersTokenContext() {
 		Long principalId = 111L;
 		UserGroup principal = new UserGroup();
 		principal.setId(principalId.toString());
@@ -193,16 +193,19 @@ public class UserManagerImplUnitTest {
 		when(mockGroupMembersDAO.getUsersGroups(principalId.toString())).thenReturn(Collections.emptyList());
 		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
 
-		IdentityProviderThreadLocal.set(principalId, IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE);
+		CallersContextThreadLocal.set(principalId, new CallersContext().setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
+				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L));
 
 		// method under test
 		UserInfo userInfo = userManager.getUserInfo(principalId);
 
+		assertEquals(new CallersContext().setSessionId(sessionId).setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
+				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L), userInfo.getContext());
 		assertEquals(Optional.of(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE), userInfo.getAuthenticatingIdentityProvider());
 	}
 
 	@Test
-	public void testGetUserInfoWithOtherPrincipalsIdentityProvider() {
+	public void testGetUserInfoWithOtherPrincipalsTokenContext() {
 		Long principalId = 111L;
 		UserGroup principal = new UserGroup();
 		principal.setId(principalId.toString());
@@ -213,8 +216,9 @@ public class UserManagerImplUnitTest {
 		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
 
 		// The request authenticated a different principal, so the one whose UserInfo is built gets no
-		// identity provider
-		IdentityProviderThreadLocal.set(999L, IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE);
+		// identity provider or acting client
+		CallersContextThreadLocal.set(999L, new CallersContext().setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
+				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L));
 
 		// method under test
 		UserInfo userInfo = userManager.getUserInfo(principalId);
