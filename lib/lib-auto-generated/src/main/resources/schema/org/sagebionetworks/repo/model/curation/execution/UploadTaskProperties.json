@@ -40,7 +40,7 @@
     },
     "runAsPrincipalId": {
       "type": "integer",
-      "description": "The principal ID of the user the executor acts as. Only that user may save this value, and saving it records their consent for the executor."
+      "description": "The principal ID of the user the executor acts as. Only that user may save this value, with their own credentials rather than an executor's access token, and saving it records their consent for the executor."
     }
   }
 }

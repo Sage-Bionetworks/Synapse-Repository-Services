@@ -26,6 +26,7 @@ import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
@@ -60,6 +61,7 @@ public class TaskExecutorManagerTest {
 	@BeforeEach
 	public void before() {
 		actUser = new UserInfo(false, 101L, AuthorizationConstants.DEFAULT_REALM_ID);
+		actUser.setContext(new CallersContext());
 		intake = new TaskExecutorRegistration()
 				.setExecutorId("intake")
 				.setOauthClientId("555")
@@ -391,6 +393,17 @@ public class TaskExecutorManagerTest {
 
 		verify(mockTaskExecutorDao, never()).delete("intake");
 		verifyNoInteractions(mockOAuthRefreshTokenDao);
+	}
+
+	@Test
+	public void testDeleteWithRunAccessToken() {
+		actUser.setContext(new CallersContext().setActorClientId("789"));
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.delete(actUser, "intake")).getMessage();
+
+		assertEquals("A run's access token cannot change an executor registration.", message);
+		verifyNoInteractions(mockAuthorizationManager, mockTaskExecutorDao, mockOAuthRefreshTokenDao);
 	}
 
 	@Test

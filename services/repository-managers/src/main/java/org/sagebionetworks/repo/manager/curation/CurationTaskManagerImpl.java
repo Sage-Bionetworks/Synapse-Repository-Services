@@ -326,12 +326,16 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
 
     /**
      * The executor acts as the run-as user, so only that user may name themselves; an administrator cannot do it for
-     * them. Saving records the user's consent, so it must come from the user.
+     * them. Saving records the user's consent, so it must come from the user: an executor acting as the user with a
+     * run's access token cannot give consent for another executor, even once the run is gone.
      */
     private void validateRunAs(UserInfo userInfo, Long runAsPrincipalId) {
         ValidateArgument.required(runAsPrincipalId, "runAsPrincipalId");
         if (!runAsPrincipalId.equals(userInfo.getId())) {
             throw new UnauthorizedException("Only the user named by runAsPrincipalId may save this task.");
+        }
+        if (TaskRunManager.isActingForClient(userInfo)) {
+            throw new UnauthorizedException("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.");
         }
     }
 

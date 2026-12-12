@@ -250,7 +250,9 @@ public class CurationTaskController {
 
     /**
      * Register an executor: a verified OAuth client that runs curation tasks. Synapse invokes the executor with a
-     * single-use subject token. Only the Access and Compliance Team or an administrator may register an executor.
+     * single-use subject token, which the executor exchanges at the OAuth token endpoint for an access token bound to
+     * one <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>. Only the Access and
+     * Compliance Team or an administrator may register an executor.
      *
      * @param userId
      * @param registration the executor's registration. Exactly one of endpointUrl and launch is set.
@@ -347,8 +349,8 @@ public class CurationTaskController {
     }
 
     /**
-     * Get a <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> and its task. The
-     * caller needs READ on the task's project.
+     * Get a <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> and its task. An
+     * access token bound to a run may get only that run. Any other caller needs READ on the task's project.
      *
      * @param userId
      * @param taskId the ID of the task

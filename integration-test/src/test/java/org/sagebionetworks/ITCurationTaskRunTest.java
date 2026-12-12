@@ -28,7 +28,9 @@ import org.sagebionetworks.client.AsynchJobType;
 import org.sagebionetworks.client.SynapseAdminClient;
 import org.sagebionetworks.client.SynapseClient;
 import org.sagebionetworks.client.SynapseClientImpl;
+import org.sagebionetworks.client.exceptions.SynapseBadRequestException;
 import org.sagebionetworks.client.exceptions.SynapseException;
+import org.sagebionetworks.client.exceptions.SynapseForbiddenException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
 import org.sagebionetworks.client.exceptions.SynapseUnauthorizedException;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
@@ -41,6 +43,7 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
@@ -48,7 +51,10 @@ import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
+import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
+import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
+import org.sagebionetworks.repo.model.oauth.OIDCTokenResponse;
 import org.sagebionetworks.repo.model.schema.CreateOrganizationRequest;
 import org.sagebionetworks.repo.model.schema.CreateSchemaRequest;
 import org.sagebionetworks.repo.model.schema.CreateSchemaResponse;
@@ -189,6 +195,13 @@ public class ITCurationTaskRunTest {
 		return client;
 	}
 
+	private static OIDCTokenResponse exchange(SynapseClient executor, OAuthClientIdAndSecret secret, String subjectToken)
+			throws SynapseException {
+		executor.removeAuthorizationHeader();
+		executor.setBasicAuthorizationCredentials(secret.getClient_id(), secret.getClient_secret());
+		return executor.getTokenResponseWithTokenExchange(subjectToken);
+	}
+
 	private Claims claimsOf(String token) throws SynapseException {
 		return JSONWebTokenHelper.parseJWT(token, dataManager.getOIDCJsonWebKeySet()).getBody();
 	}
@@ -205,6 +218,7 @@ public class ITCurationTaskRunTest {
 		int port = executorServer.getAddress().getPort();
 
 		OAuthClient intakeClient = createVerifiedClient("intake executor");
+		OAuthClientIdAndSecret intakeSecret = dataManager.createOAuthClientSecret(intakeClient.getClient_id());
 		OAuthClient cirroClient = createVerifiedClient("cirro executor");
 
 		String intakeId = "it-intake-" + UUID.randomUUID();
@@ -307,11 +321,72 @@ public class ITCurationTaskRunTest {
 		executor.setBearerAuthorizationToken(subjectToken);
 		assertThrows(SynapseUnauthorizedException.class, executor::getMyProfile);
 
-		// call under test - get the run and its task, which needs READ on the project
+		// call under test - token exchange, which consumes the subject token
+		OIDCTokenResponse runTokens = exchange(executor, intakeSecret, subjectToken);
+		Claims runClaims = claimsOf(runTokens.getAccess_token());
+		// a run's tokens carry the issuer of the stack's discovery document, which an executor checks
+		String issuer = dataManager.getOIDConnectConfiguration().getIssuer();
+		assertEquals(issuer, subjectClaims.getIssuer());
+		assertEquals(issuer, runClaims.getIssuer());
+		assertEquals(Map.of("sub", intakeClient.getClient_id()), runClaims.get("act"));
+		assertEquals(taskId.toString(), runClaims.get("synapse_task_id", String.class));
+		assertEquals(runId.toString(), runClaims.get("synapse_run_id", String.class));
+		assertEquals("Bearer", runTokens.getToken_type());
+		assertEquals("urn:ietf:params:oauth:token-type:access_token", runTokens.getIssued_token_type());
+		assertNotNull(runTokens.getRefresh_token());
+		String replayMessage = assertThrows(SynapseBadRequestException.class, () -> exchange(executor, intakeSecret, subjectToken)).getMessage();
+		assertEquals("invalid_grant. Invalid subject token.", replayMessage);
+
+		executor.removeAuthorizationHeader();
+		executor.setBearerAuthorizationToken(runTokens.getAccess_token());
+
+		// call under test - get the run's context with the run's access token
+		TaskRunContext context = executor.getTaskRunContext(taskId, runId);
+		assertEquals(uploadTask, context.getTask());
+		assertEquals(runId, context.getRun().getRunId());
+		assertEquals(TaskRunState.RUNNING, context.getRun().getState());
+
+		// call under test - a caller whose token is bound to no run needs READ on the project
 		assertEquals(runId, dataManager.getTaskRunContext(taskId, runId).getRun().getRunId());
 
+		// call under test - refresh; the new access token is bound to the run as well
+		executor.removeAuthorizationHeader();
+		executor.setBasicAuthorizationCredentials(intakeSecret.getClient_id(), intakeSecret.getClient_secret());
+		OIDCTokenResponse refreshedTokens = executor.getTokenResponse(OAuthGrantType.refresh_token, null, null,
+				runTokens.getRefresh_token(), null, null);
+		assertEquals(issuer, claimsOf(refreshedTokens.getAccess_token()).getIssuer());
+		executor.removeAuthorizationHeader();
+		executor.setBearerAuthorizationToken(refreshedTokens.getAccess_token());
+		assertEquals(runId, executor.getTaskRunContext(taskId, runId).getRun().getRunId());
+
+		// the run's access token acts as the run-as user
+		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
+
+		// call under test - once the registration is deleted, a subject token minted before the delete cannot be exchanged
+		contributor.submitToCurationTask(taskId, submission);
+		String subjectTokenBeforeDelete = waitForBody(invocations).getString("subjectToken");
+		adminSynapse.deleteTaskExecutor(intakeId);
+		String deregisteredExchangeMessage = assertThrows(SynapseBadRequestException.class,
+				() -> exchange(executor, intakeSecret, subjectTokenBeforeDelete)).getMessage();
+		assertEquals("invalid_grant. Invalid subject token.", deregisteredExchangeMessage);
+		adminSynapse.createTaskExecutor(updatedIntake);
+
+		// a run's access token stays delegated when its task, and with it the run, is deleted
 		// a resubmitted sidecar is a new version
-		assertEquals(2L, contributor.submitToCurationTask(taskId, submission).getSubmissionVersionNumber());
+		assertEquals(3L, contributor.submitToCurationTask(taskId, submission).getSubmissionVersionNumber());
+		OIDCTokenResponse orphanedTokens = exchange(executor, intakeSecret, waitForBody(invocations).getString("subjectToken"));
+		dataManager.deleteMetadataTask(taskId);
+		executor.removeAuthorizationHeader();
+		executor.setBearerAuthorizationToken(orphanedTokens.getAccess_token());
+		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
+		String orphanedSubmitMessage = assertThrows(SynapseForbiddenException.class,
+				() -> executor.submitToCurationTask(taskId, submission)).getMessage();
+		assertEquals("A run's access token cannot submit to a task.", orphanedSubmitMessage);
+		executor.removeAuthorizationHeader();
+		executor.setBasicAuthorizationCredentials(intakeSecret.getClient_id(), intakeSecret.getClient_secret());
+		String orphanedRefreshMessage = assertThrows(SynapseBadRequestException.class, () -> executor.getTokenResponse(
+				OAuthGrantType.refresh_token, null, null, orphanedTokens.getRefresh_token(), null, null)).getMessage();
+		assertEquals("invalid_grant. The refresh token is bound to no run.", orphanedRefreshMessage);
 
 		dataManager.deleteEntity(project, true);
 		project = null;
@@ -320,5 +395,13 @@ public class ITCurationTaskRunTest {
 		adminSynapse.deleteTaskExecutor(intakeId);
 		adminSynapse.deleteTaskExecutor(cirroId);
 		assertThrows(SynapseNotFoundException.class, () -> dataManager.getTaskExecutor(intakeId));
+
+		// a deregistered client's refresh tokens are gone, with the access tokens they issued
+		String deregisteredRefreshMessage = assertThrows(SynapseBadRequestException.class, () -> executor.getTokenResponse(
+				OAuthGrantType.refresh_token, null, null, orphanedTokens.getRefresh_token(), null, null)).getMessage();
+		assertEquals("The token does not match an existing token.", deregisteredRefreshMessage);
+		executor.removeAuthorizationHeader();
+		executor.setBearerAuthorizationToken(orphanedTokens.getAccess_token());
+		assertThrows(SynapseUnauthorizedException.class, () -> executor.getMyProfile());
 	}
 }

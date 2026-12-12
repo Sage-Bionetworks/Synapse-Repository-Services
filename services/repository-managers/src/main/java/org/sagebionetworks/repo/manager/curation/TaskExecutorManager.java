@@ -118,6 +118,10 @@ public class TaskExecutorManager {
 
 	private void checkACTOrAdmin(UserInfo user) {
 		ValidateArgument.required(user, "user");
+		// The registry decides which clients may act for users, which a run's access token must not change
+		if (TaskRunManager.isActingForClient(user)) {
+			throw new UnauthorizedException("A run's access token cannot change an executor registration.");
+		}
 		if (!authorizationManager.isACTTeamMemberOrAdmin(user)) {
 			throw new UnauthorizedException("Only the Access and Compliance Team or an administrator may change an executor registration.");
 		}

@@ -56,6 +56,7 @@ import org.sagebionetworks.repo.model.EntityId;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
@@ -149,6 +150,7 @@ public class TaskRunManagerTest {
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
 		contributor = new UserInfo(false, CONTRIBUTOR_ID, AuthorizationConstants.DEFAULT_REALM_ID, Set.of(CONTRIBUTOR_ID, ASSIGNEE_TEAM_ID));
+		contributor.setContext(new CallersContext());
 		uploadTask = new CurationTask()
 				.setTaskId(TASK_ID)
 				.setProjectId("syn123")
@@ -178,6 +180,16 @@ public class TaskRunManagerTest {
 		// The largest sidecar accepted
 		sidecar = new S3FileHandle().setId("fh-1").setFileName("batch-1.sidecar.json").setCreatedBy(CONTRIBUTOR_ID.toString())
 				.setContentSize((long) TaskRunManager.MAX_SIDECAR_BYTES);
+	}
+
+	/**
+	 * The run-as user, authenticated by an access token of the intake executor whose run claims name the given task and
+	 * run, or none.
+	 */
+	private UserInfo runToken(Long taskId, Long taskRunId) {
+		UserInfo user = new UserInfo(false, RUN_AS_ID, AuthorizationConstants.DEFAULT_REALM_ID);
+		user.setContext(new CallersContext().setActorClientId("555").setTaskId(taskId).setTaskRunId(taskRunId));
+		return user;
 	}
 
 	private TaskRun pendingRun() {
@@ -276,12 +288,24 @@ public class TaskRunManagerTest {
 	@Test
 	public void testSubmitWithNotAssignee() {
 		UserInfo stranger = new UserInfo(false, 999L, AuthorizationConstants.DEFAULT_REALM_ID, Set.of(999L));
+		stranger.setContext(new CallersContext());
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.submit(stranger, TASK_ID, submission()));
 
 		verifyNoInteractions(mockFileHandleManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+	}
+
+	@Test
+	public void testSubmitWithRunAccessToken() {
+		UserInfo assignee = runToken(TASK_ID, RUN_ID);
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.submit(assignee, TASK_ID, submission())).getMessage();
+
+		assertEquals("A run's access token cannot submit to a task.", message);
+		verifyNoInteractions(mockCurationTaskDao, mockFileHandleManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
 	@Test
@@ -515,6 +539,19 @@ public class TaskRunManagerTest {
 		manager.invokeDueRuns();
 
 		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithAcceptedAfterTokenExchangeStartedRun() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		stubResponse(202);
+		stubTransactionToRunCallback();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao, never()).update(any());
 	}
 
 	@ParameterizedTest
@@ -768,6 +805,47 @@ public class TaskRunManagerTest {
 		Date next = TaskRunManager.getNextAttemptOn(createdOn, now);
 
 		assertEquals(new Date(now.getTime() + expectedDelayMs), next);
+	}
+
+	@Test
+	public void testGetRunContextWithRunAccessToken() {
+		TaskRun run = runInState(TaskRunState.RUNNING);
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(run));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+
+		// call under test
+		TaskRunContext context = manager.getRunContext(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID);
+
+		assertEquals(new TaskRunContext().setRun(runInState(TaskRunState.RUNNING)).setTask(uploadTask), context);
+		verifyNoInteractions(mockCurationTaskManager);
+	}
+
+	@Test
+	public void testGetRunContextWithTokenBoundToAnotherRun() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.getRunContext(runToken(TASK_ID, RUN_ID + 1), TASK_ID, RUN_ID))
+				.getMessage();
+
+		assertEquals("The access token is not bound to this run.", message);
+		verifyNoInteractions(mockTaskRunDao, mockCurationTaskDao, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testGetRunContextWithActorAndNoRunClaims() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.getRunContext(runToken(null, null), TASK_ID, RUN_ID))
+				.getMessage();
+
+		assertEquals("The access token is not bound to this run.", message);
+		verifyNoInteractions(mockTaskRunDao, mockCurationTaskDao, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testGetRunContextWithRunAccessTokenAndAnotherTask() {
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.getRunContext(runToken(TASK_ID, RUN_ID), TASK_ID + 1, RUN_ID));
+
+		verifyNoInteractions(mockTaskRunDao, mockCurationTaskDao, mockCurationTaskManager);
 	}
 
 	@Test

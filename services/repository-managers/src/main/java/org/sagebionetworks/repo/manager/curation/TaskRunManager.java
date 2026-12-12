@@ -125,13 +125,18 @@ public class TaskRunManager {
 	 * FileEntity in the task's submissions folder, and a PENDING run of the task's executor is created. A submission
 	 * that fails any check creates no run.
 	 *
-	 * @throws UnauthorizedException    if the caller is not the task's assignee or did not upload the sidecar
+	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, or calls
+	 *                                  with a run's access token
 	 * @throws IllegalArgumentException if the attestation is not accepted, the sidecar is over 1 MiB or is not a JSON
 	 *                                  object that matches the task's sidecar schema and has a string batchId
 	 */
 	public TaskRun submit(UserInfo user, Long taskId, TaskSubmissionRequest request) {
 		ValidateArgument.required(user, "user");
 		ValidateArgument.required(taskId, "taskId");
+		// A submission starts a run, which a run's access token must not do
+		if (isActingForClient(user)) {
+			throw new UnauthorizedException("A run's access token cannot submit to a task.");
+		}
 		ValidateArgument.required(request, "request");
 		ValidateArgument.required(request.getSidecarFileHandleId(), "sidecarFileHandleId");
 		TaskSubmissionAttestation attestation = request.getAttestation();
@@ -187,12 +192,17 @@ public class TaskRunManager {
 	}
 
 	/**
-	 * Get a run and its task. The caller needs READ on the task's project.
+	 * Get a run and its task. A caller with a run's access token may get only that run; any other caller needs READ on
+	 * the task's project.
 	 */
 	public TaskRunContext getRunContext(UserInfo user, Long taskId, Long runId) {
 		ValidateArgument.required(user, "user");
 		ValidateArgument.required(taskId, "taskId");
 		ValidateArgument.required(runId, "runId");
+		if (isActingForClient(user)) {
+			checkBoundTo(user, taskId, runId);
+			return new TaskRunContext().setRun(getRun(runId)).setTask(getTask(taskId));
+		}
 		CurationTask task = curationTaskManager.getCurationTask(user, taskId);
 		TaskRun run = getRun(runId);
 		if (!taskId.equals(run.getTaskId())) {
@@ -308,7 +318,7 @@ public class TaskRunManager {
 	}
 
 	/**
-	 * A run leaves PENDING only if no one else moved it.
+	 * The executor's token exchange can start a run at any time, so a run leaves PENDING only if no one else moved it.
 	 */
 	private void setStateIfPending(Long runId, TaskRunState state, String message) {
 		readCommitedTransactionTemplate.execute(status -> taskRunDao.getForUpdate(runId)
@@ -353,6 +363,22 @@ public class TaskRunManager {
 		// A null label defaults to the new version's number, where the current label would collide
 		entityManager.updateEntity(user, existing.setDataFileHandleId(sidecar.getId()).setVersionLabel(null), true, null);
 		return entityManager.getEntity(user, entityId, FileEntity.class);
+	}
+
+	/**
+	 * A run's access token names the executor's client in its 'act' claim, and stays delegated after its run is gone.
+	 */
+	static boolean isActingForClient(UserInfo user) {
+		return user.getContext().getActorClientId() != null;
+	}
+
+	/**
+	 * A run's access token names its task and run in signed claims; one without them may act on no run.
+	 */
+	private static void checkBoundTo(UserInfo user, Long taskId, Long runId) {
+		if (!taskId.equals(user.getContext().getTaskId()) || !runId.equals(user.getContext().getTaskRunId())) {
+			throw new UnauthorizedException("The access token is not bound to this run.");
+		}
 	}
 
 	private TaskRun getRun(Long runId) {

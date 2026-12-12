@@ -48,6 +48,7 @@ import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserGroupDAO;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.CurationTaskProperties;
 import org.sagebionetworks.repo.model.curation.DueDateFilter;
@@ -117,6 +118,7 @@ public class CurationTaskManagerImplUnitTest {
     @BeforeEach
     public void setup() {
         userInfo = new UserInfo(false, userId, AuthorizationConstants.DEFAULT_REALM_ID);
+        userInfo.setContext(new CallersContext());
     }
 
     @ParameterizedTest
@@ -1211,6 +1213,20 @@ public class CurationTaskManagerImplUnitTest {
         String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
 
         assertEquals("The submissionsFolderId must be a Folder.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndRunAccessToken() {
+        CurationTask toCreate = createUploadTask();
+        userInfo.setContext(new CallersContext().setActorClientId("555").setTaskId(inputTaskId).setTaskRunId(444L));
+
+        // call under test
+        String message = assertThrows(UnauthorizedException.class,
+                () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.", message);
         verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
         verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
     }
