@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,7 +13,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
+import org.json.JSONObject;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,11 +30,13 @@ import org.sagebionetworks.client.SynapseClient;
 import org.sagebionetworks.client.SynapseClientImpl;
 import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
+import org.sagebionetworks.client.exceptions.SynapseUnauthorizedException;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AccessControlList;
 import org.sagebionetworks.repo.model.Folder;
 import org.sagebionetworks.repo.model.Project;
 import org.sagebionetworks.repo.model.ResourceAccess;
+import org.sagebionetworks.repo.model.auth.JSONWebTokenHelper;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -48,8 +55,14 @@ import org.sagebionetworks.repo.model.schema.CreateSchemaResponse;
 import org.sagebionetworks.repo.model.schema.JsonSchema;
 import org.sagebionetworks.repo.model.schema.Type;
 
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+
+import io.jsonwebtoken.Claims;
+
 /**
- * Submits a contributor's batch to an Upload Task, which creates a run of the task's executor.
+ * Plays the intake executor of a curation task end to end: the executor that a contributor's submission to an Upload
+ * Task invokes.
  */
 @ExtendWith(ITTestExtension.class)
 public class ITCurationTaskRunTest {
@@ -66,6 +79,8 @@ public class ITCurationTaskRunTest {
 	private final SynapseAdminClient adminSynapse;
 	private final SynapseClient dataManager;
 
+	private HttpServer executorServer;
+	private BlockingQueue<String> invocations;
 	private Project project;
 	private final List<String> executorsToDelete = new ArrayList<>();
 	private final List<String> clientsToDelete = new ArrayList<>();
@@ -96,11 +111,16 @@ public class ITCurationTaskRunTest {
 
 	@BeforeEach
 	public void before() throws Exception {
+		invocations = new LinkedBlockingQueue<>();
+		executorServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		executorServer.createContext("/invoke", recordAndAccept(invocations));
+		executorServer.start();
 		deleteSchemaAndOrganization();
 	}
 
 	@AfterEach
 	public void after() throws Exception {
+		executorServer.stop(0);
 		if (project != null) {
 			try {
 				dataManager.deleteEntity(project, true);
@@ -132,6 +152,17 @@ public class ITCurationTaskRunTest {
 		deleteSchemaAndOrganization();
 	}
 
+	/**
+	 * An executor endpoint that records each request body and accepts the invocation.
+	 */
+	private static HttpHandler recordAndAccept(BlockingQueue<String> bodies) {
+		return exchange -> {
+			bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			exchange.sendResponseHeaders(202, -1);
+			exchange.close();
+		};
+	}
+
 	private void deleteSchemaAndOrganization() throws SynapseException {
 		try {
 			adminSynapse.deleteSchema(ORGANIZATION_NAME, SCHEMA_NAME);
@@ -152,9 +183,26 @@ public class ITCurationTaskRunTest {
 		return adminSynapse.updateOAuthClientVerifiedStatus(client.getClient_id(), client.getEtag(), true);
 	}
 
+	private static SynapseClient newClient() {
+		SynapseClient client = new SynapseClientImpl();
+		SynapseClientHelper.setEndpoints(client);
+		return client;
+	}
+
+	private Claims claimsOf(String token) throws SynapseException {
+		return JSONWebTokenHelper.parseJWT(token, dataManager.getOIDCJsonWebKeySet()).getBody();
+	}
+
+	private JSONObject waitForBody(BlockingQueue<String> bodies) throws InterruptedException {
+		String body = bodies.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS);
+		assertNotNull(body, "The executor was not invoked within " + MAX_WAIT_MS + " ms");
+		return new JSONObject(body);
+	}
+
 	@Test
 	public void testSubmitWithIntakeAndCirroExecutors() throws Exception {
 		Long dataManagerId = Long.valueOf(dataManager.getMyProfile().getOwnerId());
+		int port = executorServer.getAddress().getPort();
 
 		OAuthClient intakeClient = createVerifiedClient("intake executor");
 		OAuthClient cirroClient = createVerifiedClient("cirro executor");
@@ -168,7 +216,7 @@ public class ITCurationTaskRunTest {
 		TaskExecutorRegistration intake = adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
 				.setExecutorId(intakeId)
 				.setOauthClientId(intakeClient.getClient_id())
-				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/invoke")
+				.setEndpointUrl("http://localhost:" + port + "/invoke")
 				.setScopes(EXECUTOR_SCOPES)
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch"));
@@ -242,6 +290,22 @@ public class ITCurationTaskRunTest {
 		assertEquals("intake-attestation-v1", submitted.getAttestationTextVersion());
 		assertEquals(1L, submitted.getSubmissionVersionNumber());
 		assertEquals("batch-1.sidecar.json", dataManager.getEntityById(submitted.getSubmissionEntityId()).getName());
+
+		JSONObject invocation = waitForBody(invocations);
+		String subjectToken = invocation.getString("subjectToken");
+		assertEquals(Set.of("taskId", "runId", "subjectToken"), invocation.keySet());
+		assertEquals(taskId, invocation.getLong("taskId"));
+		assertEquals(runId, invocation.getLong("runId"));
+		Claims subjectClaims = claimsOf(subjectToken);
+		assertEquals(intakeClient.getClient_id(), subjectClaims.getAudience());
+		assertEquals("TASK_RUN_SUBJECT_TOKEN", subjectClaims.get("token_type", String.class));
+		assertEquals(Map.of("client_id", intakeClient.getClient_id()), subjectClaims.get("may_act"));
+		assertEquals(taskId.toString(), subjectClaims.get("synapse_task_id", String.class));
+		assertEquals(runId.toString(), subjectClaims.get("synapse_run_id", String.class));
+
+		SynapseClient executor = newClient();
+		executor.setBearerAuthorizationToken(subjectToken);
+		assertThrows(SynapseUnauthorizedException.class, executor::getMyProfile);
 
 		// call under test - get the run and its task, which needs READ on the project
 		assertEquals(runId, dataManager.getTaskRunContext(taskId, runId).getRun().getRunId());

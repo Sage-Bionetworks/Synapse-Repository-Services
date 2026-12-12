@@ -5,6 +5,7 @@ import java.util.EnumSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.UnauthorizedException;
@@ -37,13 +38,16 @@ public class TaskExecutorManager {
 	private final OAuthClientDao oauthClientDao;
 	private final OAuthRefreshTokenDao oauthRefreshTokenDao;
 	private final AuthorizationManager authorizationManager;
+	private final StackConfiguration stackConfiguration;
 
 	public TaskExecutorManager(TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao,
-			OAuthRefreshTokenDao oauthRefreshTokenDao, AuthorizationManager authorizationManager) {
+			OAuthRefreshTokenDao oauthRefreshTokenDao, AuthorizationManager authorizationManager,
+			StackConfiguration stackConfiguration) {
 		this.taskExecutorDao = taskExecutorDao;
 		this.oauthClientDao = oauthClientDao;
 		this.oauthRefreshTokenDao = oauthRefreshTokenDao;
 		this.authorizationManager = authorizationManager;
+		this.stackConfiguration = stackConfiguration;
 	}
 
 	/**
@@ -130,6 +134,11 @@ public class TaskExecutorManager {
 	private void validateEndpoint(String url) {
 		URI uri = URI.create(url);
 		boolean noQueryOrFragment = uri.getQuery() == null && uri.getFragment() == null;
+		// ponytail: http://localhost:<port> lets ITs receive invocations; develop stacks only, never staging or prod.
+		if ("http".equals(uri.getScheme()) && "localhost".equals(uri.getHost()) && uri.getPort() != -1 && noQueryOrFragment
+				&& stackConfiguration.isDevelopStack()) {
+			return;
+		}
 		ValidateArgument.requirement("https".equals(uri.getScheme()) && uri.getPort() == -1 && noQueryOrFragment
 				&& uri.getHost() != null && EXECUTOR_HOST.matcher(uri.getHost()).matches(),
 				"The executor URL must be an https URL, with no port, query or fragment, of an API Gateway (*.execute-api.<region>.amazonaws.com) or Lambda function URL (*.lambda-url.<region>.on.aws) host.");

@@ -21,6 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.UnauthorizedException;
@@ -46,6 +47,8 @@ public class TaskExecutorManagerTest {
 	private OAuthRefreshTokenDao mockOAuthRefreshTokenDao;
 	@Mock
 	private AuthorizationManager mockAuthorizationManager;
+	@Mock
+	private StackConfiguration mockStackConfiguration;
 
 	@InjectMocks
 	private TaskExecutorManager manager;
@@ -96,6 +99,7 @@ public class TaskExecutorManagerTest {
 		TaskExecutorRegistration result = manager.create(actUser, intake);
 
 		assertEquals(created, result);
+		verifyNoInteractions(mockStackConfiguration);
 	}
 
 	@Test
@@ -129,6 +133,31 @@ public class TaskExecutorManagerTest {
 		// call under test
 		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, cirro));
 
+		verifyNoInteractions(mockTaskExecutorDao, mockStackConfiguration);
+	}
+
+		@Test
+	public void testCreateWithLocalhostOnDevelopStack() {
+		intake.setEndpointUrl("http://localhost:8123/invoke");
+		stubACTAndVerifiedClient("555");
+		when(mockStackConfiguration.isDevelopStack()).thenReturn(true);
+		when(mockTaskExecutorDao.create(101L, intake)).thenReturn(created);
+
+		// call under test
+		TaskExecutorRegistration result = manager.create(actUser, intake);
+
+		assertEquals(created, result);
+	}
+
+	@Test
+	public void testCreateWithLocalhostOnOtherStack() {
+		intake.setEndpointUrl("http://localhost:8123/invoke");
+		stubACTAndVerifiedClient("555");
+		when(mockStackConfiguration.isDevelopStack()).thenReturn(false);
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
+
 		verifyNoInteractions(mockTaskExecutorDao);
 	}
 
@@ -151,7 +180,7 @@ public class TaskExecutorManagerTest {
 		// call under test
 		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
 
-		verifyNoInteractions(mockTaskExecutorDao);
+		verifyNoInteractions(mockTaskExecutorDao, mockStackConfiguration);
 	}
 
 	@Test
