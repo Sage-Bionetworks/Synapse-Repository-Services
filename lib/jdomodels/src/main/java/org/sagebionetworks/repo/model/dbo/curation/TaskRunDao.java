@@ -27,6 +27,11 @@ public interface TaskRunDao {
 	Optional<TaskRun> getForUpdate(Long runId);
 
 	/**
+	 * @return a page of the task's runs, newest first
+	 */
+	List<TaskRun> list(Long taskId, long limit, long offset);
+
+	/**
 	 * Writes the run's state, resultFileHandleId and every other field but runId, taskId and createdOn, and sets
 	 * modifiedOn.
 	 */

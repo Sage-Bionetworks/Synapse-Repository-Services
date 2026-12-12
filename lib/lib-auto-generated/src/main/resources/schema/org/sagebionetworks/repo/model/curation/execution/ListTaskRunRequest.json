@@ -1,0 +1,9 @@
+{
+  "description": "Request for a single page of a curation task's runs, newest first.",
+  "properties": {
+    "nextPageToken": {
+      "type": "string",
+      "description": "Optional. Forward the 'nextPageToken' of the previous response to get the next page. Omit it to get the first page."
+    }
+  }
+}

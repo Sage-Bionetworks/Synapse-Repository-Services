@@ -403,6 +403,35 @@ class TaskRunDaoAutowireTest {
 	}
 
 	@Test
+	void testListWithRunsOfSeveralTasks() {
+		Long taskThree = createTask("batch-three");
+		TaskRun oneFirst = dao.create(newRun(taskOne));
+		dao.create(newRun(taskTwo));
+		TaskRun oneSecond = dao.create(newRun(taskOne));
+		dao.create(newRun(taskThree));
+		TaskRun oneThird = dao.create(newRun(taskOne));
+		TaskRun oneFourth = dao.create(newRun(taskOne));
+		dao.create(newRun(taskTwo));
+
+		// call under test
+		List<TaskRun> firstPage = dao.list(taskOne, 2, 0);
+		List<TaskRun> secondPage = dao.list(taskOne, 2, 2);
+		List<TaskRun> pastTheEnd = dao.list(taskOne, 2, 4);
+
+		assertEquals(List.of(oneFourth, oneThird), firstPage);
+		assertEquals(List.of(oneSecond, oneFirst), secondPage);
+		assertEquals(List.of(), pastTheEnd);
+	}
+
+	@Test
+	void testListWithTaskWithoutRuns() {
+		dao.create(newRun(taskTwo));
+
+		// call under test
+		assertEquals(List.of(), dao.list(taskOne, 10, 0));
+	}
+
+	@Test
 	void testDeleteCurationTaskWithRun() {
 		Long runId = dao.create(newRun(taskOne)).getRunId();
 		TaskRun other = dao.create(newRun(taskTwo));

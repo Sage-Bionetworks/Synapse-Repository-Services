@@ -1,0 +1,16 @@
+{
+  "description": "A single page of a curation task's runs, newest first.",
+  "properties": {
+    "page": {
+      "type": "array",
+      "items": {
+        "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRun"
+      },
+      "description": "Required. The runs on this page, newest first."
+    },
+    "nextPageToken": {
+      "type": "string",
+      "description": "Optional. Forward this token to get the next page. Absent on the last page."
+    }
+  }
+}

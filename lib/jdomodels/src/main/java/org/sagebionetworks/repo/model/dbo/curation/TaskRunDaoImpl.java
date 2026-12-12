@@ -5,6 +5,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.sagebionetworks.ids.IdGenerator;
 import org.sagebionetworks.ids.IdType;
@@ -56,6 +57,13 @@ public class TaskRunDaoImpl implements TaskRunDao {
 	public Optional<TaskRun> getForUpdate(Long runId) {
 		return jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN WHERE ID = ? FOR UPDATE", ROW_MAPPER, runId).stream().findFirst()
 				.map(TaskRunDaoImpl::toDto);
+	}
+
+	@Override
+	public List<TaskRun> list(Long taskId, long limit, long offset) {
+		// Run IDs are issued in creation order, so the TASK_ID index serves both the filter and the order
+		return jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN WHERE TASK_ID = ? ORDER BY ID DESC LIMIT ? OFFSET ?", ROW_MAPPER, taskId, limit, offset).stream()
+				.map(TaskRunDaoImpl::toDto).collect(Collectors.toList());
 	}
 
 	@Override

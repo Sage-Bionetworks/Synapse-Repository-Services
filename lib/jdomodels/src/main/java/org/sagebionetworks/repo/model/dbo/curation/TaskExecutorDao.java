@@ -1,5 +1,6 @@
 package org.sagebionetworks.repo.model.dbo.curation;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -12,6 +13,11 @@ public interface TaskExecutorDao {
 	TaskExecutorRegistration create(Long createdBy, TaskExecutorRegistration registration);
 
 	Optional<TaskExecutorRegistration> get(String executorId);
+
+	/**
+	 * @return a page of every registration, ordered by executorId
+	 */
+	List<TaskExecutorRegistration> list(long limit, long offset);
 
 	/**
 	 * @return true if the OAuth client is registered as an executor

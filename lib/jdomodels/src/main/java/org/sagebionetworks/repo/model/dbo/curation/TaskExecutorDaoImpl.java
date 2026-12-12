@@ -1,8 +1,10 @@
 package org.sagebionetworks.repo.model.dbo.curation;
 
 import java.util.Date;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.internal.TaskExecutorContent;
@@ -51,6 +53,12 @@ public class TaskExecutorDaoImpl implements TaskExecutorDao {
 	public Optional<TaskExecutorRegistration> get(String executorId) {
 		return jdbcTemplate.query("SELECT * FROM TASK_EXECUTOR WHERE EXECUTOR_ID = ?", ROW_MAPPER, executorId).stream().findFirst()
 				.map(TaskExecutorDaoImpl::toDto);
+	}
+
+	@Override
+	public List<TaskExecutorRegistration> list(long limit, long offset) {
+		return jdbcTemplate.query("SELECT * FROM TASK_EXECUTOR ORDER BY EXECUTOR_ID LIMIT ? OFFSET ?", ROW_MAPPER, limit, offset).stream()
+				.map(TaskExecutorDaoImpl::toDto).collect(Collectors.toList());
 	}
 
 	@Override

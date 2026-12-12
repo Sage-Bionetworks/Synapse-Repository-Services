@@ -159,6 +159,25 @@ class TaskExecutorDaoAutowireTest {
 	}
 
 	@Test
+	void testListWithPageBoundary() {
+		// A shared random prefix keeps these registrations next to each other among any others in the table
+		String prefix = "executor-" + UUID.randomUUID();
+		TaskExecutorRegistration second = dao.create(userId, newRegistration(clientOne).setExecutorId(prefix + "-b"));
+		TaskExecutorRegistration third = dao.create(userId, newRegistration(clientTwo).setExecutorId(prefix + "-c")
+				.setDescription("Runs a pipeline on Cirro"));
+		TaskExecutorRegistration first = dao.create(userId, newRegistration(createClient()).setExecutorId(prefix + "-a")
+				.setScopes(List.of(OAuthScope.view)));
+		long offset = dao.list(1000, 0).indexOf(first);
+
+		// call under test
+		List<TaskExecutorRegistration> firstPage = dao.list(2, offset);
+		List<TaskExecutorRegistration> secondPage = dao.list(2, offset + 2);
+
+		assertEquals(List.of(first, second), firstPage);
+		assertEquals(third, secondPage.get(0));
+	}
+
+	@Test
 	void testIsExecutorClientWithRegisteredAndUnregisteredClients() {
 		dao.create(userId, newRegistration(clientOne));
 
