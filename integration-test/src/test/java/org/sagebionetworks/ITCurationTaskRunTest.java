@@ -41,6 +41,8 @@ import org.sagebionetworks.repo.model.ResourceAccess;
 import org.sagebionetworks.repo.model.auth.JSONWebTokenHelper;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
+import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
@@ -52,7 +54,6 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
-import org.sagebionetworks.repo.model.curation.metadata.RecordBasedMetadataTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
@@ -70,8 +71,8 @@ import com.sun.net.httpserver.HttpServer;
 import io.jsonwebtoken.Claims;
 
 /**
- * Plays the intake executor of a curation task end to end: the executor that a contributor's submission to an Upload
- * Task invokes.
+ * Plays both executors of a curation task end to end: the intake executor that a contributor's submission to an Upload
+ * Task invokes, and the Cirro executor of the task that its completion creates.
  */
 @ExtendWith(ITTestExtension.class)
 public class ITCurationTaskRunTest {
@@ -90,6 +91,7 @@ public class ITCurationTaskRunTest {
 
 	private HttpServer executorServer;
 	private BlockingQueue<String> invocations;
+	private BlockingQueue<String> launches;
 	private Project project;
 	private final List<String> executorsToDelete = new ArrayList<>();
 	private final List<String> clientsToDelete = new ArrayList<>();
@@ -121,8 +123,10 @@ public class ITCurationTaskRunTest {
 	@BeforeEach
 	public void before() throws Exception {
 		invocations = new LinkedBlockingQueue<>();
+		launches = new LinkedBlockingQueue<>();
 		executorServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
 		executorServer.createContext("/invoke", recordAndAccept(invocations));
+		executorServer.createContext("/launch", recordAndAccept(launches));
 		executorServer.start();
 		deleteSchemaAndOrganization();
 	}
@@ -223,6 +227,7 @@ public class ITCurationTaskRunTest {
 		OAuthClient intakeClient = createVerifiedClient("intake executor");
 		OAuthClientIdAndSecret intakeSecret = dataManager.createOAuthClientSecret(intakeClient.getClient_id());
 		OAuthClient cirroClient = createVerifiedClient("cirro executor");
+		OAuthClientIdAndSecret cirroSecret = dataManager.createOAuthClientSecret(cirroClient.getClient_id());
 
 		String intakeId = "it-intake-" + UUID.randomUUID();
 		String cirroId = "it-cirro-" + UUID.randomUUID();
@@ -240,9 +245,9 @@ public class ITCurationTaskRunTest {
 		TaskExecutorRegistration cirro = adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
 				.setExecutorId(cirroId)
 				.setOauthClientId(cirroClient.getClient_id())
-				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch").setPipelineId("qc-pipeline"))
+				.setLaunch(new CirroLaunch().setLaunchUrl("http://localhost:" + port + "/launch").setPipelineId("qc-pipeline"))
 				.setScopes(EXECUTOR_SCOPES)
-				.setSupportedTaskProperties(List.of(RecordBasedMetadataTaskProperties.class.getName())));
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName())));
 		assertEquals(adminSynapse.getMyProfile().getOwnerId(), intake.getCreatedBy());
 
 		// call under test - any authenticated user reads a registration
@@ -283,7 +288,8 @@ public class ITCurationTaskRunTest {
 						.setReportFolderId(reports.getId())
 						.setSidecarSchemaId(SIDECAR_SCHEMA_ID)
 						.setExecutorId(intakeId)
-						.setRunAsPrincipalId(dataManagerId)));
+						.setRunAsPrincipalId(dataManagerId)
+						.setNextTaskTemplate(new NextTaskTemplate().setDataType("qc:${sourceId}:${batchId}").setExecutorId(cirroId))));
 		Long taskId = uploadTask.getTaskId();
 
 		byte[] sidecarBytes = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}".getBytes(StandardCharsets.UTF_8);
@@ -370,6 +376,14 @@ public class ITCurationTaskRunTest {
 		// the run's access token acts as the run-as user
 		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
 
+		// a run's access token cannot record the run-as user's consent
+		CurationTask manualTask = new CurationTask()
+				.setProjectId(project.getId())
+				.setDataType("manual:qc")
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(cirroId).setRunAsPrincipalId(dataManagerId));
+		String saveMessage = assertThrows(SynapseForbiddenException.class, () -> executor.createCurationTask(manualTask)).getMessage();
+		assertEquals("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.", saveMessage);
+
 		// call under test - complete
 		TaskRun completed = executor.completeTaskRun(taskId, runId, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
 		assertEquals(TaskRunState.COMPLETED, completed.getState());
@@ -393,6 +407,37 @@ public class ITCurationTaskRunTest {
 		assertEquals("invalid_grant. Invalid subject token.", deregisteredExchangeMessage);
 		adminSynapse.createTaskExecutor(updatedIntake);
 
+		JSONObject launch = waitForBody(launches);
+		// a launch passes through Cirro, so the task and run are only in the subject token's claims
+		assertEquals(Set.of("subjectToken", "input"), launch.keySet());
+		assertEquals("synapse-run://samplesheet.csv", launch.getString("input"));
+		Claims qcSubjectClaims = claimsOf(launch.getString("subjectToken"));
+		Long qcTaskId = Long.valueOf(qcSubjectClaims.get("synapse_task_id", String.class));
+		Long qcRunId = Long.valueOf(qcSubjectClaims.get("synapse_run_id", String.class));
+		CurationTask qcTask = dataManager.getMetadataTask(qcTaskId);
+		assertEquals("qc:source-1:batch-1", qcTask.getDataType());
+		assertEquals(project.getId(), qcTask.getProjectId());
+		ExternalExecutionTaskProperties expectedQcProperties = new ExternalExecutionTaskProperties()
+				.setExecutorId(cirroId)
+				.setRunAsPrincipalId(dataManagerId)
+				.setInputTaskId(taskId)
+				.setInputRunId(runId);
+		assertEquals(expectedQcProperties, qcTask.getTaskProperties());
+
+		SynapseClient cirroExecutor = newClient();
+		OIDCTokenResponse qcRunTokens = exchange(cirroExecutor, cirroSecret, launch.getString("subjectToken"));
+		cirroExecutor.removeAuthorizationHeader();
+		cirroExecutor.setBearerAuthorizationToken(qcRunTokens.getAccess_token());
+
+		TaskRunContext qcContext = cirroExecutor.getTaskRunContext(qcTaskId, qcRunId);
+		assertEquals(TaskRunTrigger.ON_COMPLETED, qcContext.getRun().getTrigger());
+		assertEquals(expectedQcProperties, qcContext.getTask().getTaskProperties());
+
+		TaskRun qcCompleted = cirroExecutor.completeTaskRun(qcTaskId, qcRunId,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED_WITH_FINDINGS));
+		assertEquals(TaskRunState.COMPLETED, qcCompleted.getState());
+		assertEquals(TaskRunOutcome.SUCCEEDED_WITH_FINDINGS, qcCompleted.getOutcome());
+
 		// a run's access token stays delegated when its task, and with it the run, is deleted
 		// a resubmitted sidecar is a new version
 		assertEquals(3L, contributor.submitToCurationTask(taskId, submission).getSubmissionVersionNumber());
@@ -401,9 +446,17 @@ public class ITCurationTaskRunTest {
 		executor.removeAuthorizationHeader();
 		executor.setBearerAuthorizationToken(orphanedTokens.getAccess_token());
 		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
+		CurationTask afterDelete = new CurationTask()
+				.setProjectId(project.getId())
+				.setDataType("manual:after-delete")
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(cirroId).setRunAsPrincipalId(dataManagerId));
+		String orphanedSaveMessage = assertThrows(SynapseForbiddenException.class, () -> executor.createCurationTask(afterDelete)).getMessage();
+		assertEquals("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.", orphanedSaveMessage);
 		String orphanedSubmitMessage = assertThrows(SynapseForbiddenException.class,
 				() -> executor.submitToCurationTask(taskId, submission)).getMessage();
 		assertEquals("A run's access token cannot submit to a task.", orphanedSubmitMessage);
+		String otherRunMessage = assertThrows(SynapseForbiddenException.class, () -> executor.getTaskRunContext(qcTaskId, qcRunId)).getMessage();
+		assertEquals("The access token is not bound to this run.", otherRunMessage);
 		executor.removeAuthorizationHeader();
 		executor.setBasicAuthorizationCredentials(intakeSecret.getClient_id(), intakeSecret.getClient_secret());
 		String orphanedRefreshMessage = assertThrows(SynapseBadRequestException.class, () -> executor.getTokenResponse(
