@@ -17,6 +17,10 @@ services:
     environment:
       # Node's and pnpm's caches, kept between builds
       HOME: /home/web
+      # pnpm's store, which pnpm would otherwise put at the checkout's root, since it cannot hard-link across mounts
+      npm_config_store_dir: /home/web/.pnpm-store
+      # Lets pnpm replace, without asking, a node_modules that another store installed
+      CI: "true"
       MAVEN_CONFIG: /home/web/.m2
       MAVEN_OPTS: -Xms256m -Xmx3g
     volumes:

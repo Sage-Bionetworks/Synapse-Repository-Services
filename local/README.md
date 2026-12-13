@@ -39,7 +39,7 @@ The checkout must have the `org.sagebionetworks.web.client.connect.src` property
 SYNAPSE_LOCAL_WEB=../SynapseWebClient ./local/synapse up
 ```
 
-The web client is built in a container (about 15 minutes the first time, 4 after that), so the build writes only its usual `target/`, `node/`, `node_modules/` and `.pnpm-store/` into that checkout.
+The web client is built in a container (about 15 minutes the first time, 4 after that), so the build writes only its usual `target/`, `node/` and `node_modules/` into that checkout, and keeps pnpm's store in `local/.cache`.
 The build compiles one browser permutation, so open it in Chrome, Edge or Safari; Firefox cannot load it.
 It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and LocalStack through `org.sagebionetworks.web.client.connect.src`.
 Later commands, such as `restart` or `verify`, keep the web client until `down`.
