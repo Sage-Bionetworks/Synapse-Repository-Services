@@ -3,6 +3,7 @@ package org.sagebionetworks.aws;
 import java.util.HashMap;
 import java.util.Map;
 
+import com.amazonaws.auth.AWSCredentialsProvider;
 import com.amazonaws.client.builder.AwsClientBuilder;
 import com.amazonaws.client.builder.AwsClientBuilder.EndpointConfiguration;
 import com.amazonaws.regions.Regions;
@@ -71,6 +72,14 @@ public class AwsClientFactory {
 			regionSpecificS3Clients.put(getS3RegionForAWSRegions(region), amazonS3);
 		}
 		return new SynapseS3ClientImpl(regionSpecificS3Clients);
+	}
+
+	/**
+	 * @param credentials the credentials the client signs its requests with, in place of the credential chain
+	 * @return the region's path-style S3 client
+	 */
+	public static AmazonS3 createAmazonS3Client(Regions region, AWSCredentialsProvider credentials) {
+		return s3ClientBuilder(region, ENDPOINT_OVERRIDE).withCredentials(credentials).build();
 	}
 
 	/**
