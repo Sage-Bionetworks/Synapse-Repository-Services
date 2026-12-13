@@ -14,6 +14,8 @@
 				<org.sagebionetworks.developer>local</org.sagebionetworks.developer>
 				<org.sagebionetworks.stack.iam.id>test</org.sagebionetworks.stack.iam.id>
 				<org.sagebionetworks.stack.iam.key>test</org.sagebionetworks.stack.iam.key>
+				<!-- The role that an STS folder's credentials assume, which LocalStack's STS needs named and does not check -->
+				<org.sagebionetworks.sts.iam.arn>arn:aws:iam::000000000000:role/synapse-local-sts</org.sagebionetworks.sts.iam.arn>
 
 				<org.sagebionetworks.repository.database.connection.url>jdbc:mysql://mysql:3306/devlocal?allowPublicKeyRetrieval=true&amp;useSSL=false</org.sagebionetworks.repository.database.connection.url>
 				<org.sagebionetworks.repository.database.username>devlocal</org.sagebionetworks.repository.database.username>
