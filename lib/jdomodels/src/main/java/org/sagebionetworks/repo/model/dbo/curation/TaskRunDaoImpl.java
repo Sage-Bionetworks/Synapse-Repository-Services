@@ -202,7 +202,8 @@ public class TaskRunDaoImpl implements TaskRunDao {
 				.setSubmissionEntityId(dto.getSubmissionEntityId())
 				.setSubmissionVersionNumber(dto.getSubmissionVersionNumber())
 				.setBatchId(dto.getBatchId())
-				.setAttestationTextVersion(dto.getAttestationTextVersion());
+				.setAttestationTextVersion(dto.getAttestationTextVersion())
+				.setTraceparent(dto.getTraceparent());
 	}
 
 	private static TaskRun toDto(DBOTaskRun dbo) {
@@ -223,6 +224,7 @@ public class TaskRunDaoImpl implements TaskRunDao {
 				.setSubmissionVersionNumber(content.getSubmissionVersionNumber())
 				.setBatchId(content.getBatchId())
 				.setAttestationTextVersion(content.getAttestationTextVersion())
+				.setTraceparent(content.getTraceparent())
 				.setCreatedOn(content.getCreatedOn())
 				.setModifiedOn(new Date(dbo.getModifiedOn().getTime()))
 				.setHeartbeatSeconds(dbo.getHeartbeatSeconds());

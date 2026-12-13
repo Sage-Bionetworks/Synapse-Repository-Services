@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterAll;
@@ -100,6 +101,9 @@ public class ITCurationTaskRunTest {
 	private static final String SCHEMA_NAME = "integration.test.TaskRunSidecar";
 	private static final String SIDECAR_SCHEMA_ID = ORGANIZATION_NAME + "-" + SCHEMA_NAME + "-1.0.0";
 	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.modify, OAuthScope.download);
+	private static final Pattern NEW_TRACEPARENT = Pattern.compile("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
+	// A header absent from a request is recorded as this, since a queue holds no null
+	private static final String NO_HEADER = "";
 
 	private static SynapseClient contributor;
 	private static Long contributorId;
@@ -109,6 +113,7 @@ public class ITCurationTaskRunTest {
 
 	private HttpServer executorServer;
 	private BlockingQueue<String> invocations;
+	private BlockingQueue<String> invocationTraceparents;
 	private BlockingQueue<String> launches;
 	private BlockingQueue<String> rejections;
 	private Project project;
@@ -142,10 +147,11 @@ public class ITCurationTaskRunTest {
 	@BeforeEach
 	public void before() throws Exception {
 		invocations = new LinkedBlockingQueue<>();
+		invocationTraceparents = new LinkedBlockingQueue<>();
 		launches = new LinkedBlockingQueue<>();
 		rejections = new LinkedBlockingQueue<>();
 		executorServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-		executorServer.createContext("/invoke", recordAndAnswer(invocations, 202));
+		executorServer.createContext("/invoke", recordTraceparent(invocationTraceparents, recordAndAnswer(invocations, 202)));
 		executorServer.createContext("/launch", recordAndAnswer(launches, 202));
 		executorServer.createContext("/reject", recordAndAnswer(rejections, 400));
 		executorServer.start();
@@ -194,6 +200,17 @@ public class ITCurationTaskRunTest {
 			bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 			exchange.sendResponseHeaders(status, -1);
 			exchange.close();
+		};
+	}
+
+	/**
+	 * Records each request's traceparent header before the handler answers it.
+	 */
+	private static HttpHandler recordTraceparent(BlockingQueue<String> traceparents, HttpHandler handler) {
+		return exchange -> {
+			String traceparent = exchange.getRequestHeaders().getFirst("traceparent");
+			traceparents.add(traceparent == null ? NO_HEADER : traceparent);
+			handler.handle(exchange);
 		};
 	}
 
@@ -784,6 +801,49 @@ public class ITCurationTaskRunTest {
 			adminSynapse.removeTeamMember(actTeamId, actMemberId.toString());
 			adminSynapse.deleteUser(actMemberId);
 		}
+	}
+
+	@Test
+	public void testStartTaskRunWithTraceparent() throws Exception {
+		Long dataManagerId = Long.valueOf(dataManager.getMyProfile().getOwnerId());
+		String clientId = createVerifiedClient("traced executor").getClient_id();
+		adminSynapse.putOAuthClientTokenExchangePolicy(clientId, exchangePolicy(300L, 3600L));
+		String executorId = "it-trace-" + UUID.randomUUID();
+		executorsToDelete.add(executorId);
+		TaskExecutorRegistration registration = adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
+				.setExecutorId(executorId)
+				.setOauthClientId(clientId)
+				.setEndpointUrl("http://localhost:" + executorServer.getAddress().getPort() + "/invoke")
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()))
+				.setTraceUrlTemplate("https://traces.example.org/trace/{traceId}"));
+		assertEquals("https://traces.example.org/trace/{traceId}", registration.getTraceUrlTemplate());
+		assertEquals(registration, dataManager.getTaskExecutor(executorId));
+		project = dataManager.createEntity(new Project().setName("ITCurationTaskRunTest" + UUID.randomUUID()));
+		Long taskId = dataManager.createCurationTask(new CurationTask()
+				.setProjectId(project.getId())
+				.setDataType("manual:traced")
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(executorId).setRunAsPrincipalId(dataManagerId)))
+				.getTaskId();
+		String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+		// call under test - the run and its invocation keep the caller's trace
+		TaskRun traced = dataManager.startTaskRun(taskId, traceparent);
+		assertEquals(traceparent, traced.getTraceparent());
+		assertEquals(traced.getRunId(), waitForBody(invocations).getLong("runId"));
+		assertEquals(traceparent, invocationTraceparents.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS));
+
+		// call under test - a valid traceparent of a higher version is kept as version 00
+		TaskRun downgraded = dataManager.startTaskRun(taskId, "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-future");
+		assertEquals(traceparent, downgraded.getTraceparent());
+		assertEquals(downgraded.getRunId(), waitForBody(invocations).getLong("runId"));
+		assertEquals(traceparent, invocationTraceparents.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS));
+
+		// call under test - a run started without a traceparent starts a new trace
+		TaskRun untraced = dataManager.startTaskRun(taskId);
+		assertTrue(NEW_TRACEPARENT.matcher(untraced.getTraceparent()).matches(), untraced.getTraceparent());
+		assertEquals(untraced.getRunId(), waitForBody(invocations).getLong("runId"));
+		assertEquals(untraced.getTraceparent(), invocationTraceparents.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS));
+		assertEquals(untraced.getTraceparent(), dataManager.getTaskRunContext(taskId, untraced.getRunId()).getRun().getTraceparent());
 	}
 
 	private TaskRun waitForState(Long taskId, Long runId, TaskRunState state) throws Exception {

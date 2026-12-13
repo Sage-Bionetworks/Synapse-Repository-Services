@@ -361,6 +361,9 @@ public class CurationTaskController {
      * file name, in the task's submissions folder; a sidecar with the same name is stored as a new version. A valid
      * submission creates a PENDING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>
      * of the task's executor, which Synapse then invokes. A submission that fails any check creates no run.
+     * The run's traceparent is the request's
+     * <a href="https://www.w3.org/TR/trace-context/#traceparent-header">W3C traceparent</a> header, downgraded to
+     * version 00; an absent or invalid header starts a new trace, and is never an error.
      *
      * @param userId
      * @param taskId the ID of the Upload Task
@@ -383,6 +386,9 @@ public class CurationTaskController {
      * rather than a run's access token. The new
      * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> has trigger MANUAL and is
      * PENDING until Synapse invokes the task's executor.
+     * The run's traceparent is the request's
+     * <a href="https://www.w3.org/TR/trace-context/#traceparent-header">W3C traceparent</a> header, downgraded to
+     * version 00; an absent or invalid header starts a new trace, and is never an error.
      *
      * @param userId
      * @param taskId the ID of the External Execution task

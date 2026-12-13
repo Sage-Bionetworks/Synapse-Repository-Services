@@ -20,6 +20,10 @@
       "type": "string",
       "description": "What the executor does."
     },
+    "traceUrlTemplate": {
+      "type": "string",
+      "description": "The URL of the executor's view of a trace, containing {traceId} or {xrayTraceId}."
+    },
     "createdBy": {
       "type": "string",
       "description": "The principal ID of the user who registered the executor."

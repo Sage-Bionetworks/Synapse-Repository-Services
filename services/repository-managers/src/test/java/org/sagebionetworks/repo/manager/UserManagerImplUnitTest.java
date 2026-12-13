@@ -41,6 +41,7 @@ import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.SessionIdThreadLocal;
 import org.sagebionetworks.repo.model.TeamConstants;
+import org.sagebionetworks.repo.model.TraceParentThreadLocal;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserGroup;
 import org.sagebionetworks.repo.model.UserGroupDAO;
@@ -145,6 +146,7 @@ public class UserManagerImplUnitTest {
 	public void after() {
 		SessionIdThreadLocal.clearThreadsSessionId();
 		CallersContextThreadLocal.clear();
+		TraceParentThreadLocal.clearThreadsTraceParent();
 	}
 	
 	@Test
@@ -203,6 +205,25 @@ public class UserManagerImplUnitTest {
 		assertEquals(new CallersContext().setSessionId(sessionId).setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
 				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L), userInfo.getContext());
 		assertEquals(Optional.of(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE), userInfo.getAuthenticatingIdentityProvider());
+	}
+
+	@Test
+	public void testGetUserInfoWithRequestsTraceparent() {
+		Long principalId = 111L;
+		UserGroup principal = new UserGroup();
+		principal.setId(principalId.toString());
+		principal.setIsIndividual(true);
+		principal.setRealmId(REALM_ID);
+		when(mockUserGroupDAO.get(principalId)).thenReturn(principal);
+		when(mockGroupMembersDAO.getUsersGroups(principalId.toString())).thenReturn(Collections.emptyList());
+		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
+		String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+		TraceParentThreadLocal.setThreadsTraceParent(traceparent);
+
+		// method under test
+		UserInfo userInfo = userManager.getUserInfo(principalId);
+
+		assertEquals(new CallersContext().setSessionId(sessionId).setTraceparent(traceparent), userInfo.getContext());
 	}
 
 	/**

@@ -22,6 +22,7 @@ import org.json.JSONObject;
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
+import org.sagebionetworks.repo.manager.TraceParent;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
@@ -169,7 +170,8 @@ public class TaskRunManager {
 	/**
 	 * A contributor's submission of a batch's sidecar to an Upload Task. The sidecar is stored as a version of a
 	 * FileEntity in the task's submissions folder, and a PENDING run of the task's executor is created. A submission
-	 * that fails any check creates no run.
+	 * that fails any check creates no run. The run keeps the traceparent of the caller's context, or starts a new trace
+	 * when the context has none.
 	 *
 	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, or calls
 	 *                                  with a run's access token
@@ -220,13 +222,15 @@ public class TaskRunManager {
 					.setSubmissionVersionNumber(stored.getVersionNumber())
 					.setBatchId(batchId)
 					.setAttestationTextVersion(attestation.getTextVersion())
-					.setHeartbeatSeconds(heartbeatOrDefault(upload.getHeartbeatSeconds())), TaskRunEventType.SUBMITTED);
+					.setHeartbeatSeconds(heartbeatOrDefault(upload.getHeartbeatSeconds()))
+					.setTraceparent(getTraceparent(user)), TaskRunEventType.SUBMITTED);
 		});
 	}
 
 	/**
 	 * The run-as user's start of a run of an External Execution task. The run is PENDING until the invocation worker
-	 * reaches the task's executor.
+	 * reaches the task's executor. The run keeps the traceparent of the caller's context, or starts a new trace when the
+	 * context has none.
 	 *
 	 * @throws UnauthorizedException if the caller is not the task's run-as user, or calls with a run's access token
 	 */
@@ -250,7 +254,15 @@ public class TaskRunManager {
 				.setSubmittedBy(user.getId().toString())
 				.setRunAs(user.getId().toString())
 				.setExecutorId(external.getExecutorId())
-				.setHeartbeatSeconds(heartbeatOrDefault(external.getHeartbeatSeconds())), TaskRunEventType.STARTED);
+				.setHeartbeatSeconds(heartbeatOrDefault(external.getHeartbeatSeconds()))
+				.setTraceparent(getTraceparent(user)), TaskRunEventType.STARTED);
+	}
+
+	/**
+	 * @return the traceparent of the caller's request, or a new trace for a UserInfo built outside a request
+	 */
+	private static String getTraceparent(UserInfo user) {
+		return TraceParent.validOrNew(user.getContext().getTraceparent());
 	}
 
 	/**
@@ -556,7 +568,7 @@ public class TaskRunManager {
 
 	/**
 	 * A Cirro launch passes through the Cirro service, so it carries no Synapse ID: the workflow reads its task and run
-	 * from the subject token's claims.
+	 * from the subject token's claims. Either invocation carries the run's traceparent header.
 	 */
 	private HttpRequest buildInvocation(TaskExecutorRegistration executor, TaskRun run, String subjectToken) {
 		JSONObject body = new JSONObject().put("subjectToken", subjectToken);
@@ -565,12 +577,16 @@ public class TaskRunManager {
 		} else {
 			body.put("taskId", run.getTaskId()).put("runId", run.getRunId());
 		}
-		return HttpRequest.newBuilder(URI.create(TaskExecutorManager.getInvocationUrl(executor)))
+		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(TaskExecutorManager.getInvocationUrl(executor)))
 				.timeout(INVOCATION_TIMEOUT)
 				.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
 				.header(HttpHeaders.USER_AGENT, userAgent)
-				.POST(BodyPublishers.ofString(body.toString()))
-				.build();
+				.POST(BodyPublishers.ofString(body.toString()));
+		// Runs persisted without a traceparent send none
+		if (run.getTraceparent() != null) {
+			request.header(TraceParent.HEADER, run.getTraceparent());
+		}
+		return request.build();
 	}
 
 	private int send(HttpRequest request) {
@@ -763,7 +779,9 @@ public class TaskRunManager {
 				.setSubmittedBy(run.getRunAs())
 				.setRunAs(run.getRunAs())
 				.setExecutorId(template.getExecutorId())
-				.setHeartbeatSeconds(heartbeatOrDefault(template.getHeartbeatSeconds())), TaskRunEventType.STARTED);
+				.setHeartbeatSeconds(heartbeatOrDefault(template.getHeartbeatSeconds()))
+				// A batch's chain of runs is one trace
+				.setTraceparent(run.getTraceparent()), TaskRunEventType.STARTED);
 		return Optional.empty();
 	}
 

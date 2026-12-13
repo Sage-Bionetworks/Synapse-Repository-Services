@@ -11,6 +11,8 @@ import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -28,6 +30,7 @@ import org.sagebionetworks.repo.manager.audit.AccessRecorder;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.model.AuthenticationMethod;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.TraceParentThreadLocal;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.audit.AccessRecord;
 import org.sagebionetworks.util.TestClock;
@@ -131,6 +134,30 @@ public class AccessInterceptorTest {
 		verify(mockRecorder).save(recordCaptor.capture());
 		
 		assertNull(recordCaptor.getValue().getImpersonatingUserId());
+	}
+
+	@Test
+	public void testPreHandleWithTraceparent() throws Exception {
+		String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+		when(mockRequest.getHeader("traceparent")).thenReturn(traceparent);
+
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+
+		assertEquals(Optional.of(traceparent), TraceParentThreadLocal.getThreadsTraceParent());
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		assertEquals(Optional.empty(), TraceParentThreadLocal.getThreadsTraceParent());
+	}
+
+	@Test
+	public void testPreHandleWithoutTraceparent() throws Exception {
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+
+		String traceparent = TraceParentThreadLocal.getThreadsTraceParent().get();
+		assertTrue(Pattern.matches("00-[0-9a-f]{32}-[0-9a-f]{16}-01", traceparent), traceparent);
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		assertEquals(Optional.empty(), TraceParentThreadLocal.getThreadsTraceParent());
 	}
 
 	@Test

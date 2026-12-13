@@ -28,6 +28,10 @@
       "type": "string",
       "description": "What this executor does."
     },
+    "traceUrlTemplate": {
+      "type": "string",
+      "description": "Optional. The https URL of the executor's view of a trace, containing {traceId} or {xrayTraceId}, which a client replaces with the trace ID of a run's traceparent: {traceId} as its 32 hex digits, {xrayTraceId} in X-Ray's 1-<first 8>-<last 24> form."
+    },
     "createdBy": {
       "type": "string",
       "description": "The principal ID of the user who registered this executor."

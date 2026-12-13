@@ -32,7 +32,8 @@ public class SimpleCORSFilter implements Filter {
 	public static final String METHODS = "POST, GET, PUT, DELETE";
 	public static final String HEADERS = "Origin, X-Requested-With, Content-Type, Accept, " + 
 			AuthorizationConstants.SESSION_TOKEN_PARAM +
-		", "+AuthorizationConstants.AUTHORIZATION_HEADER_NAME;
+		", "+AuthorizationConstants.AUTHORIZATION_HEADER_NAME +
+		", traceparent";
 	public static final String MAX_AGE = "600";
 	public static final String ACCESS_CONTROL_ALLOW_METHODS = "Access-Control-Allow-Methods";
 	public static final String ACCESS_CONTROL_ALLOW_HEADERS = "Access-Control-Allow-Headers";

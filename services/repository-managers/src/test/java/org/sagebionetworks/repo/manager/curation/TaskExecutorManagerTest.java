@@ -322,6 +322,91 @@ public class TaskExecutorManagerTest {
 		verifyNoInteractions(mockTaskExecutorDao);
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"https://traces.example.org/trace/{traceId}",
+			"https://ui.honeycomb.io/sage/environments/prod/trace?trace_id={traceId}",
+			"https://console.aws.amazon.com/cloudwatch/home#xray:traces/{traceId}",
+			"https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#xray:traces/{xrayTraceId}" })
+	public void testCreateWithTraceUrlTemplate(String traceUrlTemplate) {
+		intake.setTraceUrlTemplate(traceUrlTemplate);
+		stubACTAndVerifiedClientWithPolicy("555");
+		when(mockTaskExecutorDao.create(101L, intake)).thenReturn(created.setTraceUrlTemplate(traceUrlTemplate));
+
+		// call under test
+		TaskExecutorRegistration result = manager.create(actUser, intake);
+
+		assertEquals(created, result);
+		verifyNoInteractions(mockStackConfiguration);
+	}
+
+	@Test
+	public void testCreateWithLocalhostTraceUrlTemplateOnDevelopStack() {
+		intake.setTraceUrlTemplate("http://localhost:16686/trace/{traceId}");
+		stubACTAndVerifiedClientWithPolicy("555");
+		when(mockStackConfiguration.isDevelopStack()).thenReturn(true);
+		when(mockTaskExecutorDao.create(101L, intake)).thenReturn(created.setTraceUrlTemplate(intake.getTraceUrlTemplate()));
+
+		// call under test
+		TaskExecutorRegistration result = manager.create(actUser, intake);
+
+		assertEquals(created, result);
+	}
+
+	@Test
+	public void testCreateWithLocalhostTraceUrlTemplateOnOtherStack() {
+		intake.setTraceUrlTemplate("http://localhost:16686/trace/{traceId}");
+		stubACTAndVerifiedClientWithPolicy("555");
+		when(mockStackConfiguration.isDevelopStack()).thenReturn(false);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("traceUrlTemplate must be an https URL.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithTraceUrlTemplateWithoutTraceId() {
+		intake.setTraceUrlTemplate("https://traces.example.org/trace");
+		stubACTAndVerifiedClientWithPolicy("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("traceUrlTemplate must contain {traceId} or {xrayTraceId}.", message);
+		verifyNoInteractions(mockTaskExecutorDao, mockStackConfiguration);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"http://traces.example.org/trace/{traceId}",
+			"javascript:alert('{traceId}')",
+			"ftp://traces.example.org/{traceId}",
+			"/trace/{traceId}",
+			"https:///trace/{traceId}" })
+	public void testCreateWithTraceUrlTemplateNotHttps(String traceUrlTemplate) {
+		intake.setTraceUrlTemplate(traceUrlTemplate);
+		stubACTAndVerifiedClientWithPolicy("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("traceUrlTemplate must be an https URL.", message);
+		verifyNoInteractions(mockTaskExecutorDao, mockStackConfiguration);
+	}
+
+	@Test
+	public void testCreateWithTraceUrlTemplateNotAUri() {
+		intake.setTraceUrlTemplate("https://traces.example.org/trace/{traceId} with spaces");
+		stubACTAndVerifiedClientWithPolicy("555");
+
+		// call under test
+		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
+
+		verifyNoInteractions(mockTaskExecutorDao, mockStackConfiguration);
+	}
+
 	@Test
 	public void testGetWithAuthenticatedUser() {
 		UserInfo anyUser = new UserInfo(false, 202L, AuthorizationConstants.DEFAULT_REALM_ID);
@@ -418,6 +503,18 @@ public class TaskExecutorManagerTest {
 
 		assertEquals("The oauthClientId of an executor cannot be changed.", message);
 		verify(mockTaskExecutorDao, never()).update(any());
+	}
+
+	@Test
+	public void testUpdateWithTraceUrlTemplateWithoutTraceId() {
+		intake.setTraceUrlTemplate("https://traces.example.org/trace");
+		stubACTAndVerifiedClientWithPolicy("555");
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.update(actUser, intake)).getMessage();
+
+		assertEquals("traceUrlTemplate must contain {traceId} or {xrayTraceId}.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
 	}
 
 	@Test

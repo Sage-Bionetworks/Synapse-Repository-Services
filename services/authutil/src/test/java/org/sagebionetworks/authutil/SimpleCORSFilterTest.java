@@ -55,7 +55,8 @@ public class SimpleCORSFilterTest {
 		filter.doFilter(mockRequest, mockResponse, mockChain);
 		verify(mockResponse).addHeader(SimpleCORSFilter.ACCESS_CONTROL_ALLOW_ORIGIN, SimpleCORSFilter.ALL_ORIGINS);
 		verify(mockResponse).addHeader(SimpleCORSFilter.ACCESS_CONTROL_MAX_AGE, SimpleCORSFilter.MAX_AGE);
-		verify(mockResponse).addHeader(SimpleCORSFilter.ACCESS_CONTROL_ALLOW_HEADERS, SimpleCORSFilter.HEADERS);
+		verify(mockResponse).addHeader(SimpleCORSFilter.ACCESS_CONTROL_ALLOW_HEADERS,
+				"Origin, X-Requested-With, Content-Type, Accept, sessionToken, Authorization, traceparent");
 		verify(mockResponse).addHeader(SimpleCORSFilter.ACCESS_CONTROL_ALLOW_METHODS, SimpleCORSFilter.METHODS);
 
 		verify(mockChain, never()).doFilter(mockRequest, mockResponse);

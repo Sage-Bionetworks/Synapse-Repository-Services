@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -36,6 +37,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
+import java.util.regex.Pattern;
 
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +49,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatcher;
 import org.mockito.Captor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -165,6 +168,9 @@ public class TaskRunManagerTest {
 	private static final String SUBJECT_TOKEN = "the-subject-token";
 	private static final long SUBJECT_TOKEN_LIFETIME_SECONDS = 900L;
 	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
+	// The example of https://www.w3.org/TR/trace-context/#examples-of-http-traceparent-headers
+	private static final String TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+	private static final Pattern NEW_TRACEPARENT = Pattern.compile("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
 	private static final String SIDECAR_JSON = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}";
 
 	private final Date createdOn = new Date(1_700_000_000_000L);
@@ -188,9 +194,9 @@ public class TaskRunManagerTest {
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
 		runAsUser = new UserInfo(false, RUN_AS_ID, AuthorizationConstants.DEFAULT_REALM_ID);
-		runAsUser.setContext(new CallersContext());
+		runAsUser.setContext(new CallersContext().setTraceparent(TRACEPARENT));
 		contributor = new UserInfo(false, CONTRIBUTOR_ID, AuthorizationConstants.DEFAULT_REALM_ID, Set.of(CONTRIBUTOR_ID, ASSIGNEE_TEAM_ID));
-		contributor.setContext(new CallersContext());
+		contributor.setContext(new CallersContext().setTraceparent(TRACEPARENT));
 		boundRunToken = runToken(TASK_ID, RUN_ID);
 		uploadTask = new CurationTask()
 				.setTaskId(TASK_ID)
@@ -250,6 +256,7 @@ public class TaskRunManagerTest {
 				.setSubmissionVersionNumber(1L)
 				.setBatchId("batch-1")
 				.setAttestationTextVersion("v1")
+				.setTraceparent(TRACEPARENT)
 				.setCreatedOn(createdOn)
 				.setModifiedOn(createdOn)
 				.setHeartbeatSeconds(600L);
@@ -307,7 +314,16 @@ public class TaskRunManagerTest {
 				.setSubmissionVersionNumber(versionNumber)
 				.setBatchId("batch-1")
 				.setAttestationTextVersion("v1")
+				.setTraceparent(TRACEPARENT)
 				.setHeartbeatSeconds(600L);
+	}
+
+	/**
+	 * Matches the expected run with a traceparent that starts a new, sampled trace in place of its own.
+	 */
+	private static ArgumentMatcher<TaskRun> withNewTrace(TaskRun expected) {
+		return run -> run.getTraceparent() != null && !TRACEPARENT.equals(run.getTraceparent())
+				&& NEW_TRACEPARENT.matcher(run.getTraceparent()).matches() && expected.setTraceparent(run.getTraceparent()).equals(run);
 	}
 
 	@Test
@@ -328,6 +344,26 @@ public class TaskRunManagerTest {
 
 		assertEquals(created, result);
 		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.SUBMITTED).setPrincipalId(CONTRIBUTOR_ID.toString()));
+	}
+
+	@Test
+	public void testSubmitWithNoTraceparent() throws IOException {
+		// A UserInfo built outside a request has no traceparent
+		contributor.setContext(new CallersContext());
+		stubSidecar(SIDECAR_JSON, true);
+		stubTransactionToRunCallback();
+		EntityLookupRequest lookup = new EntityLookupRequest().setParentId("syn12").setEntityName("batch-1.sidecar.json");
+		when(mockEntityManager.lookupChild(contributor, lookup)).thenReturn(new EntityId().setId("syn99"));
+		when(mockEntityManager.getEntity(contributor, "syn99", FileEntity.class)).thenReturn(
+				new FileEntity().setId("syn99").setDataFileHandleId("fh-0").setVersionNumber(1L),
+				new FileEntity().setId("syn99").setDataFileHandleId("fh-1").setVersionNumber(2L));
+		TaskRun created = expectedSubmissionRun(2L).setRunId(RUN_ID).setState(TaskRunState.PENDING);
+		when(mockTaskRunDao.create(argThat(withNewTrace(expectedSubmissionRun(2L))))).thenReturn(created);
+
+		// call under test
+		TaskRun result = manager.submit(contributor, TASK_ID, submission());
+
+		assertEquals(created, result);
 	}
 
 	@Test
@@ -602,6 +638,7 @@ public class TaskRunManagerTest {
 		assertEquals(Optional.of(Duration.ofSeconds(10)), request.timeout());
 		assertEquals(Optional.of("application/json"), request.headers().firstValue("Content-Type"));
 		assertEquals(Optional.of("Synapse-Executor-Invoker/123"), request.headers().firstValue("User-Agent"));
+		assertEquals(Optional.of(TRACEPARENT), request.headers().firstValue("traceparent"));
 		assertEquals(Map.of("taskId", TASK_ID.intValue(), "runId", RUN_ID.intValue(), "subjectToken", SUBJECT_TOKEN),
 				new JSONObject(bodyOf(request)).toMap());
 		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
@@ -622,6 +659,20 @@ public class TaskRunManagerTest {
 		assertEquals(URI.create("https://xyz789.lambda-url.us-east-1.on.aws/launch"), request.uri());
 		// A launch passes through Cirro, so it carries no Synapse ID
 		assertEquals(Map.of("subjectToken", SUBJECT_TOKEN, "input", "synapse-run://samplesheet.csv"), new JSONObject(bodyOf(request)).toMap());
+		assertEquals(Optional.of(TRACEPARENT), request.headers().firstValue("traceparent"));
+		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+	}
+
+	@Test
+	public void testInvokeDueRunsWithRunWithoutTraceparent() throws Exception {
+		stubClaimedRun(pendingRun().setTraceparent(null), intake, 1L);
+		stubResponse(202);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		assertEquals(Optional.empty(), requestCaptor.getValue().headers().firstValue("traceparent"));
 		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
 	}
 
@@ -1765,7 +1816,9 @@ public class TaskRunManagerTest {
 				.setSubmittedBy(RUN_AS_ID.toString())
 				.setRunAs(RUN_AS_ID.toString())
 				.setExecutorId("cirro")
-				.setHeartbeatSeconds(2700L);
+				.setHeartbeatSeconds(2700L)
+				// The completed run's trace
+				.setTraceparent(TRACEPARENT);
 	}
 
 	private static CurationTask nextTask() {
@@ -1820,7 +1873,8 @@ public class TaskRunManagerTest {
 				.setSubmittedBy(RUN_AS_ID.toString())
 				.setRunAs(RUN_AS_ID.toString())
 				.setExecutorId("apply")
-				.setHeartbeatSeconds(600L);
+				.setHeartbeatSeconds(600L)
+				.setTraceparent(TRACEPARENT);
 	}
 
 	@Test
@@ -1834,6 +1888,20 @@ public class TaskRunManagerTest {
 
 		assertEquals(created, result);
 		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.STARTED).setPrincipalId(RUN_AS_ID.toString()));
+	}
+
+	@Test
+	public void testStartWithNoTraceparent() {
+		// A UserInfo built outside a request has no traceparent
+		runAsUser.setContext(new CallersContext());
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(externalExecutionTask()));
+		TaskRun created = manualRun().setRunId(RUN_ID).setState(TaskRunState.PENDING);
+		when(mockTaskRunDao.create(argThat(withNewTrace(manualRun())))).thenReturn(created);
+
+		// call under test
+		TaskRun result = manager.start(runAsUser, TASK_ID);
+
+		assertEquals(created, result);
 	}
 
 	@Test

@@ -5042,9 +5042,19 @@ public interface SynapseClient extends BaseClient {
     TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request) throws SynapseException;
 
     /**
+     * Submit a batch's sidecar to an Upload Task with the W3C traceparent header, which the run keeps when it is valid.
+     */
+    TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException;
+
+    /**
      * As the task's run-as user, start a run of an External Execution task, which creates a PENDING TaskRun.
      */
     TaskRun startTaskRun(Long taskId) throws SynapseException;
+
+    /**
+     * Start a run of an External Execution task with the W3C traceparent header, which the run keeps when it is valid.
+     */
+    TaskRun startTaskRun(Long taskId, String traceparent) throws SynapseException;
 
     TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException;
 

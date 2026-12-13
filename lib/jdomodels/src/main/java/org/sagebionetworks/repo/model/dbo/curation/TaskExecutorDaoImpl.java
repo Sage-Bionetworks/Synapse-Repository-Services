@@ -100,7 +100,8 @@ public class TaskExecutorDaoImpl implements TaskExecutorDao {
 				.setEndpointUrl(dto.getEndpointUrl())
 				.setLaunch(dto.getLaunch())
 				.setSupportedTaskProperties(dto.getSupportedTaskProperties())
-				.setDescription(dto.getDescription());
+				.setDescription(dto.getDescription())
+				.setTraceUrlTemplate(dto.getTraceUrlTemplate());
 	}
 
 	private static TaskExecutorRegistration toDto(DBOTaskExecutor dbo) {
@@ -112,6 +113,7 @@ public class TaskExecutorDaoImpl implements TaskExecutorDao {
 				.setLaunch(content.getLaunch())
 				.setSupportedTaskProperties(content.getSupportedTaskProperties())
 				.setDescription(content.getDescription())
+				.setTraceUrlTemplate(content.getTraceUrlTemplate())
 				.setCreatedBy(content.getCreatedBy())
 				.setCreatedOn(content.getCreatedOn())
 				.setModifiedOn(content.getModifiedOn());

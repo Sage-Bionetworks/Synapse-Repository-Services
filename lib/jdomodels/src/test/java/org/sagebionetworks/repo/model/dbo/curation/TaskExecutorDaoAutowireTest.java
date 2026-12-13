@@ -100,7 +100,8 @@ class TaskExecutorDaoAutowireTest {
 				.setOauthClientId(clientId)
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/invoke")
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
-				.setDescription("Registers a contributor's batch");
+				.setDescription("Registers a contributor's batch")
+				.setTraceUrlTemplate("https://traces.example.org/trace/{traceId}");
 	}
 
 	@Test

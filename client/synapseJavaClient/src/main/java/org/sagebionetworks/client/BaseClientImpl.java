@@ -14,6 +14,7 @@ import java.net.MalformedURLException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.Charset;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -734,14 +735,27 @@ public class BaseClientImpl implements BaseClient {
 	 */
 	protected <T extends JSONEntity> T postJSONEntity(String endpoint, String url,
 			JSONEntity requestBody, Class<? extends T> returnClass) throws SynapseException {
+		return postJSONEntity(endpoint, url, requestBody, Collections.emptyMap(), returnClass);
+	}
+
+	/**
+	 * Like {@link #postJSONEntity(String, String, JSONEntity, Class)}, with the given headers added to the default
+	 * ones.
+	 * 
+	 * @category JSONEntity Requests
+	 */
+	protected <T extends JSONEntity> T postJSONEntity(String endpoint, String url, JSONEntity requestBody, Map<String, String> headers,
+			Class<? extends T> returnClass) throws SynapseException {
 		ValidateArgument.required(returnClass, "returnClass");
 		try {
 			String jsonString = null;
 			if (requestBody != null) {
 				jsonString = EntityFactory.createJSONStringForEntity(requestBody);
 			}
-			JSONObject responseBody = postJson(endpoint, url, jsonString, null);
-			return EntityFactory.createEntityFromJSONObject(responseBody, returnClass);
+			Map<String, String> requestHeaders = new HashMap<String, String>(defaultPOSTPUTHeaders);
+			requestHeaders.putAll(headers);
+			SimpleHttpResponse response = dispatchSynapseRequest(endpoint, url, POST, jsonString, requestHeaders, null);
+			return EntityFactory.createEntityFromJSONObject(ClientUtils.convertResponseBodyToJSONAndThrowException(response), returnClass);
 		} catch (JSONObjectAdapterException e) {
 			throw new SynapseClientException(e);
 		}

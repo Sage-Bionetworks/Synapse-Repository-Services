@@ -19,6 +19,7 @@ import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.SessionIdThreadLocal;
 import org.sagebionetworks.repo.model.TeamConstants;
+import org.sagebionetworks.repo.model.TraceParentThreadLocal;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserGroup;
 import org.sagebionetworks.repo.model.UserGroupDAO;
@@ -267,7 +268,8 @@ public class UserManagerImpl implements UserManager {
 				.setIdentityProvider(tokenContext.getIdentityProvider())
 				.setActorClientId(tokenContext.getActorClientId())
 				.setTaskId(tokenContext.getTaskId())
-				.setTaskRunId(tokenContext.getTaskRunId()));
+				.setTaskRunId(tokenContext.getTaskRunId())
+				.setTraceparent(TraceParentThreadLocal.getThreadsTraceParent().orElse(null)));
 		return ui;
 	}
 

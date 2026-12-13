@@ -45,6 +45,10 @@
       "type": "string",
       "description": "The version of the attestation text the contributor accepted."
     },
+    "traceparent": {
+      "type": "string",
+      "description": "The W3C Trace Context traceparent of the run."
+    },
     "createdOn": {
       "type": "string",
       "description": "When the run was created.",

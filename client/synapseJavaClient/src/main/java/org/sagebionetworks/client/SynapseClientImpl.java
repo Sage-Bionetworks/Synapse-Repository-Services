@@ -626,6 +626,8 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	
 	private static final String USER_GROUP_HEADER_BY_ALIAS = "/userGroupHeaders/aliases";
 
+	private static final String TRACEPARENT_HEADER = "traceparent";
+
 	private static final String ACCESS_REQUIREMENT = "/accessRequirement";
 	private static final String FORM_TEMPLATE = ACCESS_REQUIREMENT + "/formTemplate";
 
@@ -6991,8 +6993,22 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     }
 
     @Override
+    public TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException {
+        ValidateArgument.required(traceparent, "traceparent");
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission", request,
+                Collections.singletonMap(TRACEPARENT_HEADER, traceparent), TaskRun.class);
+    }
+
+    @Override
     public TaskRun startTaskRun(Long taskId) throws SynapseException {
         return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run", null, TaskRun.class);
+    }
+
+    @Override
+    public TaskRun startTaskRun(Long taskId, String traceparent) throws SynapseException {
+        ValidateArgument.required(traceparent, "traceparent");
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run", null,
+                Collections.singletonMap(TRACEPARENT_HEADER, traceparent), TaskRun.class);
     }
 
     @Override

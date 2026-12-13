@@ -61,6 +61,10 @@
       "type": "string",
       "description": "For a SUBMISSION run, the version of the attestation text the contributor accepted."
     },
+    "traceparent": {
+      "type": "string",
+      "description": "The W3C Trace Context traceparent of this run: 00, a trace ID of 32 hex digits, a parent ID of 16 and flags of 2, joined by hyphens. It is the traceparent of the request that submitted or started the run: that request's traceparent header, or a new trace when the header is absent or invalid. Synapse sends it in the traceparent header of every invocation of the executor. A next task's run has the traceparent of the run whose completion created it, so a batch's runs are one trace."
+    },
     "createdOn": {
       "type": "string",
       "description": "When this run was created.",

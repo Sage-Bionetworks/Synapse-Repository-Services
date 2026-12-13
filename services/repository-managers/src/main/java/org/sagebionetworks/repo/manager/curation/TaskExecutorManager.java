@@ -34,6 +34,9 @@ public class TaskExecutorManager {
 	private static final Pattern EXECUTOR_HOST = Pattern.compile(
 			"[a-z0-9-]+\\.(execute-api\\.[a-z0-9-]+\\.amazonaws\\.com|lambda-url\\.[a-z0-9-]+\\.on\\.aws)",
 			Pattern.CASE_INSENSITIVE);
+	// The W3C trace ID, and the same ID in X-Ray's 1-<8 hex>-<24 hex> form
+	private static final String TRACE_ID_VARIABLE = "{traceId}";
+	private static final String XRAY_TRACE_ID_VARIABLE = "{xrayTraceId}";
 
 	private final TaskExecutorDao taskExecutorDao;
 	private final OAuthClientTokenExchangePolicyDao exchangePolicyDao;
@@ -131,6 +134,9 @@ public class TaskExecutorManager {
 		ValidateArgument.required(invocationUrl, "launch.launchUrl");
 		validateEndpoint(invocationUrl);
 		ValidateArgument.requiredNotEmpty(registration.getSupportedTaskProperties(), "supportedTaskProperties");
+		if (registration.getTraceUrlTemplate() != null) {
+			validateTraceUrlTemplate(registration.getTraceUrlTemplate());
+		}
 	}
 
 	/**
@@ -156,6 +162,21 @@ public class TaskExecutorManager {
 		} catch (NotFoundException e) {
 			return false;
 		}
+	}
+
+	/**
+	 * A client puts the template in a link, so it must be an https URL; localhost is allowed where an executor's
+	 * endpoint may be.
+	 */
+	private void validateTraceUrlTemplate(String template) {
+		ValidateArgument.requirement(template.contains(TRACE_ID_VARIABLE) || template.contains(XRAY_TRACE_ID_VARIABLE),
+				"traceUrlTemplate must contain " + TRACE_ID_VARIABLE + " or " + XRAY_TRACE_ID_VARIABLE + ".");
+		// Braces are not allowed in a URI, so the variables are filled in before the template is parsed
+		URI uri = URI.create(template.replace(TRACE_ID_VARIABLE, "0").replace(XRAY_TRACE_ID_VARIABLE, "0"));
+		if ("http".equals(uri.getScheme()) && "localhost".equals(uri.getHost()) && stackConfiguration.isDevelopStack()) {
+			return;
+		}
+		ValidateArgument.requirement("https".equals(uri.getScheme()) && uri.getHost() != null, "traceUrlTemplate must be an https URL.");
 	}
 
 	private void validateEndpoint(String url) {
