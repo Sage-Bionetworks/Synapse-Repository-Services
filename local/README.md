@@ -96,7 +96,7 @@ After a Docker restart, run `./local/synapse down` and then `up`, so that the da
 
 | Symptom | Cause and fix |
 |---|---|
-| `up` says a port is in use | Another program, or another Synapse, holds 8080 or 4566. Stop it |
+| `up` says a port is in use | It names the port and the container or process that holds it. Stop that, and run `up` again |
 | `up` says LocalStack is unhealthy | Provisioning failed: `docker compose -f local/compose.yml logs localstack` names the error |
 | The backend stops during start | `./local/synapse logs`, and look for the first `Caused by:` |
 | `verify` says the backend called real AWS | A client ignored `AWS_ENDPOINT_URL`. The fake key means nothing happened there; the log lines name the client |

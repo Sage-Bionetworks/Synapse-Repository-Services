@@ -14,7 +14,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 DC=(docker compose -f compose.yml)
-PORTS=(8080 4566)
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 # Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
@@ -42,15 +41,28 @@ stack_settings() {
 # Every later command sees an edit of settings.xml
 [ ! -f .state/admin-secret ] || stack_settings
 
+# What listens on a port: a container, or else a process this user may see
+port_holder() {
+	local holder pid
+	holder=$(docker ps --filter "publish=$1" --format 'the container {{.Names}}' | head -1)
+	pid=$(lsof -t -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true)
+	[ -n "$holder" ] || [ -z "$pid" ] || holder="pid $pid ($(ps -o args= -p "$pid" | cut -c1-160))"
+	echo "${holder:-a program this user cannot see (sudo lsof -nP -iTCP:$1 -sTCP:LISTEN names it)}"
+}
+
 preflight() {
 	docker info >/dev/null 2>&1 || die "Docker is not running."
 	local memory; memory=$(docker info --format '{{.MemTotal}}')
 	[ "$memory" -ge 5500000000 ] || die "Docker has $((memory / 1000000000)) GB of memory; the stack needs 6 GB."
-	if ! running; then
-		for port in "${PORTS[@]}"; do
-			if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "Port $port is in use by another program."; fi
-		done
-	fi
+	# Every port the compose files publish, except those this stack already holds
+	local ours port
+	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)
+	for port in $("${DC[@]}" config | sed -n 's/^ *published: "\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p'); do
+		[[ $ours != *":$port->"* ]] || continue
+		if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+			die "Port $port is in use by $(port_holder "$port"). Stop it, and run up again."
+		fi
+	done
 	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2
 	stack_settings
 }
