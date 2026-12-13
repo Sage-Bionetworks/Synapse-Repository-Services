@@ -652,7 +652,7 @@ public class ManagerConfiguration {
 		String gridWebsocketApiName = String.format("%s-%s-grid-websocket", stackConfig.getStack(),
 				stackConfig.getStackInstance());
 		if (!stackConfig.getGridWebsocketEnabled()) {
-			return new WebsocketApi().setApiId("disabled").setApiEndpoint("wss://localhost.invalid")
+			return new WebsocketApi().setApiId("disabled").setApiEndpoint("wss://" + UNREACHABLE_HOST)
 					.setApiName(gridWebsocketApiName).setStageName("disabled");
 		}
 		Api api = findWebsocketApi(client, gridWebsocketApiName);

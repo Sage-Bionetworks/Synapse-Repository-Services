@@ -55,11 +55,12 @@ public class WebsocketApi {
 	}
 	
 	/**
-	 * https://<apiId>.execute-api.us-east-1.amazonaws.com/<stageName>
+	 * The stage's HTTPS URL, on the host of {@link #getApiEndpoint()}:
+	 * https://<apiId>.execute-api.us-east-1.amazonaws.com/<stageName>/
 	 * @return
 	 */
 	public String getHttpUrl() {
-		return String.format("https://%s.execute-api.us-east-1.amazonaws.com/%s/", apiId, stageName);
+		return apiEndpoint.replaceFirst("^wss://", "https://") + "/" + stageName + "/";
 	}
 
 	@Override

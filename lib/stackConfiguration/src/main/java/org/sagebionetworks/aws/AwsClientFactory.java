@@ -3,6 +3,7 @@ package org.sagebionetworks.aws;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.apache.logging.log4j.LogManager;
 import com.amazonaws.auth.AWSCredentialsProvider;
 import com.amazonaws.client.builder.AwsClientBuilder;
 import com.amazonaws.client.builder.AwsClientBuilder.EndpointConfiguration;
@@ -27,7 +28,20 @@ import com.amazonaws.services.sqs.AmazonSQSClientBuilder;
  */
 public class AwsClientFactory {
 
-	static final String ENDPOINT_OVERRIDE = System.getenv("AWS_ENDPOINT_URL");
+	static final String ENDPOINT_OVERRIDE = endpointOverride(System.getenv("AWS_ENDPOINT_URL"));
+
+	/**
+	 * @param value the value of <code>AWS_ENDPOINT_URL</code>
+	 * @return the endpoint every request goes to, or null when the value is unset or blank
+	 */
+	static String endpointOverride(String value) {
+		if (value == null || value.trim().isEmpty()) {
+			return null;
+		}
+		// On a real stack, every SDK v1 call, the startup secrets read included, would leave AWS
+		LogManager.getLogger(AwsClientFactory.class).warn("Every AWS SDK v1 client sends its requests to AWS_ENDPOINT_URL={}", value);
+		return value;
+	}
 
 	/**
 	 * @param endpointOverride the endpoint every request goes to, or null for the region's AWS endpoint
