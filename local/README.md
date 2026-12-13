@@ -29,12 +29,12 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/services-repository
 
 | Command | What it does |
 |---|---|
-| `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test user. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
+| `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test users. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
 | `./local/synapse restart` | Rebuilds the checkout and restarts the backend. The stack's data is kept |
 | `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, every queue with its dead-letter queue, and no call to real AWS or a Sage service |
 | `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off |
-| `./local/synapse seed` | Seeds the test user again, with a fresh access token |
+| `./local/synapse seed` | Seeds the test users again, with fresh access tokens |
 | `./local/synapse status` | What is running, and the addresses |
 | `./local/synapse logs` | Follows the backend's log |
 | `./local/synapse down` | Stops the stack and deletes its data. The build and the Maven cache in `local/.m2` are kept |
@@ -84,7 +84,7 @@ Later commands keep them until `down`.
 |---|---|
 | REST API | `http://localhost:8080/services-repository-develop-SNAPSHOT/{repo,auth,file}/v1` |
 | Admin | HTTP basic `admin:<secret>` on `GET /repo/v1/admin/user/1/token`, which returns an access token. The secret is in `local/.state/admin-secret`, made for each stack, since any web page open in a browser could use a well-known one; the docker-registry and CloudMailIn listeners take it too |
-| Test user | `local-user`, certified, in `local/.state/user.json` with its name, ID, password and a fresh access token. The password is fake, made on the first `up` and kept until you delete `local/.state` |
+| Test users | `local/.state/users.json`, and `local/.state/user.json` for `local-user`; see below |
 | Python client | `synapseclient.Synapse(configPath="local/.state/synapseConfig")`, then `login()`, or `synapse --configPath local/.state/synapseConfig ...`, is the test user on the stack. Without `configPath`, synapseclient reads `~/.synapseConfig`, which points at synapse.org |
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 | Web client, with `SYNAPSE_LOCAL_WEB` | `http://localhost:8888` |
@@ -94,6 +94,22 @@ The context path `/services-repository-develop-SNAPSHOT` is part of the stack's 
 
 The stack is `dev`, instance `local`.
 Its queues and topics are `dev-local-*`, and its buckets are the dev stack's names, such as `devdata.sagebase.org`, in LocalStack.
+
+## Test users
+
+`up` and `seed` write each user's name, ID, password and a fresh access token to `local/.state/users.json`, by role, as `{"<role>": {"userName", "userId", "accessToken", "password"}}`.
+Other repositories' local modes read that file, so its shape stays as it is.
+
+| Role | User | What it can do |
+|---|---|---|
+| `admin` | The bootstrap admin, user 1 | Everything; it has no password, only the admin secret above |
+| `act` | `local-act` | Certified, validated, and a member of the Access and Compliance Team (ACT), so it does what the ACT does, such as reviewing access requests |
+| `dataManager` | `local-data-manager` | Certified and validated, for the user who sets up a project and its curation |
+| `contributor` | `local-contributor` | Certified and validated, for the user who submits data to it |
+| (none) | `local-user` | Certified, in `local/.state/user.json`, with a synapseclient config in `local/.state/synapseConfig` |
+
+Every password is made on the first `up` and kept until you delete `local/.state`.
+All of them are fake and exist only in this stack.
 
 ## How each integration point is set
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
 #
-#   ./local/synapse up        build the checkout, start the stack, seed the test user (first run about 15 minutes)
+#   ./local/synapse up        build the checkout, start the stack, seed the test users (first run about 15 minutes)
 #   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
 #   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
 #   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
-#   ./local/synapse seed      seed the test user again, with a fresh access token
+#   ./local/synapse seed      seed the test users again, with fresh access tokens
 #   ./local/synapse status    what is running, and where
 #   ./local/synapse logs      follow the backend's log
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
@@ -152,7 +152,7 @@ wait_backend() {
 }
 
 seed() {
-	say "Seeding the test user"
+	say "Seeding the test users"
 	"${DC[@]}" run --rm --no-deps tools python -u seed.py
 }
 
@@ -161,7 +161,7 @@ addresses() {
 
   REST API    $API/{repo,auth,file}/v1
   Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
-  Test user   local/.state/user.json (local-user)
+  Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
   Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
