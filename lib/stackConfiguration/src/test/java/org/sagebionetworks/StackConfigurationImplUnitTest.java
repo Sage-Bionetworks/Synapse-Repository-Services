@@ -9,6 +9,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Properties;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -219,30 +224,57 @@ public class StackConfigurationImplUnitTest {
 	}
 
 	@Test
-	public void testIsOpenSearchEnabledWithFalse() {
+	public void testGetOpenSearchEnabledWithFalse() {
 		when(mockProperties.getProperty("org.sagebionetworks.opensearch.enabled")).thenReturn("false");
 		// call under test
-		assertFalse(config.isOpenSearchEnabled());
+		assertFalse(config.getOpenSearchEnabled());
 	}
 
 	@Test
-	public void testIsBedrockEnabledWithFalse() {
+	public void testGetBedrockEnabledWithFalse() {
 		when(mockProperties.getProperty("org.sagebionetworks.bedrock.enabled")).thenReturn("false");
 		// call under test
-		assertFalse(config.isBedrockEnabled());
+		assertFalse(config.getBedrockEnabled());
 	}
 
 	@Test
-	public void testIsGridWebsocketEnabledWithFalse() {
+	public void testGetGridWebsocketEnabledWithFalse() {
 		when(mockProperties.getProperty("org.sagebionetworks.grid.websocket.enabled")).thenReturn("false");
 		// call under test
-		assertFalse(config.isGridWebsocketEnabled());
+		assertFalse(config.getGridWebsocketEnabled());
 	}
 
 	@Test
-	public void testIsRequestThrottleEnabledWithTrue() {
+	public void testGetRequestThrottleEnabledWithTrue() {
 		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("true");
 		// call under test
-		assertTrue(config.isRequestThrottleEnabled());
+		assertTrue(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn(" FALSE ");
+		// call under test
+		assertFalse(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithMistypedValue() {
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("flase");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testIntegrationSwitchesDefaultToEnabled() throws IOException {
+		Properties defaults = new Properties();
+		try (InputStream in = getClass().getResourceAsStream(ConfigurationPropertiesImpl.DEFAULT_PROPERTIES_FILENAME)) {
+			defaults.load(in);
+		}
+
+		for (String key : Arrays.asList("org.sagebionetworks.opensearch.enabled", "org.sagebionetworks.bedrock.enabled",
+				"org.sagebionetworks.grid.websocket.enabled", "org.sagebionetworks.request.throttle.enabled")) {
+			assertEquals("true", defaults.getProperty(key), key);
+		}
 	}
 }

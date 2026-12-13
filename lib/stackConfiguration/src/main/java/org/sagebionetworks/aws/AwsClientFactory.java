@@ -67,16 +67,24 @@ public class AwsClientFactory {
 	public static SynapseS3Client createAmazonS3Client() {
 		Map<Region, AmazonS3> regionSpecificS3Clients = new HashMap<Region, AmazonS3>();
 		for (Regions region: Regions.values() ) {
-			AmazonS3ClientBuilder builder = AmazonS3ClientBuilder.standard();
-			builder.withCredentials(SynapseAWSCredentialsProviderChain.getInstance());
-			withRegionOrEndpoint(builder, region, ENDPOINT_OVERRIDE);
-			builder.withPathStyleAccessEnabled(true);
-			// Global bucket access retries a request at the bucket's real regional endpoint, bypassing an override.
-			builder.withForceGlobalBucketAccessEnabled(ENDPOINT_OVERRIDE == null);
-			AmazonS3 amazonS3 = builder.build();
+			AmazonS3 amazonS3 = s3ClientBuilder(region, ENDPOINT_OVERRIDE).build();
 			regionSpecificS3Clients.put(getS3RegionForAWSRegions(region), amazonS3);
 		}
 		return new SynapseS3ClientImpl(regionSpecificS3Clients);
+	}
+
+	/**
+	 * @param endpointOverride the endpoint every request goes to, or null for the region's AWS endpoint
+	 * @return a builder of the region's path-style S3 client, using the credential chain
+	 */
+	static AmazonS3ClientBuilder s3ClientBuilder(Regions region, String endpointOverride) {
+		AmazonS3ClientBuilder builder = AmazonS3ClientBuilder.standard();
+		builder.withCredentials(SynapseAWSCredentialsProviderChain.getInstance());
+		withRegionOrEndpoint(builder, region, endpointOverride);
+		builder.withPathStyleAccessEnabled(true);
+		// Global bucket access retries a request at the bucket's real regional endpoint, bypassing an override.
+		builder.withForceGlobalBucketAccessEnabled(endpointOverride == null);
+		return builder;
 	}
 
 	/**
@@ -86,8 +94,7 @@ public class AwsClientFactory {
 	 */
 	public static TransferManager createTransferManager() {
 		if (ENDPOINT_OVERRIDE != null) {
-			return new TransferManager(withRegionOrEndpoint(AmazonS3ClientBuilder.standard(), Regions.US_EAST_1, ENDPOINT_OVERRIDE)
-					.withCredentials(SynapseAWSCredentialsProviderChain.getInstance()).withPathStyleAccessEnabled(true).build());
+			return new TransferManager(s3ClientBuilder(Regions.US_EAST_1, ENDPOINT_OVERRIDE).build());
 		}
 		return new TransferManager(SynapseAWSCredentialsProviderChain.getInstance());
 	}
