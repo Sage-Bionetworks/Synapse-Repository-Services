@@ -21,7 +21,7 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 | `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test users. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
 | `./local/synapse restart` | Rebuilds the checkout and restarts the backend. The stack's data is kept |
-| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, and no call to real AWS or a Sage service |
+| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, every queue with its dead-letter queue, and no call to real AWS or a Sage service |
 | `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off |
 | `./local/synapse seed` | Seeds the test users again, with fresh access tokens |
 | `./local/synapse status` | What is running, and the addresses |

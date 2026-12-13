@@ -52,10 +52,13 @@ def queue(descriptor):
     attributes = {"VisibilityTimeout": str(descriptor.get("messageVisibilityTimeoutSec", 30))}
     if "messageRetentionPeriodSec" in descriptor:
         attributes["MessageRetentionPeriod"] = str(descriptor["messageRetentionPeriodSec"])
-    if name.endswith(".fifo"):
-        attributes["FifoQueue"] = "true"
+    fifo = {"FifoQueue": "true"} if name.endswith(".fifo") else {}
+    attributes.update(fifo)
     if "deadLetterQueueMaxFailureCount" in descriptor:
-        dead_letter = sqs.create_queue(QueueName=name + "-dead-letter")["QueueUrl"]
+        # SQS lets a FIFO queue send its dead letters only to a FIFO queue, whose name, as Stack-Builder's
+        # SqsQueueDescriptor makes it, ends in .fifo too
+        dead_letter_name = name.removesuffix(".fifo") + "-dead-letter" + (".fifo" if fifo else "")
+        dead_letter = sqs.create_queue(QueueName=dead_letter_name, Attributes=fifo)["QueueUrl"]
         attributes["RedrivePolicy"] = json.dumps({"deadLetterTargetArn": queue_arn(dead_letter),
                                                   "maxReceiveCount": str(descriptor["deadLetterQueueMaxFailureCount"])})
     arn = queue_arn(sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"])
