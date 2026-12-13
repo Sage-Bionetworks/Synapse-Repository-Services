@@ -23,6 +23,7 @@ import org.sagebionetworks.repo.web.FileHandleLinkedException;
 import org.sagebionetworks.repo.web.NotFoundException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.util.Date;
 import java.util.List;
@@ -272,13 +273,14 @@ public interface FileHandleManager {
 	String downloadFileToString(String fileHandleId) throws IOException;
 
 	/**
-	 * Retrieves an S3 file as text, decompressing it if its Content-Encoding is gzip, and refuses it once its
-	 * decompressed content passes maxBytes, whatever size the file handle records.
+	 * Opens an S3 file's content, decompressed when its Content-Encoding is gzip. The caller closes the stream.
 	 *
-	 * @throws IllegalArgumentException if the decompressed content is more than maxBytes, or the content is not valid
-	 *                                  gzip although its Content-Encoding is gzip
+	 * @throws IllegalArgumentException if the file handle is not an S3 file handle
+	 * @throws IOException              if the content cannot be read; when its Content-Encoding is gzip but the content
+	 *                                  is not valid gzip, this method or a read of the stream throws a
+	 *                                  {@link java.util.zip.ZipException} or {@link java.io.EOFException}
 	 */
-	String downloadFileToString(String fileHandleId, int maxBytes) throws IOException;
+	InputStream openDecoded(String fileHandleId) throws IOException;
 
 	/**
 	 * 

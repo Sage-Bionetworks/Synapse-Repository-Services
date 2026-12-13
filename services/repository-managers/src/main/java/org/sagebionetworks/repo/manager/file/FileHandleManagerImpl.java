@@ -6,7 +6,6 @@ import static org.sagebionetworks.downloadtools.FileUtils.DEFAULT_FILE_CHARSET;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
@@ -29,7 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.ZipException;
 
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -1077,23 +1075,19 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	}
 
 	@Override
-	public String downloadFileToString(String fileHandleId, int maxBytes) throws IOException {
-		try (S3Object s3Object = getS3Object(fileHandleId); InputStream decoded = decode(s3Object)) {
-			// The cap applies to the decompressed bytes, so neither the recorded size nor gzip can get past it
-			byte[] bytes = decoded.readNBytes(maxBytes + 1);
-			if (bytes.length > maxBytes) {
-				throw new IllegalArgumentException("The file is larger than " + maxBytes + " bytes.");
-			}
-			Charset charset = ContentTypeUtil.getCharsetFromContentTypeString(s3Object.getObjectMetadata().getContentType());
-			return new String(bytes, charset == null ? DEFAULT_FILE_CHARSET : charset);
-		} catch (ZipException | EOFException e) {
-			throw new IllegalArgumentException("The file is not valid gzip.", e);
-		}
-	}
-
-	private static InputStream decode(S3Object s3Object) throws IOException {
+	public InputStream openDecoded(String fileHandleId) throws IOException {
+		S3Object s3Object = getS3Object(fileHandleId);
 		InputStream content = s3Object.getObjectContent();
-		return GZIP_CONTENT_ENCODING.equals(s3Object.getObjectMetadata().getContentEncoding()) ? new GZIPInputStream(content) : content;
+		if (!GZIP_CONTENT_ENCODING.equals(s3Object.getObjectMetadata().getContentEncoding())) {
+			return content;
+		}
+		try {
+			return new GZIPInputStream(content);
+		} catch (IOException e) {
+			// The gzip header is read here, so content that is not gzip fails before the caller holds the stream
+			content.close();
+			throw e;
+		}
 	}
 
 	private S3Object getS3Object(String fileHandleId) {

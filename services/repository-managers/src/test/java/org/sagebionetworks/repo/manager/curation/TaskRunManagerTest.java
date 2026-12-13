@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,7 +19,6 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -58,10 +56,7 @@ import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
-import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
-import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
-import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.EntityId;
@@ -105,8 +100,6 @@ import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
-import org.sagebionetworks.repo.model.schema.JsonSchema;
-import org.sagebionetworks.repo.model.schema.ValidationResults;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.util.Clock;
 import org.springframework.transaction.support.TransactionCallback;
@@ -142,9 +135,7 @@ public class TaskRunManagerTest {
 	@Mock
 	private EntityManager mockEntityManager;
 	@Mock
-	private JsonSchemaManager mockJsonSchemaManager;
-	@Mock
-	private JsonSchemaValidationManager mockJsonSchemaValidationManager;
+	private SidecarValidator mockSidecarValidator;
 	@Mock
 	private HttpClient mockHttpClient;
 	@Mock
@@ -171,7 +162,6 @@ public class TaskRunManagerTest {
 	// The example of https://www.w3.org/TR/trace-context/#examples-of-http-traceparent-headers
 	private static final String TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 	private static final Pattern NEW_TRACEPARENT = Pattern.compile("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
-	private static final String SIDECAR_JSON = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}";
 
 	private final Date createdOn = new Date(1_700_000_000_000L);
 	private UserInfo runAsUser;
@@ -180,7 +170,6 @@ public class TaskRunManagerTest {
 	private CurationTask uploadTask;
 	private TaskExecutorRegistration intake;
 	private TaskExecutorRegistration cirro;
-	private JsonSchema sidecarSchema;
 	private FileHandle sidecar;
 
 	@BeforeEach
@@ -190,7 +179,7 @@ public class TaskRunManagerTest {
 		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockAuthorizationManager, mockTaskRunDao, mockTaskExecutorDao,
 				mockExchangePolicyDao, mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenDao, mockNotificationManager,
 				mockFileHandleManager,
-				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockHttpClient,
+				mockEntityManager, mockSidecarValidator, mockHttpClient,
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
 		runAsUser = new UserInfo(false, RUN_AS_ID, AuthorizationConstants.DEFAULT_REALM_ID);
@@ -227,10 +216,9 @@ public class TaskRunManagerTest {
 				.setOauthClientId("666")
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"))
 				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
-		sidecarSchema = new JsonSchema().set$id("org.sage-sidecar-1.0.0");
 		// The largest sidecar accepted
 		sidecar = new S3FileHandle().setId("fh-1").setFileName("batch-1.sidecar.json").setCreatedBy(CONTRIBUTOR_ID.toString())
-				.setContentSize((long) TaskRunManager.MAX_SIDECAR_BYTES);
+				.setContentSize(SidecarValidator.MAX_SIDECAR_BYTES);
 	}
 
 	/**
@@ -294,13 +282,10 @@ public class TaskRunManagerTest {
 				.when(mockTransactionTemplate).execute(any(TransactionCallback.class));
 	}
 
-	private void stubSidecar(String json, boolean valid) throws IOException {
+	private void stubSidecar(String batchId) {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
-		when(mockFileHandleManager.downloadFileToString("fh-1", TaskRunManager.MAX_SIDECAR_BYTES)).thenReturn(json);
-		when(mockJsonSchemaManager.getValidationSchema("org.sage-sidecar-1.0.0")).thenReturn(sidecarSchema);
-		when(mockJsonSchemaValidationManager.validate(sidecarSchema, new JsonObjectSubject(new JSONObject(json))))
-				.thenReturn(new ValidationResults().setIsValid(valid).setValidationErrorMessage(valid ? null : "#: required key [batchId] not found"));
+		when(mockSidecarValidator.validate("org.sage-sidecar-1.0.0", "fh-1", SidecarValidator.MAX_SIDECAR_BYTES)).thenReturn(batchId);
 	}
 
 	private TaskRun expectedSubmissionRun(Long versionNumber) {
@@ -327,8 +312,8 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
-	public void testSubmitWithNewSidecar() throws IOException {
-		stubSidecar(SIDECAR_JSON, true);
+	public void testSubmitWithNewSidecar() {
+		stubSidecar("batch-1");
 		stubTransactionToRunCallback();
 		EntityLookupRequest lookup = new EntityLookupRequest().setParentId("syn12").setEntityName("batch-1.sidecar.json");
 		when(mockEntityManager.lookupChild(contributor, lookup)).thenThrow(new NotFoundException("no child"));
@@ -347,10 +332,10 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
-	public void testSubmitWithNoTraceparent() throws IOException {
+	public void testSubmitWithNoTraceparent() {
 		// A UserInfo built outside a request has no traceparent
 		contributor.setContext(new CallersContext());
-		stubSidecar(SIDECAR_JSON, true);
+		stubSidecar("batch-1");
 		stubTransactionToRunCallback();
 		EntityLookupRequest lookup = new EntityLookupRequest().setParentId("syn12").setEntityName("batch-1.sidecar.json");
 		when(mockEntityManager.lookupChild(contributor, lookup)).thenReturn(new EntityId().setId("syn99"));
@@ -367,8 +352,8 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
-	public void testSubmitWithExistingSidecarName() throws IOException {
-		stubSidecar(SIDECAR_JSON, true);
+	public void testSubmitWithExistingSidecarName() {
+		stubSidecar("batch-1");
 		stubTransactionToRunCallback();
 		EntityLookupRequest lookup = new EntityLookupRequest().setParentId("syn12").setEntityName("batch-1.sidecar.json");
 		when(mockEntityManager.lookupChild(contributor, lookup)).thenReturn(new EntityId().setId("syn99"));
@@ -466,38 +451,27 @@ public class TaskRunManagerTest {
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.submit(contributor, TASK_ID, submission()));
 
-		verifyNoInteractions(mockJsonSchemaValidationManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+		verifyNoInteractions(mockSidecarValidator, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
 	@Test
-	public void testSubmitWithSidecarNotJsonObject() throws IOException {
+	public void testSubmitWithInvalidSidecar() {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
-		when(mockFileHandleManager.downloadFileToString("fh-1", TaskRunManager.MAX_SIDECAR_BYTES)).thenReturn("[\"batch-1\"]");
+		when(mockSidecarValidator.validate("org.sage-sidecar-1.0.0", "fh-1", SidecarValidator.MAX_SIDECAR_BYTES))
+				.thenThrow(new IllegalArgumentException("The sidecar does not match org.sage-sidecar-1.0.0: #/distribution/1: required key [fileName] not found"));
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
 
-		assertEquals("The sidecar must be a JSON object.", message);
-		verifyNoInteractions(mockJsonSchemaValidationManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
-	}
-
-	@Test
-	public void testSubmitWithSidecarNotMatchingSchema() throws IOException {
-		String json = "{\"files\":[\"a.fastq\"]}";
-		stubSidecar(json, false);
-
-		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
-
-		assertEquals("The sidecar does not match org.sage-sidecar-1.0.0: #: required key [batchId] not found", message);
+		assertEquals("The sidecar does not match org.sage-sidecar-1.0.0: #/distribution/1: required key [fileName] not found", message);
 		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
 	@ParameterizedTest
 	@NullSource
-	@ValueSource(longs = { TaskRunManager.MAX_SIDECAR_BYTES + 1 })
-	public void testSubmitWithSidecarSizeUnknownOrTooLarge(Long contentSize) throws IOException {
+	@ValueSource(longs = { SidecarValidator.MAX_SIDECAR_BYTES + 1 })
+	public void testSubmitWithSidecarSizeUnknownOrTooLarge(Long contentSize) {
 		sidecar.setContentSize(contentSize);
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
@@ -505,48 +479,19 @@ public class TaskRunManagerTest {
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
 
-		assertEquals("The sidecar must be at most 1048576 bytes.", message);
-		verify(mockFileHandleManager, never()).downloadFileToString(any(), anyInt());
-		verifyNoInteractions(mockJsonSchemaValidationManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+		assertEquals("The sidecar must be at most 1073741824 bytes.", message);
+		verifyNoInteractions(mockSidecarValidator, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
 	@Test
-	public void testSubmitWithSidecarPastLimitOnceRead() throws IOException {
-		// The recorded size passes, as it can on an external handle or a gzipped object, but the read stops at the limit
-		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
-		when(mockFileHandleManager.downloadFileToString("fh-1", TaskRunManager.MAX_SIDECAR_BYTES))
-				.thenThrow(new IllegalArgumentException("The file is larger than 1048576 bytes."));
-
-		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
-
-		assertEquals("The file is larger than 1048576 bytes.", message);
-		verifyNoInteractions(mockJsonSchemaValidationManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
-	}
-
-	@Test
-	public void testSubmitWithBatchIdMakingNextDataTypeTooLong() throws IOException {
+	public void testSubmitWithBatchIdMakingNextDataTypeTooLong() {
 		// qc:source-1: and 245 characters is one more than CURATION_TASK.DATA_TYPE holds
-		String json = new JSONObject().put("batchId", "b".repeat(245)).toString();
-		stubSidecar(json, true);
+		stubSidecar("b".repeat(245));
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
 
 		assertEquals("The batchId makes the next task's dataType longer than 256 characters.", message);
-		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
-	}
-
-	@ParameterizedTest
-	@ValueSource(strings = { "{\"batchId\":7}", "{\"batchId\":\" \"}", "{\"files\":[]}" })
-	public void testSubmitWithSidecarWithoutStringBatchId(String json) throws IOException {
-		stubSidecar(json, true);
-
-		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
-
-		assertEquals("The sidecar must have a string batchId.", message);
 		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 

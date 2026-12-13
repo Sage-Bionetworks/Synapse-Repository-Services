@@ -356,8 +356,11 @@ public class CurationTaskController {
 
     /**
      * Submit a batch's sidecar to an Upload Task. The caller must be the task's assignee, or a member of the assignee
-     * team, and must have uploaded the sidecar. The sidecar must be a JSON object of at most 1 MiB that validates
-     * against the task's sidecarSchemaId and has a string batchId. It is stored as a FileEntity, named by the sidecar's
+     * team, and must have uploaded the sidecar. The sidecar, decoded by its Content-Encoding, must be a JSON object of
+     * at most 1 GiB, and at most 100 times its recorded size, that validates against the task's sidecarSchemaId and
+     * has a batchId that matches ^[A-Za-z0-9._:-]+$; a failure names the first invalid entry by its JSON pointer. Each
+     * entry of a top-level array the schema declares with items alone is validated on its own, and must be at most
+     * 1 MiB, as must the rest of the sidecar. It is stored as a FileEntity, named by the sidecar's
      * file name, in the task's submissions folder; a sidecar with the same name is stored as a new version. A valid
      * submission creates a PENDING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>
      * of the task's executor, which Synapse then invokes. A submission that fails any check creates no run.

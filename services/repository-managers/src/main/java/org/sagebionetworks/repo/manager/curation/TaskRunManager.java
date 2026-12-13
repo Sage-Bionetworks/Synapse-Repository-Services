@@ -1,7 +1,6 @@
 package org.sagebionetworks.repo.manager.curation;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -17,17 +16,13 @@ import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.json.JSONException;
 import org.json.JSONObject;
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.TraceParent;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
-import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
-import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
-import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.FileEntity;
 import org.sagebionetworks.repo.model.NameConflictException;
@@ -66,7 +61,6 @@ import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
-import org.sagebionetworks.repo.model.schema.ValidationResults;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.util.Clock;
@@ -105,13 +99,10 @@ public class TaskRunManager {
 	// An executor verifies and exchanges the subject token before it answers, which takes longer than a webhook's 2 s
 	static final Duration INVOCATION_TIMEOUT = Duration.ofSeconds(10);
 
-	// The sidecar is read into memory on a request thread
-	static final int MAX_SIDECAR_BYTES = 1_048_576;
 	// The size of CURATION_TASK.DATA_TYPE
 	static final int MAX_DATA_TYPE_LENGTH = 256;
 	static final String BATCH_ID_VARIABLE = "${batchId}";
 
-	private static final String BATCH_ID = "batchId";
 	private static final String SOURCE_ID_VARIABLE = "${sourceId}";
 	private static final int NO_ANSWER = -1;
 
@@ -128,8 +119,7 @@ public class TaskRunManager {
 	private final TaskRunNotificationManager taskRunNotificationManager;
 	private final FileHandleManager fileHandleManager;
 	private final EntityManager entityManager;
-	private final JsonSchemaManager jsonSchemaManager;
-	private final JsonSchemaValidationManager jsonSchemaValidationManager;
+	private final SidecarValidator sidecarValidator;
 	private final HttpClient webhookHttpClient;
 	private final TransactionTemplate readCommitedTransactionTemplate;
 	private final Clock clock;
@@ -141,7 +131,7 @@ public class TaskRunManager {
 			OAuthClientTokenExchangePolicyDao exchangePolicyDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
 			OpenIDConnectManager openIDConnectManager, OAuthRefreshTokenDao oauthRefreshTokenDao,
 			TaskRunNotificationManager taskRunNotificationManager, FileHandleManager fileHandleManager, EntityManager entityManager,
-			JsonSchemaManager jsonSchemaManager, JsonSchemaValidationManager jsonSchemaValidationManager,
+			SidecarValidator sidecarValidator,
 			@Qualifier("webhookHttpClient") HttpClient webhookHttpClient,
 			@Qualifier("readCommitedTransactionTemplate") TransactionTemplate readCommitedTransactionTemplate, Clock clock,
 			StackConfiguration stackConfiguration) {
@@ -158,8 +148,7 @@ public class TaskRunManager {
 		this.taskRunNotificationManager = taskRunNotificationManager;
 		this.fileHandleManager = fileHandleManager;
 		this.entityManager = entityManager;
-		this.jsonSchemaManager = jsonSchemaManager;
-		this.jsonSchemaValidationManager = jsonSchemaValidationManager;
+		this.sidecarValidator = sidecarValidator;
 		this.webhookHttpClient = webhookHttpClient;
 		this.readCommitedTransactionTemplate = readCommitedTransactionTemplate;
 		this.clock = clock;
@@ -175,8 +164,8 @@ public class TaskRunManager {
 	 *
 	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, or calls
 	 *                                  with a run's access token
-	 * @throws IllegalArgumentException if the attestation is not accepted, the sidecar is over 1 MiB or is not a JSON
-	 *                                  object that matches the task's sidecar schema and has a string batchId, or the
+	 * @throws IllegalArgumentException if the attestation is not accepted, the sidecar's file handle records no size or
+	 *                                  one over 1 GiB, the sidecar fails {@link SidecarValidator#validate}, or its
 	 *                                  batchId makes the next task's dataType too long
 	 */
 	public TaskRun submit(UserInfo user, Long taskId, TaskSubmissionRequest request) {
@@ -201,9 +190,10 @@ public class TaskRunManager {
 			throw new UnauthorizedException("Only the task's assignee may submit to it.");
 		}
 		FileHandle sidecar = fileHandleManager.getRawFileHandle(user, request.getSidecarFileHandleId());
-		ValidateArgument.requirement(sidecar.getContentSize() != null && sidecar.getContentSize() <= MAX_SIDECAR_BYTES,
-				"The sidecar must be at most " + MAX_SIDECAR_BYTES + " bytes.");
-		String batchId = validateSidecar(upload.getSidecarSchemaId(), sidecar.getId());
+		// Refuses a sidecar before reading it; the validator also counts its decoded bytes, which the recorded size does not bound
+		ValidateArgument.requirement(sidecar.getContentSize() != null && sidecar.getContentSize() <= SidecarValidator.MAX_SIDECAR_BYTES,
+				"The sidecar must be at most " + SidecarValidator.MAX_SIDECAR_BYTES + " bytes.");
+		String batchId = sidecarValidator.validate(upload.getSidecarSchemaId(), sidecar.getId(), sidecar.getContentSize());
 		// The completion that creates the next task must not fail on its dataType
 		if (upload.getNextTaskTemplate() != null) {
 			ValidateArgument.requirement(getNextDataType(upload, batchId).length() <= MAX_DATA_TYPE_LENGTH,
@@ -700,26 +690,6 @@ public class TaskRunManager {
 
 	private static TaskRunEvent event(Long runId, TaskRunEventType type) {
 		return new TaskRunEvent().setRunId(runId).setType(type);
-	}
-
-	private String validateSidecar(String sidecarSchemaId, String fileHandleId) {
-		JSONObject sidecar;
-		try {
-			sidecar = new JSONObject(fileHandleManager.downloadFileToString(fileHandleId, MAX_SIDECAR_BYTES));
-		} catch (JSONException e) {
-			throw new IllegalArgumentException("The sidecar must be a JSON object.");
-		} catch (IOException e) {
-			throw new UncheckedIOException(e);
-		}
-		ValidationResults results = jsonSchemaValidationManager.validate(jsonSchemaManager.getValidationSchema(sidecarSchemaId),
-				new JsonObjectSubject(sidecar));
-		if (!Boolean.TRUE.equals(results.getIsValid())) {
-			throw new IllegalArgumentException("The sidecar does not match " + sidecarSchemaId + ": " + results.getValidationErrorMessage());
-		}
-		if (!(sidecar.opt(BATCH_ID) instanceof String batchId) || batchId.isBlank()) {
-			throw new IllegalArgumentException("The sidecar must have a string batchId.");
-		}
-		return batchId;
 	}
 
 	/**

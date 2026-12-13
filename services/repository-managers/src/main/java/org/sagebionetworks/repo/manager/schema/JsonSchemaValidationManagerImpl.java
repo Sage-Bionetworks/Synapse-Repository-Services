@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 import org.everit.json.schema.Schema;
 import org.everit.json.schema.Validator;
@@ -49,11 +50,28 @@ public class JsonSchemaValidationManagerImpl implements JsonSchemaValidationMana
 		}
 	}
 
+	@Override
+	public Function<List<JsonSubject>, List<ValidationResults>> getBatchValidator(JsonSchema schema) {
+		Schema schemaValidator = validatorFactory.buildValidator(schema, false);
+		return subjects -> {
+			try {
+				return doValidate(schema, schemaValidator, subjects);
+			} catch (JSONObjectAdapterException e) {
+				throw new RuntimeException(e);
+			}
+		};
+	}
+
 	List<ValidationResults> doValidate(JsonSchema jsonSchema, List<JsonSubject> subjects) throws JSONObjectAdapterException {
 		ValidateArgument.requiredNotEmpty(subjects, "subject");
 		boolean useDefaults= false;
 		Schema schemaValidator = validatorFactory.buildValidator(jsonSchema, useDefaults);
-		
+		return doValidate(jsonSchema, schemaValidator, subjects);
+	}
+
+	private static List<ValidationResults> doValidate(JsonSchema jsonSchema, Schema schemaValidator, List<JsonSubject> subjects)
+			throws JSONObjectAdapterException {
+		ValidateArgument.requiredNotEmpty(subjects, "subject");
 		List<ValidationResults> results = new ArrayList<>(subjects.size());
 		
 		for (JsonSubject subject : subjects) {

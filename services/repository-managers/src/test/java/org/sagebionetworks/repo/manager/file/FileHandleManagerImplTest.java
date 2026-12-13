@@ -1,5 +1,6 @@
 package org.sagebionetworks.repo.manager.file;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -28,6 +29,7 @@ import static org.sagebionetworks.repo.model.AuthorizationConstants.DEFAULT_REAL
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -50,6 +52,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.zip.GZIPOutputStream;
+import java.util.zip.ZipException;
 
 import org.apache.commons.io.FileUtils;
 import org.junit.jupiter.api.BeforeEach;
@@ -3281,96 +3284,81 @@ public class FileHandleManagerImplTest {
 		return compressed.toByteArray();
 	}
 
-	@Test
-	public void testDownloadFileToStringWithMaxBytesAndContentWithinLimit() throws IOException {
-		stubS3Object("123", "{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8), null);
+	/**
+	 * S3 content that records whether it was closed.
+	 */
+	private static class TrackedContent extends ByteArrayInputStream {
+		private boolean closed;
 
-		// call under test
-		String content = manager.downloadFileToString("123", 1024);
+		TrackedContent(byte[] content) {
+			super(content);
+		}
 
-		assertEquals("{\"batchId\":\"b1\"}", content);
+		@Override
+		public void close() throws IOException {
+			closed = true;
+			super.close();
+		}
 	}
 
 	@Test
-	public void testDownloadFileToStringWithMaxBytesAndContentAtLimit() throws IOException {
-		stubS3Object("123", new byte[1024], null);
-
-		// call under test
-		String content = manager.downloadFileToString("123", 1024);
-
-		assertEquals(1024, content.length());
-	}
-
-	@Test
-	public void testDownloadFileToStringWithMaxBytesAndContentPastLimit() {
-		ByteArrayInputStream content = new ByteArrayInputStream(new byte[4096]);
+	public void testOpenDecodedWithPlainContent() throws IOException {
+		byte[] json = "{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8);
+		TrackedContent content = new TrackedContent(json);
 		stubS3Object("123", content, null);
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
-				.getMessage();
+		try (InputStream decoded = manager.openDecoded("123")) {
+			assertArrayEquals(json, decoded.readAllBytes());
+		}
 
-		assertEquals("The file is larger than 1024 bytes.", message);
-		// The read stops one byte past the limit
-		assertEquals(4096 - 1025, content.available());
+		assertTrue(content.closed);
 	}
 
 	@Test
-	public void testDownloadFileToStringWithMaxBytesAndGzipWithinLimit() throws IOException {
-		stubS3Object("123", gzip("{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8)), "gzip");
+	public void testOpenDecodedWithGzipContent() throws IOException {
+		byte[] json = "{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8);
+		TrackedContent content = new TrackedContent(gzip(json));
+		stubS3Object("123", content, "gzip");
 
 		// call under test
-		String content = manager.downloadFileToString("123", 1024);
+		try (InputStream decoded = manager.openDecoded("123")) {
+			assertArrayEquals(json, decoded.readAllBytes());
+		}
 
-		assertEquals("{\"batchId\":\"b1\"}", content);
+		assertTrue(content.closed);
 	}
 
 	@Test
-	public void testDownloadFileToStringWithMaxBytesAndGzipInflatingPastLimit() throws IOException {
-		byte[] compressed = gzip(new byte[100 * 1024]);
-		// Only the decompressed content is past the limit
-		assertTrue(compressed.length < 1024);
-		stubS3Object("123", compressed, "gzip");
+	public void testOpenDecodedWithGzipEncodingOfPlainContent() {
+		TrackedContent content = new TrackedContent("{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8));
+		stubS3Object("123", content, "gzip");
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
-				.getMessage();
+		assertThrows(ZipException.class, () -> manager.openDecoded("123"));
 
-		assertEquals("The file is larger than 1024 bytes.", message);
+		assertTrue(content.closed);
 	}
 
 	@Test
-	public void testDownloadFileToStringWithMaxBytesAndGzipEncodingOfPlainContent() {
-		stubS3Object("123", "{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8), "gzip");
-
-		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
-				.getMessage();
-
-		assertEquals("The file is not valid gzip.", message);
-	}
-
-	@Test
-	public void testDownloadFileToStringWithMaxBytesAndTruncatedGzip() throws IOException {
+	public void testOpenDecodedWithTruncatedGzip() throws IOException {
 		byte[] compressed = gzip("{\"batchId\":\"b1\"}".getBytes(StandardCharsets.UTF_8));
 		stubS3Object("123", Arrays.copyOf(compressed, compressed.length / 2), "gzip");
 
-		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
-				.getMessage();
-
-		assertEquals("The file is not valid gzip.", message);
+		try (InputStream decoded = manager.openDecoded("123")) {
+			// call under test
+			assertThrows(EOFException.class, decoded::readAllBytes);
+		}
 	}
 
 	@Test
-	public void testDownloadFileToStringWithMaxBytesAndExternalFileHandle() {
+	public void testOpenDecodedWithExternalFileHandle() {
 		ExternalFileHandle handle = new ExternalFileHandle();
 		handle.setId("123");
 		when(mockFileHandleDao.get("123")).thenReturn(handle);
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.downloadFileToString("123", 1024))
-				.getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.openDecoded("123")).getMessage();
 
 		assertEquals("File: 123 is not an S3 file.", message);
 		verify(mockS3Client, never()).getObject(anyString(), anyString());
