@@ -13,6 +13,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -23,7 +24,6 @@ import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
-import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
@@ -35,6 +35,7 @@ import org.sagebionetworks.repo.model.ObjectType;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
@@ -91,6 +92,8 @@ public class TaskRunManager {
 	static final long DUE_RUNS_PER_CYCLE = 10L;
 	static final String CIRRO_INPUT = "synapse-run://samplesheet.csv";
 	static final String ATTEMPTS_USED = "Every invocation attempt failed.";
+	static final String NEXT_TASK_NOT_CREATED = "The run succeeded, but its next task could not be created.";
+	static final String NEXT_TASK_NOT_PERMITTED = "The run succeeded, but the run-as user can no longer create the next task in the task's project.";
 	static final BodyHandler<Void> DISCARDING_BODY_HANDLER = BodyHandlers.discarding();
 	// An executor verifies and exchanges the subject token before it answers, which takes longer than a webhook's 2 s
 	static final Duration INVOCATION_TIMEOUT = Duration.ofSeconds(10);
@@ -114,7 +117,8 @@ public class TaskRunManager {
 	private final OAuthClientDao oauthClientDao;
 	private final UserStatusDao userStatusDao;
 	private final OpenIDConnectManager openIDConnectManager;
-	private final OAuthRefreshTokenManager oauthRefreshTokenManager;
+	private final OAuthRefreshTokenDao oauthRefreshTokenDao;
+	private final TaskRunNotificationManager taskRunNotificationManager;
 	private final FileHandleManager fileHandleManager;
 	private final EntityManager entityManager;
 	private final JsonSchemaManager jsonSchemaManager;
@@ -128,9 +132,9 @@ public class TaskRunManager {
 	public TaskRunManager(CurationTaskDao curationTaskDao, CurationTaskManager curationTaskManager,
 			AuthorizationManager authorizationManager, TaskRunDao taskRunDao, TaskExecutorDao taskExecutorDao,
 			OAuthClientTokenExchangePolicyDao exchangePolicyDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
-			OpenIDConnectManager openIDConnectManager, OAuthRefreshTokenManager oauthRefreshTokenManager,
-			FileHandleManager fileHandleManager, EntityManager entityManager, JsonSchemaManager jsonSchemaManager,
-			JsonSchemaValidationManager jsonSchemaValidationManager,
+			OpenIDConnectManager openIDConnectManager, OAuthRefreshTokenDao oauthRefreshTokenDao,
+			TaskRunNotificationManager taskRunNotificationManager, FileHandleManager fileHandleManager, EntityManager entityManager,
+			JsonSchemaManager jsonSchemaManager, JsonSchemaValidationManager jsonSchemaValidationManager,
 			@Qualifier("webhookHttpClient") HttpClient webhookHttpClient,
 			@Qualifier("readCommitedTransactionTemplate") TransactionTemplate readCommitedTransactionTemplate, Clock clock,
 			StackConfiguration stackConfiguration) {
@@ -143,7 +147,8 @@ public class TaskRunManager {
 		this.oauthClientDao = oauthClientDao;
 		this.userStatusDao = userStatusDao;
 		this.openIDConnectManager = openIDConnectManager;
-		this.oauthRefreshTokenManager = oauthRefreshTokenManager;
+		this.oauthRefreshTokenDao = oauthRefreshTokenDao;
+		this.taskRunNotificationManager = taskRunNotificationManager;
 		this.fileHandleManager = fileHandleManager;
 		this.entityManager = entityManager;
 		this.jsonSchemaManager = jsonSchemaManager;
@@ -348,7 +353,8 @@ public class TaskRunManager {
 	 * The executor's completion of a RUNNING run, authorized by the run's access token. The run's tokens are revoked,
 	 * so a retried completion is unauthenticated. When the outcome is SUCCEEDED, an Upload Task's next task is created
 	 * with a run of its own, once per batch, if the run-as user may still create in the task's project. The completion
-	 * commits first, so a next task that cannot be created leaves the run COMPLETED.
+	 * commits first, so a next task that cannot be created leaves the run COMPLETED, with a NEXT_TASK_FAILED event, and
+	 * the run-as user and the task's onErrorNotifyPrincipalId are messaged.
 	 *
 	 * @param user the run-as user, whom the run's access token authenticates
 	 * @throws NameConflictException if the run is not RUNNING
@@ -358,16 +364,25 @@ public class TaskRunManager {
 		ValidateArgument.required(request.getOutcome(), "outcome");
 		TaskRun completed = readCommitedTransactionTemplate.execute(status -> commitCompletion(user, taskId, runId, request));
 		if (TaskRunOutcome.SUCCEEDED == request.getOutcome()) {
-			try {
-				readCommitedTransactionTemplate.execute(status -> {
-					startNextTask(user, getTask(taskId), completed);
-					return null;
-				});
-			} catch (RuntimeException e) {
-				LOG.error("Run {} of task {} completed, but its next task was not created.", runId, taskId, e);
-			}
+			getNextTaskProblem(user, taskId, completed).ifPresent(reason -> {
+				taskRunDao.addEvent(event(runId, TaskRunEventType.NEXT_TASK_FAILED).setMessage(reason));
+				notifyErrorContacts(completed, reason);
+			});
 		}
 		return completed;
+	}
+
+	/**
+	 * @return why the next task of the completed run was not created, if it was not; a batch whose next task exists
+	 *         already, and a task with no nextTaskTemplate, have no problem
+	 */
+	private Optional<String> getNextTaskProblem(UserInfo runAs, Long taskId, TaskRun completed) {
+		try {
+			return readCommitedTransactionTemplate.execute(status -> startNextTask(runAs, getTask(taskId), completed));
+		} catch (RuntimeException e) {
+			LOG.error("Run {} of task {} completed, but its next task was not created.", completed.getRunId(), taskId, e);
+			return Optional.of(NEXT_TASK_NOT_CREATED);
+		}
 	}
 
 	private TaskRun commitCompletion(UserInfo user, Long taskId, Long runId, TaskRunCompleteRequest request) {
@@ -380,11 +395,20 @@ public class TaskRunManager {
 				.setResultFileHandleId(request.getResultFileHandleId()));
 		taskRunDao.addEvent(event(runId, TaskRunEventType.COMPLETED).setPrincipalId(user.getId().toString())
 				.setMessage(request.getOutcome().name()));
-		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> {
-			oauthRefreshTokenManager.revokeRefreshToken(user, tokenId.toString());
-			taskRunDao.addEvent(event(runId, TaskRunEventType.TOKENS_REVOKED).setPrincipalId(user.getId().toString()));
-		});
+		revokeTokens(runId, user.getId());
 		return completed;
+	}
+
+	/**
+	 * Revokes the run's refresh token, which deletes every access token it issued, whoever the caller is.
+	 *
+	 * @param principalId the user whose request revokes the tokens, or null when Synapse revokes them on its own
+	 */
+	private void revokeTokens(Long runId, Long principalId) {
+		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> {
+			oauthRefreshTokenDao.deleteToken(tokenId.toString());
+			taskRunDao.addEvent(event(runId, TaskRunEventType.TOKENS_REVOKED).setPrincipalId(principalId == null ? null : principalId.toString()));
+		});
 	}
 
 	/**
@@ -414,7 +438,7 @@ public class TaskRunManager {
 		}
 		long attempt = claimed.get();
 		if (attempt > MAX_ATTEMPTS) {
-			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, ATTEMPTS_USED);
+			needsAttentionIf(runId, TaskRunManager::isPending, ATTEMPTS_USED);
 			return;
 		}
 		TaskExecutorRegistration executor = taskExecutorDao.get(run.getExecutorId()).orElse(null);
@@ -422,7 +446,7 @@ public class TaskRunManager {
 		Long runAs = Long.valueOf(run.getRunAs());
 		Optional<String> problem = getInvocationProblem(executor, policy, runAs);
 		if (problem.isPresent()) {
-			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, problem.get());
+			needsAttentionIf(runId, TaskRunManager::isPending, problem.get());
 			return;
 		}
 		String subjectToken = openIDConnectManager.createTaskRunSubjectToken(runAs, executor.getOauthClientId(), run.getTaskId(), runId,
@@ -504,30 +528,61 @@ public class TaskRunManager {
 	 */
 	private void recordResponse(Long runId, long attempt, int status) {
 		if (status == HttpStatus.ACCEPTED.value() || status == HttpStatus.CONFLICT.value()) {
-			setStateIfPending(runId, TaskRunState.RUNNING, null);
+			moveIf(runId, TaskRunManager::isPending, TaskRunState.RUNNING, null);
 		} else if (status == HttpStatus.TOO_MANY_REQUESTS.value() || status / 100 == 5 || status == NO_ANSWER) {
 			if (attempt >= MAX_ATTEMPTS) {
-				setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, ATTEMPTS_USED);
+				needsAttentionIf(runId, TaskRunManager::isPending, ATTEMPTS_USED);
 			}
 		} else {
-			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, "The executor rejected the invocation with status " + status + ".");
+			needsAttentionIf(runId, TaskRunManager::isPending, "The executor rejected the invocation with status " + status + ".");
 		}
 	}
 
+	private static boolean isPending(TaskRun run) {
+		return TaskRunState.PENDING == run.getState();
+	}
+
 	/**
-	 * The executor's token exchange can start a run at any time, so a run leaves PENDING only if no one else moved it.
-	 * A move to NEEDS_ATTENTION is recorded as an event with its reason.
+	 * The executor's token exchange, a status report or another worker can move a run at any time, so the run moves
+	 * only if it still passes the check under its lock.
+	 *
+	 * @return the moved run, or empty if the run no longer passes the check
 	 */
-	private void setStateIfPending(Long runId, TaskRunState state, String message) {
-		readCommitedTransactionTemplate.execute(status -> taskRunDao.getForUpdate(runId)
-				.filter(run -> TaskRunState.PENDING == run.getState())
-				.map(run -> {
-					TaskRun moved = taskRunDao.update(run.setState(state).setMessage(message));
-					if (TaskRunState.NEEDS_ATTENTION == state) {
-						taskRunDao.addEvent(event(runId, TaskRunEventType.NEEDS_ATTENTION).setMessage(message));
-					}
-					return moved;
-				}));
+	private Optional<TaskRun> moveIf(Long runId, Predicate<TaskRun> expected, TaskRunState state, String message) {
+		return readCommitedTransactionTemplate.execute(status -> taskRunDao.getForUpdate(runId).filter(expected).map(run -> {
+			TaskRun moved = taskRunDao.update(run.setState(state).setMessage(message));
+			if (TaskRunState.NEEDS_ATTENTION == state) {
+				recordNeedsAttention(runId, message);
+			}
+			return moved;
+		}));
+	}
+
+	/**
+	 * Moves the run to NEEDS_ATTENTION if it still passes the check, then tells its error contacts.
+	 */
+	private void needsAttentionIf(Long runId, Predicate<TaskRun> expected, String reason) {
+		moveIf(runId, expected, TaskRunState.NEEDS_ATTENTION, reason).ifPresent(run -> notifyErrorContacts(run, reason));
+	}
+
+	/**
+	 * A run that needs attention records why, and its executor stops acting for the run-as user, in the transaction
+	 * that moves the run.
+	 */
+	private void recordNeedsAttention(Long runId, String reason) {
+		taskRunDao.addEvent(event(runId, TaskRunEventType.NEEDS_ATTENTION).setMessage(reason));
+		revokeTokens(runId, null);
+	}
+
+	/**
+	 * A notice reports a change that has committed, so a notice that fails is logged and changes nothing.
+	 */
+	private void notifyErrorContacts(TaskRun run, String reason) {
+		try {
+			taskRunNotificationManager.sendNotice(getTask(run.getTaskId()), run, reason);
+		} catch (RuntimeException e) {
+			LOG.error("The notice about run {} of task {} was not sent.", run.getRunId(), run.getTaskId(), e);
+		}
 	}
 
 	/**
@@ -582,9 +637,12 @@ public class TaskRunManager {
 		return entityManager.getEntity(user, entityId, FileEntity.class);
 	}
 
-	private void startNextTask(UserInfo runAs, CurationTask task, TaskRun run) {
+	/**
+	 * @return why the next task was not created, if the run-as user may no longer create it
+	 */
+	private Optional<String> startNextTask(UserInfo runAs, CurationTask task, TaskRun run) {
 		if (!(task.getTaskProperties() instanceof UploadTaskProperties upload) || upload.getNextTaskTemplate() == null) {
-			return;
+			return Optional.empty();
 		}
 		NextTaskTemplate template = upload.getNextTaskTemplate();
 		String dataType = getNextDataType(upload, run.getBatchId());
@@ -592,11 +650,11 @@ public class TaskRunManager {
 		curationTaskDao.getEtagForCurationTaskForUpdate(task.getTaskId());
 		if (curationTaskDao.doesDataTypeExist(KeyFactory.stringToKey(task.getProjectId()), dataType)) {
 			// An earlier run of the same batch already started the next task.
-			return;
+			return Optional.empty();
 		}
 		// The run-as user may have lost CREATE since saving the task
 		if (!authorizationManager.canAccess(runAs, task.getProjectId(), ObjectType.ENTITY, ACCESS_TYPE.CREATE).isAuthorized()) {
-			return;
+			return Optional.of(NEXT_TASK_NOT_PERMITTED);
 		}
 		// The run-as user checked the template and consented to its executor when they saved this task; the run's own
 		// access token, which authenticates this completion, must not record consent again
@@ -607,6 +665,7 @@ public class TaskRunManager {
 				.setTaskProperties(new ExternalExecutionTaskProperties()
 						.setExecutorId(template.getExecutorId())
 						.setRunAsPrincipalId(runAs.getId())
+						.setOnErrorNotifyPrincipalId(template.getOnErrorNotifyPrincipalId())
 						.setInputTaskId(task.getTaskId())
 						.setInputRunId(run.getRunId())));
 		createRun(new TaskRun()
@@ -615,6 +674,7 @@ public class TaskRunManager {
 				.setSubmittedBy(run.getRunAs())
 				.setRunAs(run.getRunAs())
 				.setExecutorId(template.getExecutorId()), TaskRunEventType.STARTED);
+		return Optional.empty();
 	}
 
 	private static String getNextDataType(UploadTaskProperties upload, String batchId) {

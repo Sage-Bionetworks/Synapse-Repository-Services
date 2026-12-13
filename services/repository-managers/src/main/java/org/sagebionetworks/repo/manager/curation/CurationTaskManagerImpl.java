@@ -10,8 +10,10 @@ import java.util.stream.Collectors;
 import org.sagebionetworks.repo.manager.AccessControlListManager;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
+import org.sagebionetworks.repo.manager.MessageManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
+import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.EntityType;
 import org.sagebionetworks.repo.model.NextPageToken;
@@ -55,11 +57,12 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
     private final UserGroupDAO userGroupDao;
     private final TaskExecutorDao taskExecutorDao;
     private final OpenIDConnectManager openIDConnectManager;
+    private final MessageManager messageManager;
 
     @Autowired
     public CurationTaskManagerImpl(CurationTaskDao curationTaskDao, AuthorizationManager authorizationManager,
             AccessControlListManager aclManager, EntityManager entityManager, UserGroupDAO userGroupDao,
-            TaskExecutorDao taskExecutorDao, OpenIDConnectManager openIDConnectManager) {
+            TaskExecutorDao taskExecutorDao, OpenIDConnectManager openIDConnectManager, MessageManager messageManager) {
         this.curationTaskDao = curationTaskDao;
         this.authorizationManager = authorizationManager;
         this.aclManager = aclManager;
@@ -67,6 +70,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
         this.userGroupDao = userGroupDao;
         this.taskExecutorDao = taskExecutorDao;
         this.openIDConnectManager = openIDConnectManager;
+        this.messageManager = messageManager;
     }
 
     @Override
@@ -316,6 +320,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
             ValidateArgument.required(uploadProperties.getReportFolderId(), "reportFolderId");
             ValidateArgument.required(uploadProperties.getSidecarSchemaId(), "sidecarSchemaId");
             validateRunAs(userInfo, uploadProperties.getRunAsPrincipalId());
+            validateErrorContact(userInfo, uploadProperties.getOnErrorNotifyPrincipalId(), "onErrorNotifyPrincipalId");
             validateFolder(userInfo, uploadProperties.getDataFolderId(), "dataFolderId");
             validateFolder(userInfo, uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
             validateFolder(userInfo, uploadProperties.getReportFolderId(), "reportFolderId");
@@ -328,11 +333,13 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
                 ValidateArgument.requirement(template.getDataType().contains(TaskRunManager.BATCH_ID_VARIABLE),
                         "nextTaskTemplate.dataType must contain " + TaskRunManager.BATCH_ID_VARIABLE + ".");
                 validatePrincipalExists(template.getAssigneePrincipalId(), "nextTaskTemplate.assigneePrincipalId");
+                validateErrorContact(userInfo, template.getOnErrorNotifyPrincipalId(), "nextTaskTemplate.onErrorNotifyPrincipalId");
                 executors.add(getExecutorSupporting(template.getExecutorId(), "nextTaskTemplate.executorId",
                         ExternalExecutionTaskProperties.class));
             }
         } else if (task.getTaskProperties() instanceof ExternalExecutionTaskProperties externalProperties) {
             validateRunAs(userInfo, externalProperties.getRunAsPrincipalId());
+            validateErrorContact(userInfo, externalProperties.getOnErrorNotifyPrincipalId(), "onErrorNotifyPrincipalId");
             if (externalProperties.getInputTaskId() != null) {
                 validateReferencedTask(externalProperties.getInputTaskId(), "inputTaskId", UploadTaskProperties.class, task.getProjectId());
             }
@@ -357,6 +364,23 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
         if (TaskRunManager.isActingForClient(userInfo)) {
             throw new UnauthorizedException("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.");
         }
+    }
+
+    /**
+     * The run-as user sends a run's notices, so a principal they may not message would never receive one, and a
+     * bootstrap group such as all users is never an error contact.
+     *
+     * @param runAs the run-as user, who saves the task
+     */
+    private void validateErrorContact(UserInfo runAs, String principalId, String fieldName) {
+        if (principalId == null) {
+            return;
+        }
+        validatePrincipalExists(principalId, fieldName);
+        ValidateArgument.requirement(!BOOTSTRAP_PRINCIPAL.isBootstrapPrincipalId(Long.parseLong(principalId)),
+                String.format("The %s '%s' is a bootstrap principal.", fieldName, principalId));
+        ValidateArgument.requirement(messageManager.canMessage(runAs, principalId),
+                String.format("The run-as user may not message the %s '%s'.", fieldName, principalId));
     }
 
     private void validateFolder(UserInfo userInfo, String folderId, String fieldName) {

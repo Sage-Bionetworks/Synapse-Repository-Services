@@ -39,6 +39,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.manager.AccessControlListManager;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
+import org.sagebionetworks.repo.manager.MessageManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
@@ -99,6 +100,9 @@ public class CurationTaskManagerImplUnitTest {
 
     @Mock
     OpenIDConnectManager mockOpenIDConnectManager;
+
+    @Mock
+    MessageManager mockMessageManager;
 
     @Spy
     @InjectMocks
@@ -1201,6 +1205,108 @@ public class CurationTaskManagerImplUnitTest {
         assertSame(createdByDao, result);
         verifyConsentSaved(cirroExecutor());
         verifyNoMoreInteractions(mockOpenIDConnectManager);
+    }
+
+    private CurationTask createUploadTaskWithErrorContacts() {
+        CurationTask task = createUploadTask();
+        UploadTaskProperties upload = (UploadTaskProperties) task.getTaskProperties();
+        upload.setOnErrorNotifyPrincipalId("401");
+        upload.getNextTaskTemplate().setOnErrorNotifyPrincipalId("402");
+        return task;
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndErrorContacts() {
+        CurationTask toCreate = createUploadTaskWithErrorContacts();
+        CurationTask createdByDao = new CurationTask().setTaskId(999L);
+        stubUploadFolders();
+        when(mockUserGroupDao.doesIdExist(401L)).thenReturn(true);
+        when(mockUserGroupDao.doesIdExist(402L)).thenReturn(true);
+        when(mockMessageManager.canMessage(userInfo, "401")).thenReturn(true);
+        when(mockMessageManager.canMessage(userInfo, "402")).thenReturn(true);
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+        when(mockTaskExecutorDao.get("cirro")).thenReturn(Optional.of(cirroExecutor()));
+        when(mockAuthorizationManager.canAccess(eq(userInfo), eq(projectId), eq(ObjectType.ENTITY), eq(ACCESS_TYPE.CREATE))).thenReturn(mockAuthorizationStatus);
+        when(mockCurationTaskDao.createCurationTask(userId, createUploadTaskWithErrorContacts())).thenReturn(createdByDao);
+
+        // call under test
+        CurationTask result = curationTaskManager.createCurationTask(userInfo, toCreate);
+
+        assertSame(createdByDao, result);
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndErrorContactRunAsMayNotMessage() {
+        CurationTask toCreate = createUploadTaskWithErrorContacts();
+        when(mockUserGroupDao.doesIdExist(401L)).thenReturn(true);
+        when(mockMessageManager.canMessage(userInfo, "401")).thenReturn(false);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The run-as user may not message the onErrorNotifyPrincipalId '401'.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndBootstrapErrorContact() {
+        CurationTask toCreate = createUploadTask();
+        String allUsers = AuthorizationConstants.BOOTSTRAP_PRINCIPAL.AUTHENTICATED_USERS_GROUP.getPrincipalId().toString();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).setOnErrorNotifyPrincipalId(allUsers);
+        when(mockUserGroupDao.doesIdExist(Long.valueOf(allUsers))).thenReturn(true);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The onErrorNotifyPrincipalId '273948' is a bootstrap principal.", message);
+        verifyNoInteractions(mockMessageManager, mockTaskExecutorDao, mockOpenIDConnectManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndNonExistentErrorContact() {
+        CurationTask toCreate = createUploadTaskWithErrorContacts();
+        when(mockUserGroupDao.doesIdExist(401L)).thenReturn(false);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The onErrorNotifyPrincipalId '401' does not exist.", message);
+        verifyNoInteractions(mockMessageManager, mockTaskExecutorDao, mockOpenIDConnectManager);
+    }
+
+    @Test
+    public void testCreateCurationTaskWithUploadTaskAndTemplateErrorContactRunAsMayNotMessage() {
+        CurationTask toCreate = createUploadTaskWithErrorContacts();
+        stubUploadFolders();
+        when(mockUserGroupDao.doesIdExist(401L)).thenReturn(true);
+        when(mockUserGroupDao.doesIdExist(402L)).thenReturn(true);
+        when(mockMessageManager.canMessage(userInfo, "401")).thenReturn(true);
+        when(mockMessageManager.canMessage(userInfo, "402")).thenReturn(false);
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The run-as user may not message the nextTaskTemplate.onErrorNotifyPrincipalId '402'.", message);
+        verifyNoInteractions(mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithExternalExecutionAndErrorContactRunAsMayNotMessage() {
+        CurationTask toCreate = createExternalExecutionTask();
+        ((ExternalExecutionTaskProperties) toCreate.getTaskProperties()).setOnErrorNotifyPrincipalId("401");
+        when(mockUserGroupDao.doesIdExist(401L)).thenReturn(true);
+        when(mockMessageManager.canMessage(userInfo, "401")).thenReturn(false);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("The run-as user may not message the onErrorNotifyPrincipalId '401'.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
     }
 
     @Test

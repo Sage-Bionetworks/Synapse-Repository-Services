@@ -468,7 +468,9 @@ public class CurationTaskController {
      * outcome. Only the run's own access token may call this; any other caller gets 403, and a run that is not RUNNING
      * gets 409. A resultFileHandleId must name a file uploaded by the run-as user. Completion revokes the run's tokens,
      * so a retried completion gets 401, which an executor treats as done. When the outcome is SUCCEEDED, the
-     * nextTaskTemplate of an Upload Task creates the next task, with a run of its own, once per batch.
+     * nextTaskTemplate of an Upload Task creates the next task, with a run of its own, once per batch; a next task that
+     * cannot be created leaves the run COMPLETED with a NEXT_TASK_FAILED event, and the run-as user and the task's
+     * onErrorNotifyPrincipalId are messaged.
      *
      * @param userId
      * @param taskId the ID of the task

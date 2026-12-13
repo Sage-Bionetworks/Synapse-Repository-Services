@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -22,6 +23,8 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
@@ -131,5 +134,9 @@ public class TaskRunManagerAutowiredTest {
 		// The completion committed on its own, and the next task's transaction rolled back
 		assertEquals(completed, taskRunDao.get(run.getRunId()).get());
 		assertFalse(curationTaskDao.doesDataTypeExist(KeyFactory.stringToKey(projectId), NEXT_DATA_TYPE));
+		List<TaskRunEvent> events = taskRunDao.listEvents(run.getRunId(), 10, 0);
+		TaskRunEvent last = events.get(events.size() - 1);
+		assertEquals(TaskRunEventType.NEXT_TASK_FAILED, last.getType());
+		assertEquals(TaskRunManager.NEXT_TASK_NOT_CREATED, last.getMessage());
 	}
 }

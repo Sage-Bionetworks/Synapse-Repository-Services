@@ -493,6 +493,21 @@ public class MessageManagerImpl implements MessageManager {
 	 * 
 	 * Takes a set of user IDs and expands it into a set of individuals that the user is permitted to message
 	 */
+	@Override
+	public boolean canMessage(UserInfo userInfo, String principalId) throws NotFoundException {
+		ValidateArgument.required(userInfo, "userInfo");
+		ValidateArgument.required(principalId, "principalId");
+		return isPermittedRecipient(userInfo, userGroupDAO.get(Long.parseLong(principalId)));
+	}
+
+	/**
+	 * Only a trusted message sender may message a team without SEND_MESSAGE on it
+	 */
+	private boolean isPermittedRecipient(UserInfo userInfo, UserGroup recipient) {
+		return userInfo.getGroups().contains(TeamConstants.TRUSTED_MESSAGE_SENDER_TEAM_ID) || recipient.getIsIndividual()
+				|| authorizationManager.canAccess(userInfo, recipient.getId(), ObjectType.TEAM, ACCESS_TYPE.SEND_MESSAGE).isAuthorized();
+	}
+
 	private Set<String> expandRecipientSet(UserInfo userInfo, Set<String> intendedRecipients, List<String> errors) throws NotFoundException {
 		// From the list of intended recipients, filter out the un-permitted recipients
 		Set<String> recipients = new HashSet<String>();
@@ -506,11 +521,7 @@ public class MessageManagerImpl implements MessageManager {
 				continue;
 			}
 			
-			boolean userIsTrustedMessageSender = userInfo.getGroups().contains(TeamConstants.TRUSTED_MESSAGE_SENDER_TEAM_ID);
-			// Check permissions to send to non-individuals
-			if (!userIsTrustedMessageSender &&
-					!ug.getIsIndividual() &&
-					!authorizationManager.canAccess(userInfo, principalId, ObjectType.TEAM, ACCESS_TYPE.SEND_MESSAGE).isAuthorized()) {
+			if (!isPermittedRecipient(userInfo, ug)) {
 				String sender = null;
 				String team = null;
 				try {

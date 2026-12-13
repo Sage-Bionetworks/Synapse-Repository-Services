@@ -476,6 +476,24 @@ class TaskRunDaoAutowireTest {
 	}
 
 	@Test
+	void testDeleteAllTokensForClientWithBoundRuns() {
+		TaskRun one = dao.create(newRun(taskOne));
+		TaskRun two = dao.create(newRun(taskTwo));
+		Long tokenOne = createRefreshToken();
+		Long tokenTwo = createRefreshToken();
+		assertTrue(dao.bindRefreshToken(one.getRunId(), tokenOne));
+		assertTrue(dao.bindRefreshToken(two.getRunId(), tokenTwo));
+
+		// call under test
+		oauthRefreshTokenDao.deleteAllTokensForClient(clientId);
+
+		assertEquals(Optional.empty(), dao.getRefreshTokenId(one.getRunId()));
+		assertEquals(Optional.empty(), dao.getRefreshTokenId(two.getRunId()));
+		assertEquals(Optional.of(one), dao.get(one.getRunId()));
+		assertEquals(Optional.of(two), dao.get(two.getRunId()));
+	}
+
+	@Test
 	void testAddEventWithEveryField() {
 		TaskRun run = dao.create(newRun(taskOne));
 		String etagBefore = getEtag(run.getRunId());

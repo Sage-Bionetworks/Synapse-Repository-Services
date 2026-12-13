@@ -35,6 +35,10 @@
       "description": "The Access and Compliance Team cancelled the run."
     },
     {
+      "name": "NEXT_TASK_FAILED",
+      "description": "The run completed with the outcome SUCCEEDED, but its next task could not be created, for the reason in the message."
+    },
+    {
       "name": "TOKENS_REVOKED",
       "description": "Synapse revoked the run's refresh token and the access tokens it issued."
     }

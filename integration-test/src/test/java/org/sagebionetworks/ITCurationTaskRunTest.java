@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.net.InetSocketAddress;
@@ -36,9 +37,11 @@ import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseForbiddenException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
 import org.sagebionetworks.client.exceptions.SynapseUnauthorizedException;
+import org.sagebionetworks.reflection.model.PaginatedResults;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AccessControlList;
 import org.sagebionetworks.repo.model.Folder;
+import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.Project;
 import org.sagebionetworks.repo.model.ResourceAccess;
 import org.sagebionetworks.repo.model.auth.JSONWebTokenHelper;
@@ -64,6 +67,9 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
+import org.sagebionetworks.repo.model.message.MessageBundle;
+import org.sagebionetworks.repo.model.message.MessageSortBy;
+import org.sagebionetworks.repo.model.message.MessageStatusType;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
@@ -103,6 +109,7 @@ public class ITCurationTaskRunTest {
 	private HttpServer executorServer;
 	private BlockingQueue<String> invocations;
 	private BlockingQueue<String> launches;
+	private BlockingQueue<String> rejections;
 	private Project project;
 	private final List<String> executorsToDelete = new ArrayList<>();
 	private final List<String> clientsToDelete = new ArrayList<>();
@@ -135,9 +142,11 @@ public class ITCurationTaskRunTest {
 	public void before() throws Exception {
 		invocations = new LinkedBlockingQueue<>();
 		launches = new LinkedBlockingQueue<>();
+		rejections = new LinkedBlockingQueue<>();
 		executorServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-		executorServer.createContext("/invoke", recordAndAccept(invocations));
-		executorServer.createContext("/launch", recordAndAccept(launches));
+		executorServer.createContext("/invoke", recordAndAnswer(invocations, 202));
+		executorServer.createContext("/launch", recordAndAnswer(launches, 202));
+		executorServer.createContext("/reject", recordAndAnswer(rejections, 400));
 		executorServer.start();
 		deleteSchemaAndOrganization();
 	}
@@ -177,12 +186,12 @@ public class ITCurationTaskRunTest {
 	}
 
 	/**
-	 * An executor endpoint that records each request body and accepts the invocation.
+	 * An executor endpoint that records each request body and answers the invocation with the status.
 	 */
-	private static HttpHandler recordAndAccept(BlockingQueue<String> bodies) {
+	private static HttpHandler recordAndAnswer(BlockingQueue<String> bodies, int status) {
 		return exchange -> {
 			bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-			exchange.sendResponseHeaders(202, -1);
+			exchange.sendResponseHeaders(status, -1);
 			exchange.close();
 		};
 	}
@@ -648,5 +657,80 @@ public class ITCurationTaskRunTest {
 		adminSynapse.deleteOAuthClientTokenExchangePolicy(clientId);
 		assertThrows(SynapseNotFoundException.class, () -> adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
 		adminSynapse.deleteOAuthClientTokenExchangePolicy(clientId);
+	}
+
+	@Test
+	public void testStartTaskRunWithRejectingExecutor() throws Exception {
+		Long dataManagerId = Long.valueOf(dataManager.getMyProfile().getOwnerId());
+		String clientId = createVerifiedClient("rejecting executor").getClient_id();
+		adminSynapse.putOAuthClientTokenExchangePolicy(clientId, exchangePolicy(300L, 3600L));
+		String executorId = "it-reject-" + UUID.randomUUID();
+		executorsToDelete.add(executorId);
+		adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
+				.setExecutorId(executorId)
+				.setOauthClientId(clientId)
+				.setEndpointUrl("http://localhost:" + executorServer.getAddress().getPort() + "/reject")
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName())));
+		project = dataManager.createEntity(new Project().setName("ITCurationTaskRunTest" + UUID.randomUUID()));
+		// the bootstrap group of all users is never an error contact
+		CurationTask toAllUsers = new CurationTask()
+				.setProjectId(project.getId())
+				.setDataType("manual:rejected")
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(executorId).setRunAsPrincipalId(dataManagerId)
+						.setOnErrorNotifyPrincipalId(BOOTSTRAP_PRINCIPAL.AUTHENTICATED_USERS_GROUP.getPrincipalId().toString()));
+		String allUsersMessage = assertThrows(SynapseBadRequestException.class, () -> dataManager.createCurationTask(toAllUsers)).getMessage();
+		assertEquals("The onErrorNotifyPrincipalId '273948' is a bootstrap principal.", allUsersMessage);
+		Long taskId = dataManager.createCurationTask(toAllUsers.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(executorId)
+				.setRunAsPrincipalId(dataManagerId).setOnErrorNotifyPrincipalId(contributorId.toString()))).getTaskId();
+
+		// call under test - the executor answers the invocation with 400
+		Long runId = dataManager.startTaskRun(taskId).getRunId();
+		waitForBody(rejections);
+
+		TaskRun run = waitForState(taskId, runId, TaskRunState.NEEDS_ATTENTION);
+		assertEquals("The executor rejected the invocation with status 400.", run.getMessage());
+		List<TaskRunEvent> events = dataManager.listTaskRunEvents(taskId, runId, new ListTaskRunEventRequest()).getPage();
+		assertEquals(List.of(TaskRunEventType.STARTED, TaskRunEventType.INVOCATION_ATTEMPTED, TaskRunEventType.NEEDS_ATTENTION),
+				events.stream().map(TaskRunEvent::getType).toList());
+		assertEquals(400L, events.get(1).getHttpStatus());
+		assertEquals(run.getMessage(), events.get(2).getMessage());
+
+		// the run-as user and the task's error contact are told
+		String notice = waitForNotice(dataManager, runId);
+		assertTrue(notice.contains("The executor rejected the invocation with status 400."), notice);
+		assertTrue(notice.contains(executorId), notice);
+		waitForNotice(contributor, runId);
+	}
+
+	private TaskRun waitForState(Long taskId, Long runId, TaskRunState state) throws Exception {
+		long start = System.currentTimeMillis();
+		while (true) {
+			TaskRun run = dataManager.getTaskRunContext(taskId, runId).getRun();
+			if (state == run.getState()) {
+				return run;
+			}
+			assertTrue(System.currentTimeMillis() - start < MAX_WAIT_MS, "Run " + runId + " did not reach " + state + " within " + MAX_WAIT_MS + " ms");
+			Thread.sleep(1000);
+		}
+	}
+
+	/**
+	 * @return the body of the notice about the run in the user's inbox
+	 */
+	private static String waitForNotice(SynapseClient user, Long runId) throws Exception {
+		long start = System.currentTimeMillis();
+		while (true) {
+			PaginatedResults<MessageBundle> inbox = user.getInbox(List.of(MessageStatusType.UNREAD), MessageSortBy.SEND_DATE, true, 10L, 0L);
+			for (MessageBundle bundle : inbox.getResults()) {
+				if ("A curation task run needs attention".equals(bundle.getMessage().getSubject())) {
+					String body = user.downloadMessage(bundle.getMessage().getId());
+					if (body.contains("Run: " + runId + "<")) {
+						return body;
+					}
+				}
+			}
+			assertTrue(System.currentTimeMillis() - start < MAX_WAIT_MS, "No notice about run " + runId + " within " + MAX_WAIT_MS + " ms");
+			Thread.sleep(1000);
+		}
 	}
 }

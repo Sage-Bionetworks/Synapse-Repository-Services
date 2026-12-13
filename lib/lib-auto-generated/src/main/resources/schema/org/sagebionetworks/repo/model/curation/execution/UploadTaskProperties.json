@@ -42,6 +42,10 @@
       "type": "integer",
       "description": "The principal ID of the user the executor acts as. Only that user may save this value, with their own credentials rather than an executor's access token, and saving it records their consent for the executor."
     },
+    "onErrorNotifyPrincipalId": {
+      "type": "string",
+      "description": "Optional. The principal ID of the user or team, besides the run-as user, that Synapse messages when a run of this task needs attention or its next task cannot be created. The run-as user sends the message, so they must be allowed to message this principal when they save the task; a bootstrap group, such as all users, is refused."
+    },
     "nextTaskTemplate": {
       "$ref": "org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate",
       "description": "Optional. The task created and run each time a run of this task completes with the outcome SUCCEEDED, once per batch."

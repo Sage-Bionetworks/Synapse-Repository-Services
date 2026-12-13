@@ -32,7 +32,7 @@
     },
     "message": {
       "type": "string",
-      "description": "Optional. At most 1024 characters: the executor's message for STATUS_REPORTED, the reason for NEEDS_ATTENTION, the outcome for COMPLETED."
+      "description": "Optional. At most 1024 characters: the executor's message for STATUS_REPORTED, the reason for NEEDS_ATTENTION and NEXT_TASK_FAILED, the outcome for COMPLETED."
     }
   }
 }

@@ -100,7 +100,8 @@ public interface OAuthRefreshTokenDao {
 
 	/**
 	 * Delete every refresh token of the given client, whichever user it belongs to. The client's access tokens that
-	 * a refresh token issued go with it.
+	 * a refresh token issued go with it, and so does each token's binding to a curation task run, whose row is locked
+	 * before its token's.
 	 * 
 	 * @param clientId
 	 */

@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -54,7 +55,6 @@ import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.EntityManager;
 import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.validation.JsonObjectSubject;
-import org.sagebionetworks.repo.manager.oauth.OAuthRefreshTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaValidationManager;
@@ -69,6 +69,7 @@ import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
 import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
@@ -129,7 +130,9 @@ public class TaskRunManagerTest {
 	@Mock
 	private OpenIDConnectManager mockOpenIDConnectManager;
 	@Mock
-	private OAuthRefreshTokenManager mockRefreshTokenManager;
+	private OAuthRefreshTokenDao mockRefreshTokenDao;
+	@Mock
+	private TaskRunNotificationManager mockNotificationManager;
 	@Mock
 	private FileHandleManager mockFileHandleManager;
 	@Mock
@@ -178,7 +181,8 @@ public class TaskRunManagerTest {
 		when(mockStackConfiguration.getStackIssuer()).thenReturn("https://repo-prod.dev.sagebase.org/auth/v1");
 		when(mockStackConfiguration.getStackInstance()).thenReturn("123");
 		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockAuthorizationManager, mockTaskRunDao, mockTaskExecutorDao,
-				mockExchangePolicyDao, mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenManager, mockFileHandleManager,
+				mockExchangePolicyDao, mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenDao, mockNotificationManager,
+				mockFileHandleManager,
 				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockHttpClient,
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
@@ -203,7 +207,8 @@ public class TaskRunManagerTest {
 						.setNextTaskTemplate(new NextTaskTemplate()
 								.setDataType("qc:${sourceId}:${batchId}")
 								.setAssigneePrincipalId("401")
-								.setExecutorId("cirro")));
+								.setExecutorId("cirro")
+								.setOnErrorNotifyPrincipalId("402")));
 		intake = new TaskExecutorRegistration()
 				.setExecutorId("intake")
 				.setOauthClientId("555")
@@ -654,22 +659,75 @@ public class TaskRunManagerTest {
 		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(3L));
 	}
 
+	/**
+	 * Stubs the move of the locked PENDING run to NEEDS_ATTENTION for the reason, with a refresh token bound to it.
+	 *
+	 * @return the moved run
+	 */
+	private TaskRun stubNeedsAttention(String reason) {
+		stubPendingRunForUpdate();
+		TaskRun moved = runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason);
+		when(mockTaskRunDao.update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason))).thenReturn(moved);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		return moved;
+	}
+
 	@ParameterizedTest
 	@ValueSource(ints = { 200, 204, 301, 400, 401, 403, 404 })
 	public void testInvokeDueRunsWithRejectingStatus(int status) throws Exception {
 		stubClaimedRun(pendingRun(), intake, 1L);
 		stubResponse(status);
-		stubPendingRunForUpdate();
+		String reason = "The executor rejected the invocation with status " + status + ".";
+		TaskRun moved = stubNeedsAttention(reason);
 
 		// call under test
 		manager.invokeDueRuns();
 
-		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION)
-				.setMessage("The executor rejected the invocation with status " + status + "."));
-		InOrder inOrder = inOrder(mockTaskRunDao);
+		InOrder inOrder = inOrder(mockTaskRunDao, mockRefreshTokenDao, mockNotificationManager);
 		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(1L).setHttpStatus((long) status));
-		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEEDS_ATTENTION)
-				.setMessage("The executor rejected the invocation with status " + status + "."));
+		inOrder.verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason));
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEEDS_ATTENTION).setMessage(reason));
+		inOrder.verify(mockRefreshTokenDao).deleteToken("777");
+		// Synapse revokes the tokens on its own
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.TOKENS_REVOKED));
+		inOrder.verify(mockNotificationManager).sendNotice(uploadTask, moved, reason);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithNoticeFailing() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		when(mockTaskRunDao.getDueRunIds(new Date(createdOn.getTime() + 1_000L), TaskRunManager.DUE_RUNS_PER_CYCLE))
+				.thenReturn(List.of(RUN_ID, RUN_ID + 1));
+		when(mockTaskRunDao.get(RUN_ID + 1)).thenReturn(Optional.empty());
+		stubResponse(400);
+		String reason = "The executor rejected the invocation with status 400.";
+		TaskRun moved = stubNeedsAttention(reason);
+		doThrow(new IllegalStateException("S3 is unavailable")).when(mockNotificationManager).sendNotice(uploadTask, moved, reason);
+
+		// call under test
+		manager.invokeDueRuns();
+
+		// The move committed before the notice, which changes nothing, and the cycle goes on to the next run
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason));
+		verify(mockRefreshTokenDao).deleteToken("777");
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.TOKENS_REVOKED));
+		verify(mockTaskRunDao).get(RUN_ID + 1);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithRejectingStatusAfterTokenExchangeStartedRun() throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		stubResponse(400);
+		stubTransactionToRunCallback();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		// The run moved on before the answer reached Synapse, so it keeps its tokens and no one is told
+		verify(mockTaskRunDao, never()).update(any());
+		verifyNoInteractions(mockRefreshTokenDao, mockNotificationManager);
 	}
 
 	@Test
@@ -712,12 +770,19 @@ public class TaskRunManagerTest {
 	public void testInvokeDueRunsWithAttemptsUsed() {
 		stubClaim(6L);
 		stubPendingRunForUpdate();
+		TaskRun moved = runInState(TaskRunState.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED);
+		when(mockTaskRunDao.update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED))).thenReturn(moved);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.empty());
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 
 		// call under test
 		manager.invokeDueRuns();
 
-		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED));
-		verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockHttpClient);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEEDS_ATTENTION).setMessage(TaskRunManager.ATTEMPTS_USED));
+		// A run that never exchanged its subject token has no tokens to revoke
+		verifyNoInteractions(mockRefreshTokenDao, mockTaskExecutorDao, mockOpenIDConnectManager, mockHttpClient);
+		verify(mockTaskRunDao, never()).addEvent(event(RUN_ID, TaskRunEventType.TOKENS_REVOKED));
+		verify(mockNotificationManager).sendNotice(uploadTask, moved, TaskRunManager.ATTEMPTS_USED);
 	}
 
 	@Test
@@ -1324,11 +1389,12 @@ public class TaskRunManagerTest {
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED).setResultFileHandleId("fh-report"));
 
 		assertEquals(completed, result);
-		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockRefreshTokenDao).deleteToken("777");
 		InOrder events = inOrder(mockTaskRunDao);
 		events.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.COMPLETED).setPrincipalId(RUN_AS_ID.toString()).setMessage("SUCCEEDED"));
 		events.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.TOKENS_REVOKED).setPrincipalId(RUN_AS_ID.toString()));
 		events.verify(mockTaskRunDao).addEvent(event(RUN_ID + 1, TaskRunEventType.STARTED).setPrincipalId(RUN_AS_ID.toString()));
+		verifyNoInteractions(mockNotificationManager);
 		// The completion commits before the next task is created in a transaction of its own
 		verify(mockTransactionTemplate, times(2)).execute(any(TransactionCallback.class));
 		// The run's access token completes the run, so it records no consent
@@ -1355,6 +1421,7 @@ public class TaskRunManagerTest {
 				.setTaskProperties(new ExternalExecutionTaskProperties()
 						.setExecutorId("cirro")
 						.setRunAsPrincipalId(RUN_AS_ID)
+						.setOnErrorNotifyPrincipalId("402")
 						.setInputTaskId(TASK_ID)
 						.setInputRunId(RUN_ID));
 	}
@@ -1377,9 +1444,12 @@ public class TaskRunManagerTest {
 		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
 
 		assertEquals(completed, result);
-		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockRefreshTokenDao).deleteToken("777");
 		verify(mockTransactionTemplate, times(2)).execute(any(TransactionCallback.class));
 		verify(mockTaskRunDao, never()).create(any());
+		// The exception's message stays in the log
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEXT_TASK_FAILED).setMessage(TaskRunManager.NEXT_TASK_NOT_CREATED));
+		verify(mockNotificationManager).sendNotice(uploadTask, completed, TaskRunManager.NEXT_TASK_NOT_CREATED);
 	}
 
 	private CurationTask externalExecutionTask() {
@@ -1455,7 +1525,7 @@ public class TaskRunManagerTest {
 				new TaskRunCompleteRequest().setOutcome(outcome));
 
 		assertEquals(completed, result);
-		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockRefreshTokenDao).deleteToken("777");
 		verifyNoInteractions(mockCurationTaskManager, mockFileHandleManager);
 		verify(mockCurationTaskDao, never()).doesDataTypeExist(any(), any());
 		verify(mockTaskRunDao, never()).create(any());
@@ -1475,8 +1545,8 @@ public class TaskRunManagerTest {
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
 
 		assertEquals(completed, result);
-		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
-		verifyNoInteractions(mockCurationTaskManager);
+		verify(mockRefreshTokenDao).deleteToken("777");
+		verifyNoInteractions(mockCurationTaskManager, mockNotificationManager);
 		verify(mockTaskRunDao, never()).create(any());
 	}
 
@@ -1496,9 +1566,32 @@ public class TaskRunManagerTest {
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
 
 		assertEquals(completed, result);
-		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockRefreshTokenDao).deleteToken("777");
 		verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
 		verify(mockTaskRunDao, never()).create(any());
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEXT_TASK_FAILED).setMessage(TaskRunManager.NEXT_TASK_NOT_PERMITTED));
+		verify(mockNotificationManager).sendNotice(uploadTask, completed, TaskRunManager.NEXT_TASK_NOT_PERMITTED);
+	}
+
+	@Test
+	public void testCompleteWithRunAsLackingCreateAndNoticeFailing() {
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
+				.thenReturn(AuthorizationStatus.accessDenied("no CREATE"));
+		doThrow(new IllegalStateException("S3 is unavailable")).when(mockNotificationManager).sendNotice(uploadTask, completed,
+				TaskRunManager.NEXT_TASK_NOT_PERMITTED);
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		// The completion committed, so the executor still gets it
+		assertEquals(completed, result);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEXT_TASK_FAILED).setMessage(TaskRunManager.NEXT_TASK_NOT_PERMITTED));
 	}
 
 	@Test
@@ -1529,7 +1622,7 @@ public class TaskRunManagerTest {
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED).setResultFileHandleId("fh-report")));
 
 		verify(mockTaskRunDao, never()).update(any());
-		verifyNoInteractions(mockRefreshTokenManager, mockCurationTaskManager);
+		verifyNoInteractions(mockRefreshTokenDao, mockCurationTaskManager);
 	}
 
 	@ParameterizedTest
@@ -1543,7 +1636,7 @@ public class TaskRunManagerTest {
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
 
 		verify(mockTaskRunDao, never()).update(any());
-		verifyNoInteractions(mockRefreshTokenManager, mockCurationTaskManager);
+		verifyNoInteractions(mockRefreshTokenDao, mockCurationTaskManager);
 	}
 
 	@Test
@@ -1554,7 +1647,7 @@ public class TaskRunManagerTest {
 		assertThrows(UnauthorizedException.class, () -> manager.complete(runToken(null, null), TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
 
-		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao, mockCurationTaskManager);
 	}
 
 	@Test
@@ -1565,7 +1658,7 @@ public class TaskRunManagerTest {
 		assertThrows(UnauthorizedException.class, () -> manager.complete(runAsUser, TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
 
-		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao, mockCurationTaskManager);
 	}
 
 	@Test
@@ -1576,7 +1669,7 @@ public class TaskRunManagerTest {
 		assertThrows(UnauthorizedException.class, () -> manager.complete(runToken(TASK_ID, RUN_ID + 1), TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
 
-		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao, mockCurationTaskManager);
 	}
 
 	@Test
@@ -1587,7 +1680,7 @@ public class TaskRunManagerTest {
 		assertThrows(UnauthorizedException.class, () -> manager.complete(boundRunToken, TASK_ID + 1, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
 
-		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager, mockCurationTaskManager);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao, mockCurationTaskManager);
 	}
 
 	@Test
@@ -1596,6 +1689,6 @@ public class TaskRunManagerTest {
 		assertThrows(IllegalArgumentException.class, () -> manager.complete(boundRunToken, TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest()));
 
-		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenManager);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao);
 	}
 }

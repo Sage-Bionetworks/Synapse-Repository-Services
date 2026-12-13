@@ -12,6 +12,10 @@
     "executorId": {
       "type": "string",
       "description": "The ID of the TaskExecutorRegistration that runs the new task."
+    },
+    "onErrorNotifyPrincipalId": {
+      "type": "string",
+      "description": "Optional. The new task's onErrorNotifyPrincipalId: the principal ID of the user or team, besides the run-as user, that Synapse messages when a run of the new task needs attention. The run-as user must be allowed to message this principal when they save the source task; a bootstrap group, such as all users, is refused."
     }
   }
 }

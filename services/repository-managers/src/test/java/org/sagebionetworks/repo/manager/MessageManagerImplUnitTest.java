@@ -25,6 +25,7 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Assertions;
@@ -43,6 +44,7 @@ import org.sagebionetworks.repo.model.GroupMembersDAO;
 import org.sagebionetworks.repo.model.MessageDAO;
 import org.sagebionetworks.repo.model.NodeDAO;
 import org.sagebionetworks.repo.model.ObjectType;
+import org.sagebionetworks.repo.model.TeamConstants;
 import org.sagebionetworks.repo.model.TooManyRequestsException;
 import org.sagebionetworks.repo.model.UserGroup;
 import org.sagebionetworks.repo.model.UserGroupDAO;
@@ -64,6 +66,7 @@ import org.sagebionetworks.repo.model.principal.PrincipalAlias;
 import org.sagebionetworks.repo.model.principal.PrincipalAliasDAO;
 import org.sagebionetworks.repo.model.ses.QuarantinedEmailException;
 import org.sagebionetworks.repo.util.MessageTestUtil;
+import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.schema.adapter.org.json.EntityFactory;
 import org.sagebionetworks.util.SerializationUtils;
 
@@ -885,5 +888,67 @@ public class MessageManagerImplUnitTest {
 		assertTrue(mtu.getWithProfileSettingLink());
 		assertFalse(mtu.getIsNotificationMessage());
 		assertFalse(mtu.getWithUnsubscribeLink());
+	}
+
+	private static UserGroup principal(Long id, boolean isIndividual) {
+		UserGroup ug = new UserGroup();
+		ug.setId(id.toString());
+		ug.setIsIndividual(isIndividual);
+		return ug;
+	}
+
+	@Test
+	public void testCanMessageWithIndividual() {
+		when(userGroupDAO.get(RECIPIENT_ID)).thenReturn(principal(RECIPIENT_ID, true));
+
+		// call under test
+		assertTrue(messageManager.canMessage(creatorUserInfo, RECIPIENT_ID.toString()));
+
+		verifyNoMoreInteractions(authorizationManager);
+	}
+
+	@Test
+	public void testCanMessageWithTeamAndSendMessage() {
+		when(userGroupDAO.get(RECIPIENT_ID)).thenReturn(principal(RECIPIENT_ID, false));
+		when(authorizationManager.canAccess(creatorUserInfo, RECIPIENT_ID.toString(), ObjectType.TEAM, ACCESS_TYPE.SEND_MESSAGE))
+				.thenReturn(AuthorizationStatus.authorized());
+
+		// call under test
+		assertTrue(messageManager.canMessage(creatorUserInfo, RECIPIENT_ID.toString()));
+	}
+
+	@Test
+	public void testCanMessageWithTeamAndNoSendMessage() {
+		Long authUsersId = BOOTSTRAP_PRINCIPAL.AUTHENTICATED_USERS_GROUP.getPrincipalId();
+		when(userGroupDAO.get(authUsersId)).thenReturn(principal(authUsersId, false));
+		when(authorizationManager.canAccess(creatorUserInfo, authUsersId.toString(), ObjectType.TEAM, ACCESS_TYPE.SEND_MESSAGE))
+				.thenReturn(AuthorizationStatus.accessDenied("no SEND_MESSAGE"));
+
+		// call under test
+		assertFalse(messageManager.canMessage(creatorUserInfo, authUsersId.toString()));
+	}
+
+	@Test
+	public void testCanMessageWithTeamAndTrustedMessageSender() {
+		UserInfo trustedSender = new UserInfo(false, CREATOR_ID, AuthorizationConstants.DEFAULT_REALM_ID,
+				Set.of(CREATOR_ID, TeamConstants.TRUSTED_MESSAGE_SENDER_TEAM_ID));
+		when(userGroupDAO.get(RECIPIENT_ID)).thenReturn(principal(RECIPIENT_ID, false));
+
+		// call under test
+		assertTrue(messageManager.canMessage(trustedSender, RECIPIENT_ID.toString()));
+
+		verifyNoMoreInteractions(authorizationManager);
+	}
+
+	@Test
+	public void testCanMessageWithNonExistentPrincipal() {
+		when(userGroupDAO.get(RECIPIENT_ID)).thenThrow(new NotFoundException("no principal"));
+
+		Assertions.assertThrows(NotFoundException.class, () -> {
+			// call under test
+			messageManager.canMessage(creatorUserInfo, RECIPIENT_ID.toString());
+		});
+
+		verifyNoMoreInteractions(authorizationManager);
 	}
 }
