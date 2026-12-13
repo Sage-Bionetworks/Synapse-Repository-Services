@@ -12,7 +12,7 @@
     },
     {
       "name": "COMPLETED",
-      "description": "The executor completed the run. The outcome says how it went."
+      "description": "The executor completed the run, or the Access and Compliance Team cancelled it. The outcome says how it went."
     },
     {
       "name": "NEEDS_ATTENTION",

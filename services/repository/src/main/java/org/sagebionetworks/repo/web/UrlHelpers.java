@@ -1354,6 +1354,8 @@ public class UrlHelpers {
     public static final String CURATION_TASK_RUN_STATUS = CURATION_TASK_RUN_ID + "/status";
     public static final String CURATION_TASK_RUN_COMPLETE = CURATION_TASK_RUN_ID + "/complete";
     public static final String CURATION_TASK_RUN_EVENT_LIST = CURATION_TASK_RUN_ID + "/event" + LIST;
+    public static final String CURATION_TASK_RUN_CANCEL = CURATION_TASK_RUN_ID + "/cancel";
+    public static final String CURATION_RUN_LIST = "/curation/run" + LIST;
     public static final String CURATION_EXECUTOR = "/curation/executor";
     public static final String CURATION_EXECUTOR_LIST = CURATION_EXECUTOR + LIST;
     public static final String CURATION_EXECUTOR_ID = CURATION_EXECUTOR + "/{executorId}";

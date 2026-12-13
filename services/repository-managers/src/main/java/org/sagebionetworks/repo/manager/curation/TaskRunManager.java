@@ -97,6 +97,7 @@ public class TaskRunManager {
 	static final String HEARTBEAT_MISSED = "The executor reported no status for the run's heartbeatSeconds, %d seconds.";
 	static final String CIRRO_INPUT = "synapse-run://samplesheet.csv";
 	static final String ATTEMPTS_USED = "Every invocation attempt failed.";
+	static final String CANCELLED_BY_ACT = "Cancelled by ACT.";
 	static final String NEXT_TASK_NOT_CREATED = "The run succeeded, but its next task could not be created.";
 	static final String NEXT_TASK_NOT_PERMITTED = "The run succeeded, but the run-as user can no longer create the next task in the task's project.";
 	static final BodyHandler<Void> DISCARDING_BODY_HANDLER = BodyHandlers.discarding();
@@ -275,7 +276,7 @@ public class TaskRunManager {
 
 	/**
 	 * Get a run and its task. A caller with a run's access token may get only that run; any other caller needs READ on
-	 * the task's project.
+	 * the task's project, or to be in the Access and Compliance Team.
 	 */
 	public TaskRunContext getRunContext(UserInfo user, Long taskId, Long runId) {
 		ValidateArgument.required(user, "user");
@@ -285,16 +286,17 @@ public class TaskRunManager {
 			checkBoundTo(user, taskId, runId);
 			return new TaskRunContext().setRun(getRun(runId)).setTask(getTask(taskId));
 		}
-		CurationTask task = curationTaskManager.getCurationTask(user, taskId);
+		CurationTask task = getTaskForReaderOrACT(user, taskId);
 		return new TaskRunContext().setRun(getRunOfTask(taskRunDao.get(runId).orElse(null), taskId, runId)).setTask(task);
 	}
 
 	/**
-	 * A page of the task's runs, newest first. The caller needs READ on the task's project.
+	 * A page of the task's runs, newest first, in the request's state if it has one. The caller needs READ on the task's
+	 * project, or to be in the Access and Compliance Team.
 	 *
 	 * @throws IllegalArgumentException if the limit is not from 1 to 50
-	 * @throws UnauthorizedException    if the caller lacks READ on the task's project, or calls with a run's access
-	 *                                  token, which may read only its own run
+	 * @throws UnauthorizedException    if the caller lacks both, or calls with a run's access token, which may read
+	 *                                  only its own run
 	 * @throws NotFoundException        if the task does not exist
 	 */
 	public ListTaskRunResponse listRuns(UserInfo user, Long taskId, ListTaskRunRequest request) {
@@ -304,12 +306,37 @@ public class TaskRunManager {
 		if (isActingForClient(user)) {
 			throw new UnauthorizedException("A run's access token cannot list a task's runs.");
 		}
+		NextPageToken token = getPageToken(request);
+		// 404 for a task that does not exist
+		getTaskForReaderOrACT(user, taskId);
+		return listPage(taskId, request.getState(), token);
+	}
+
+	/**
+	 * A page of every task's runs, newest first, in the request's state if it has one, for the Access and Compliance
+	 * Team or an administrator.
+	 *
+	 * @throws IllegalArgumentException if the limit is not from 1 to 50
+	 * @throws UnauthorizedException    if the caller is in neither, or calls with a run's access token
+	 */
+	public ListTaskRunResponse listAllRuns(UserInfo user, ListTaskRunRequest request) {
+		TaskExecutorManager.checkACTOrAdmin(authorizationManager, user, "list every run");
+		ValidateArgument.required(request, "request");
+		return listPage(null, request.getState(), getPageToken(request));
+	}
+
+	private static NextPageToken getPageToken(ListTaskRunRequest request) {
 		long limit = request.getLimit() == null ? NextPageToken.DEFAULT_LIMIT : request.getLimit();
 		ValidateArgument.requirement(limit >= 1 && limit <= NextPageToken.MAX_LIMIT, "limit must be from 1 to " + NextPageToken.MAX_LIMIT + ".");
-		// READ on the task's project, and 404 for a task that does not exist
-		curationTaskManager.getCurationTask(user, taskId);
-		NextPageToken token = new NextPageToken(request.getNextPageToken(), limit, NextPageToken.MAX_LIMIT);
-		List<TaskRun> page = taskRunDao.list(taskId, token.getLimitForQuery(), token.getOffset());
+		return new NextPageToken(request.getNextPageToken(), limit, NextPageToken.MAX_LIMIT);
+	}
+
+	/**
+	 * @param taskId the task whose runs to list, or null for every task's
+	 * @param state  the state of the runs to list, or null for every state
+	 */
+	private ListTaskRunResponse listPage(Long taskId, TaskRunState state, NextPageToken token) {
+		List<TaskRun> page = taskRunDao.list(taskId, state, token.getLimitForQuery(), token.getOffset());
 		return new ListTaskRunResponse().setPage(page).setNextPageToken(token.getNextPageTokenForCurrentResults(page));
 	}
 
@@ -365,11 +392,13 @@ public class TaskRunManager {
 	 * the run-as user and the task's onErrorNotifyPrincipalId are messaged.
 	 *
 	 * @param user the run-as user, whom the run's access token authenticates
-	 * @throws NameConflictException if the run is not RUNNING
+	 * @throws IllegalArgumentException if the outcome is CANCELLED
+	 * @throws NameConflictException    if the run is not RUNNING
 	 */
 	public TaskRun complete(UserInfo user, Long taskId, Long runId, TaskRunCompleteRequest request) {
 		ValidateArgument.required(request, "request");
 		ValidateArgument.required(request.getOutcome(), "outcome");
+		ValidateArgument.requirement(TaskRunOutcome.CANCELLED != request.getOutcome(), "An executor cannot complete a run as CANCELLED.");
 		TaskRun completed = readCommitedTransactionTemplate.execute(status -> commitCompletion(user, taskId, runId, request));
 		if (TaskRunOutcome.SUCCEEDED == request.getOutcome()) {
 			getNextTaskProblem(user, taskId, completed).ifPresent(reason -> {
@@ -405,6 +434,31 @@ public class TaskRunManager {
 				.setMessage(request.getOutcome().name()));
 		revokeTokens(runId, user.getId());
 		return completed;
+	}
+
+	/**
+	 * The Access and Compliance Team's cancel of a run that is not COMPLETED: the run is COMPLETED with the outcome
+	 * CANCELLED, and its tokens are revoked. No next task is created, and no one is notified. An invocation in flight
+	 * leaves a cancelled run as it is, and its subject token cannot be exchanged.
+	 *
+	 * @throws UnauthorizedException if the caller is not in the Access and Compliance Team or an administrator, or calls
+	 *                               with a run's access token
+	 * @throws NotFoundException     if the run is not one of the task's runs
+	 * @throws NameConflictException if the run is COMPLETED
+	 */
+	@WriteTransaction
+	public TaskRun cancel(UserInfo user, Long taskId, Long runId) {
+		TaskExecutorManager.checkACTOrAdmin(authorizationManager, user, "cancel a run");
+		ValidateArgument.required(taskId, "taskId");
+		ValidateArgument.required(runId, "runId");
+		TaskRun run = getRunOfTask(taskRunDao.getForUpdate(runId).orElse(null), taskId, runId);
+		if (TaskRunState.COMPLETED == run.getState()) {
+			throw new NameConflictException("The run is already COMPLETED.");
+		}
+		TaskRun cancelled = taskRunDao.update(run.setState(TaskRunState.COMPLETED).setOutcome(TaskRunOutcome.CANCELLED).setMessage(CANCELLED_BY_ACT));
+		taskRunDao.addEvent(event(runId, TaskRunEventType.CANCELLED).setPrincipalId(user.getId().toString()));
+		revokeTokens(runId, user.getId());
+		return cancelled;
 	}
 
 	/**

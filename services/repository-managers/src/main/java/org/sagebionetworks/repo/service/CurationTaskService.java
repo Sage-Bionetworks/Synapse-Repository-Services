@@ -58,4 +58,8 @@ public interface CurationTaskService {
     TaskRun completeTaskRun(Long userId, Long taskId, Long runId, TaskRunCompleteRequest request);
 
     ListTaskRunEventResponse listTaskRunEvents(Long userId, Long taskId, Long runId, ListTaskRunEventRequest request);
+
+    ListTaskRunResponse listAllTaskRuns(Long userId, ListTaskRunRequest request);
+
+    TaskRun cancelTaskRun(Long userId, Long taskId, Long runId);
 }

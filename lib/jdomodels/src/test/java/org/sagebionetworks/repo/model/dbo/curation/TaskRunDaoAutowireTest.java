@@ -445,9 +445,9 @@ class TaskRunDaoAutowireTest {
 		dao.create(newRun(taskTwo));
 
 		// call under test
-		List<TaskRun> firstPage = dao.list(taskOne, 2, 0);
-		List<TaskRun> secondPage = dao.list(taskOne, 2, 2);
-		List<TaskRun> pastTheEnd = dao.list(taskOne, 2, 4);
+		List<TaskRun> firstPage = dao.list(taskOne, null, 2, 0);
+		List<TaskRun> secondPage = dao.list(taskOne, null, 2, 2);
+		List<TaskRun> pastTheEnd = dao.list(taskOne, null, 2, 4);
 
 		assertEquals(List.of(oneFourth, oneThird), firstPage);
 		assertEquals(List.of(oneSecond, oneFirst), secondPage);
@@ -459,7 +459,7 @@ class TaskRunDaoAutowireTest {
 		dao.create(newRun(taskTwo));
 
 		// call under test
-		assertEquals(List.of(), dao.list(taskOne, 10, 0));
+		assertEquals(List.of(), dao.list(taskOne, null, 10, 0));
 	}
 
 	@Test
@@ -670,5 +670,35 @@ class TaskRunDaoAutowireTest {
 		List<TaskRun> silent = dao.getSilentRunningRuns(scheduled(3600), 2);
 
 		assertEquals(List.of(oneChangedFirst, twoChangedSecond), silent);
+	}
+
+	private TaskRun createRunIn(Long taskId, TaskRunState state) {
+		return setState(dao.create(newRun(taskId)).getRunId(), state);
+	}
+
+	@Test
+	void testListWithStateAndTask() {
+		TaskRun oneRunningFirst = createRunIn(taskOne, TaskRunState.RUNNING);
+		TaskRun twoCompletedFirst = createRunIn(taskTwo, TaskRunState.COMPLETED);
+		TaskRun oneCompletedFirst = createRunIn(taskOne, TaskRunState.COMPLETED);
+		TaskRun twoRunningFirst = createRunIn(taskTwo, TaskRunState.RUNNING);
+		TaskRun oneRunningSecond = createRunIn(taskOne, TaskRunState.RUNNING);
+		TaskRun twoCompletedSecond = createRunIn(taskTwo, TaskRunState.COMPLETED);
+		TaskRun oneCompletedSecond = createRunIn(taskOne, TaskRunState.COMPLETED);
+		TaskRun twoRunningSecond = createRunIn(taskTwo, TaskRunState.RUNNING);
+
+		// call under test - every task's runs in a state; this test's runs are the newest on the database
+		assertEquals(List.of(twoRunningSecond, oneRunningSecond, twoRunningFirst, oneRunningFirst), dao.list(null, TaskRunState.RUNNING, 4, 0));
+		assertEquals(List.of(twoRunningFirst, oneRunningFirst), dao.list(null, TaskRunState.RUNNING, 2, 2));
+		assertEquals(List.of(oneCompletedSecond, twoCompletedSecond, oneCompletedFirst, twoCompletedFirst),
+				dao.list(null, TaskRunState.COMPLETED, 4, 0));
+		// call under test - a task's runs in a state
+		assertEquals(List.of(oneRunningSecond, oneRunningFirst), dao.list(taskOne, TaskRunState.RUNNING, 10, 0));
+		assertEquals(List.of(twoCompletedSecond, twoCompletedFirst), dao.list(taskTwo, TaskRunState.COMPLETED, 10, 0));
+		assertEquals(List.of(oneRunningFirst), dao.list(taskOne, TaskRunState.RUNNING, 1, 1));
+		assertEquals(List.of(), dao.list(taskOne, TaskRunState.PENDING, 10, 0));
+		// call under test - every run
+		assertEquals(List.of(twoRunningSecond, oneCompletedSecond, twoCompletedSecond, oneRunningSecond, twoRunningFirst, oneCompletedFirst,
+				twoCompletedFirst, oneRunningFirst), dao.list(null, null, 8, 0));
 	}
 }

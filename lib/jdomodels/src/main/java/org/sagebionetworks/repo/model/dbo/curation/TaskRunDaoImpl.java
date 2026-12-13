@@ -64,10 +64,23 @@ public class TaskRunDaoImpl implements TaskRunDao {
 	}
 
 	@Override
-	public List<TaskRun> list(Long taskId, long limit, long offset) {
-		// Run IDs are issued in creation order, so the TASK_ID index serves both the filter and the order
-		return jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN WHERE TASK_ID = ? ORDER BY ID DESC LIMIT ? OFFSET ?", ROW_MAPPER, taskId, limit, offset).stream()
-				.map(TaskRunDaoImpl::toDto).collect(Collectors.toList());
+	public List<TaskRun> list(Long taskId, TaskRunState state, long limit, long offset) {
+		// Run IDs are issued in creation order, so the (TASK_ID, STATE) index, the (STATE, ID) index or the primary key
+		// serves both the filter and the order
+		List<DBOTaskRun> page;
+		if (taskId != null && state != null) {
+			page = jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN WHERE TASK_ID = ? AND STATE = ? ORDER BY ID DESC LIMIT ? OFFSET ?", ROW_MAPPER,
+					taskId, state.name(), limit, offset);
+		} else if (taskId != null) {
+			page = jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN WHERE TASK_ID = ? ORDER BY ID DESC LIMIT ? OFFSET ?", ROW_MAPPER, taskId, limit,
+					offset);
+		} else if (state != null) {
+			page = jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN WHERE STATE = ? ORDER BY ID DESC LIMIT ? OFFSET ?", ROW_MAPPER, state.name(),
+					limit, offset);
+		} else {
+			page = jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN ORDER BY ID DESC LIMIT ? OFFSET ?", ROW_MAPPER, limit, offset);
+		}
+		return page.stream().map(TaskRunDaoImpl::toDto).collect(Collectors.toList());
 	}
 
 	@Override

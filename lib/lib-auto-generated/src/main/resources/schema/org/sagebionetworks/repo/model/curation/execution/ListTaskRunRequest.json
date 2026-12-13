@@ -1,6 +1,10 @@
 {
-  "description": "Request for a single page of a curation task's runs, newest first.",
+  "description": "Request for a single page of TaskRuns, newest first: the runs of one curation task, or every run.",
   "properties": {
+    "state": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunState",
+      "description": "Optional. Only runs in this state; runs in every state when omitted."
+    },
     "nextPageToken": {
       "type": "string",
       "description": "Optional. Forward the 'nextPageToken' of the previous response to get the next page. Omit it to get the first page."

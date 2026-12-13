@@ -263,6 +263,20 @@ public class TaskRunManagerTest {
 		return new TaskRunEvent().setRunId(runId).setType(type);
 	}
 
+	/**
+	 * A member of the Access and Compliance Team, with no READ on the task's project.
+	 */
+	private UserInfo actMember() {
+		UserInfo user = new UserInfo(false, 501L, AuthorizationConstants.DEFAULT_REALM_ID);
+		user.setContext(new CallersContext());
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(user)).thenReturn(true);
+		return user;
+	}
+
+	private TaskRun cancelledRun() {
+		return runInState(TaskRunState.COMPLETED).setOutcome(TaskRunOutcome.CANCELLED).setMessage(TaskRunManager.CANCELLED_BY_ACT);
+	}
+
 	private TaskSubmissionRequest submission() {
 		return new TaskSubmissionRequest().setSidecarFileHandleId("fh-1")
 				.setAttestation(new TaskSubmissionAttestation().setAccepted(true).setTextVersion("v1"));
@@ -1160,6 +1174,244 @@ public class TaskRunManagerTest {
 		assertThrows(NotFoundException.class, () -> manager.getRunContext(contributor, TASK_ID, RUN_ID));
 	}
 
+	@ParameterizedTest
+	@ValueSource(ints = { 202, 400 })
+	public void testInvokeDueRunsWithRunCancelledDuringInvocation(int status) throws Exception {
+		stubClaimedRun(pendingRun(), intake, 1L);
+		stubResponse(status);
+		stubTransactionToRunCallback();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(cancelledRun()));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(1L).setHttpStatus((long) status));
+		verify(mockTaskRunDao, never()).update(any());
+		verifyNoInteractions(mockNotificationManager, mockRefreshTokenDao);
+	}
+
+	@Test
+	public void testGetRunContextWithACT() {
+		UserInfo actMember = actMember();
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+
+		// call under test
+		TaskRunContext context = manager.getRunContext(actMember, TASK_ID, RUN_ID);
+
+		assertEquals(new TaskRunContext().setRun(pendingRun()).setTask(uploadTask), context);
+		// ACT needs no READ on the task's project
+		verifyNoInteractions(mockCurationTaskManager);
+	}
+
+	@Test
+	public void testGetRunContextWithACTAndNonExistentTask() {
+		UserInfo actMember = actMember();
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.empty());
+
+		// call under test
+		assertThrows(NotFoundException.class, () -> manager.getRunContext(actMember, TASK_ID, RUN_ID));
+
+		verifyNoInteractions(mockTaskRunDao, mockCurationTaskManager);
+	}
+
+	@Test
+	public void testListRunsWithState() {
+		TaskRun newer = runInState(TaskRunState.NEEDS_ATTENTION).setRunId(RUN_ID + 1);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.list(TASK_ID, TaskRunState.NEEDS_ATTENTION, 51L, 0L))
+				.thenReturn(new ArrayList<>(List.of(newer, runInState(TaskRunState.NEEDS_ATTENTION))));
+
+		// call under test
+		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest().setState(TaskRunState.NEEDS_ATTENTION));
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(newer, runInState(TaskRunState.NEEDS_ATTENTION))), response);
+	}
+
+	@Test
+	public void testListRunsWithACTAndNoReadAccess() {
+		UserInfo actMember = actMember();
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockTaskRunDao.list(TASK_ID, TaskRunState.RUNNING, 51L, 0L)).thenReturn(new ArrayList<>(List.of(runInState(TaskRunState.RUNNING))));
+
+		// call under test
+		ListTaskRunResponse response = manager.listRuns(actMember, TASK_ID, new ListTaskRunRequest().setState(TaskRunState.RUNNING));
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(runInState(TaskRunState.RUNNING))), response);
+		verifyNoInteractions(mockCurationTaskManager);
+	}
+
+	@Test
+	public void testListAllRunsWithACT() {
+		UserInfo actMember = actMember();
+		TaskRun otherTasksRun = runInState(TaskRunState.RUNNING).setRunId(RUN_ID + 1).setTaskId(TASK_ID + 1);
+		when(mockTaskRunDao.list(null, TaskRunState.RUNNING, 51L, 0L))
+				.thenReturn(new ArrayList<>(List.of(otherTasksRun, runInState(TaskRunState.RUNNING))));
+
+		// call under test
+		ListTaskRunResponse response = manager.listAllRuns(actMember, new ListTaskRunRequest().setState(TaskRunState.RUNNING));
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(otherTasksRun, runInState(TaskRunState.RUNNING))), response);
+		verifyNoInteractions(mockCurationTaskManager, mockCurationTaskDao);
+	}
+
+	@Test
+	public void testListAllRunsWithACTAndNoState() {
+		UserInfo actMember = actMember();
+		when(mockTaskRunDao.list(null, null, 51L, 0L)).thenReturn(new ArrayList<>(List.of(runInState(TaskRunState.COMPLETED), pendingRun())));
+
+		// call under test
+		ListTaskRunResponse response = manager.listAllRuns(actMember, new ListTaskRunRequest());
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(runInState(TaskRunState.COMPLETED), pendingRun())), response);
+	}
+
+	@Test
+	public void testListAllRunsWithNextPage() {
+		UserInfo actMember = actMember();
+		TaskRun newer = runInState(TaskRunState.RUNNING).setRunId(RUN_ID + 1);
+		when(mockTaskRunDao.list(null, null, 2L, 3L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+
+		// call under test
+		ListTaskRunResponse response = manager.listAllRuns(actMember, new ListTaskRunRequest().setNextPageToken("1a3"));
+
+		assertEquals(new ListTaskRunResponse().setPage(List.of(newer)).setNextPageToken("1a4"), response);
+	}
+
+	@ParameterizedTest
+	@ValueSource(longs = { 0L, 51L })
+	public void testListAllRunsWithLimitOutOfRange(long limit) {
+		UserInfo actMember = actMember();
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class,
+				() -> manager.listAllRuns(actMember, new ListTaskRunRequest().setLimit(limit))).getMessage();
+
+		assertEquals("limit must be from 1 to 50.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testListAllRunsWithNonACT() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(contributor)).thenReturn(false);
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.listAllRuns(contributor, new ListTaskRunRequest()))
+				.getMessage();
+
+		assertEquals("Only the Access and Compliance Team or an administrator may list every run.", message);
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testListAllRunsWithRunAccessToken() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.listAllRuns(boundRunToken, new ListTaskRunRequest()))
+				.getMessage();
+
+		assertEquals("A run's access token cannot list every run.", message);
+		verifyNoInteractions(mockAuthorizationManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testCompleteWithCancelledOutcome() {
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.CANCELLED))).getMessage();
+
+		assertEquals("An executor cannot complete a run as CANCELLED.", message);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao, mockTransactionTemplate);
+	}
+
+	@Test
+	public void testCancelWithRunningRun() {
+		UserInfo actMember = actMember();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
+		when(mockTaskRunDao.update(cancelledRun())).thenReturn(cancelledRun());
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+
+		// call under test
+		TaskRun result = manager.cancel(actMember, TASK_ID, RUN_ID);
+
+		assertEquals(cancelledRun(), result);
+		InOrder inOrder = inOrder(mockTaskRunDao, mockRefreshTokenDao);
+		inOrder.verify(mockTaskRunDao).update(cancelledRun());
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.CANCELLED).setPrincipalId("501"));
+		inOrder.verify(mockRefreshTokenDao).deleteToken("777");
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.TOKENS_REVOKED).setPrincipalId("501"));
+		// A cancelled run starts no next task, and ACT, who cancelled it, is not told
+		verify(mockTaskRunDao, never()).create(any());
+		verifyNoInteractions(mockCurationTaskDao, mockNotificationManager);
+	}
+
+	/**
+	 * A PENDING run has no tokens yet, and a run that needs attention has lost them.
+	 */
+	@ParameterizedTest
+	@EnumSource(value = TaskRunState.class, names = { "PENDING", "NEEDS_ATTENTION" })
+	public void testCancelWithRunWithoutTokens(TaskRunState state) {
+		UserInfo actMember = actMember();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(state)));
+		when(mockTaskRunDao.update(cancelledRun())).thenReturn(cancelledRun());
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.empty());
+
+		// call under test
+		TaskRun result = manager.cancel(actMember, TASK_ID, RUN_ID);
+
+		assertEquals(cancelledRun(), result);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.CANCELLED).setPrincipalId("501"));
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(mockRefreshTokenDao, mockCurationTaskDao, mockNotificationManager);
+	}
+
+	@Test
+	public void testCancelWithCompletedRun() {
+		UserInfo actMember = actMember();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.COMPLETED).setOutcome(TaskRunOutcome.SUCCEEDED)));
+
+		// call under test
+		String message = assertThrows(NameConflictException.class, () -> manager.cancel(actMember, TASK_ID, RUN_ID)).getMessage();
+
+		assertEquals("The run is already COMPLETED.", message);
+		verify(mockTaskRunDao, never()).update(any());
+		verify(mockTaskRunDao, never()).addEvent(any());
+		verifyNoInteractions(mockRefreshTokenDao);
+	}
+
+	@Test
+	public void testCancelWithRunOfAnotherTask() {
+		UserInfo actMember = actMember();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING).setTaskId(TASK_ID + 1)));
+
+		// call under test
+		String message = assertThrows(NotFoundException.class, () -> manager.cancel(actMember, TASK_ID, RUN_ID)).getMessage();
+
+		assertEquals("Run 444 is not a run of task 987", message);
+		verify(mockTaskRunDao, never()).update(any());
+		verify(mockTaskRunDao, never()).addEvent(any());
+		verifyNoInteractions(mockRefreshTokenDao);
+	}
+
+	@Test
+	public void testCancelWithNonACT() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(runAsUser)).thenReturn(false);
+
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.cancel(runAsUser, TASK_ID, RUN_ID)).getMessage();
+
+		assertEquals("Only the Access and Compliance Team or an administrator may cancel a run.", message);
+		verifyNoInteractions(mockTaskRunDao, mockRefreshTokenDao);
+	}
+
+	@Test
+	public void testCancelWithRunAccessToken() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class, () -> manager.cancel(boundRunToken, TASK_ID, RUN_ID)).getMessage();
+
+		assertEquals("A run's access token cannot cancel a run.", message);
+		verifyNoInteractions(mockAuthorizationManager, mockTaskRunDao, mockRefreshTokenDao);
+	}
+
 	@Test
 	public void testGetRunContextWithReadAccessAndNoRun() {
 		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
@@ -1258,7 +1510,7 @@ public class TaskRunManagerTest {
 	public void testListRunsWithReadAccess() {
 		TaskRun newer = runInState(TaskRunState.COMPLETED).setRunId(RUN_ID + 1).setOutcome(TaskRunOutcome.SUCCEEDED);
 		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
-		when(mockTaskRunDao.list(TASK_ID, 51L, 0L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+		when(mockTaskRunDao.list(TASK_ID, null, 51L, 0L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
 
 		// call under test
 		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest());
@@ -1270,7 +1522,7 @@ public class TaskRunManagerTest {
 	public void testListRunsWithNextPage() {
 		TaskRun newer = runInState(TaskRunState.RUNNING).setRunId(RUN_ID + 1);
 		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
-		when(mockTaskRunDao.list(TASK_ID, 2L, 3L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+		when(mockTaskRunDao.list(TASK_ID, null, 2L, 3L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
 
 		// call under test
 		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest().setNextPageToken("1a3"));
@@ -1282,7 +1534,7 @@ public class TaskRunManagerTest {
 	public void testListRunsWithLimit() {
 		TaskRun newer = runInState(TaskRunState.RUNNING).setRunId(RUN_ID + 1);
 		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
-		when(mockTaskRunDao.list(TASK_ID, 2L, 0L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
+		when(mockTaskRunDao.list(TASK_ID, null, 2L, 0L)).thenReturn(new ArrayList<>(List.of(newer, pendingRun())));
 
 		// call under test
 		ListTaskRunResponse response = manager.listRuns(contributor, TASK_ID, new ListTaskRunRequest().setLimit(1L));
@@ -1618,7 +1870,7 @@ public class TaskRunManagerTest {
 	}
 
 	@ParameterizedTest
-	@EnumSource(value = TaskRunOutcome.class, mode = EnumSource.Mode.EXCLUDE, names = { "SUCCEEDED" })
+	@EnumSource(value = TaskRunOutcome.class, mode = EnumSource.Mode.EXCLUDE, names = { "SUCCEEDED", "CANCELLED" })
 	public void testCompleteWithOutcomeOtherThanSucceeded(TaskRunOutcome outcome) {
 		stubRunningRunForCompletion();
 		TaskRun completed = completedRun(outcome, null);

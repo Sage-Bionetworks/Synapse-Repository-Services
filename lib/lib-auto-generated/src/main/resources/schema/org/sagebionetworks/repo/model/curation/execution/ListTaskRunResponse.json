@@ -1,5 +1,5 @@
 {
-  "description": "A single page of a curation task's runs, newest first.",
+  "description": "A single page of TaskRuns, newest first.",
   "properties": {
     "page": {
       "type": "array",

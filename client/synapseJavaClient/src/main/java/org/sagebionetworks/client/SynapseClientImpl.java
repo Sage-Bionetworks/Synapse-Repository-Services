@@ -7021,6 +7021,16 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
                 ListTaskRunEventResponse.class);
     }
 
+    @Override
+    public ListTaskRunResponse listAllTaskRuns(ListTaskRunRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/run/list", request, ListTaskRunResponse.class);
+    }
+
+    @Override
+    public TaskRun cancelTaskRun(Long taskId, Long runId) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/cancel", null, TaskRun.class);
+    }
+
 	@Override
 	public RealmIdList listRealmIds() throws SynapseException {
 	       return getJSONEntity(getRepoEndpoint(), REALM+"/list", RealmIdList.class);

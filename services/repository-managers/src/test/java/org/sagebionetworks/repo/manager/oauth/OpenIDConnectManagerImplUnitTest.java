@@ -83,6 +83,7 @@ import org.sagebionetworks.repo.model.auth.TokenType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
@@ -2416,6 +2417,20 @@ public class OpenIDConnectManagerImplUnitTest {
 		OIDCTokenResponse response = openIDConnectManagerImpl.generateTokenResponseWithTokenExchange(SUBJECT_TOKEN, OAUTH_CLIENT_ID, null);
 
 		assertEquals(600L, response.getExpires_in());
+	}
+
+	@Test
+	public void testGenerateTokenResponseWithTokenExchangeWithCancelledRun() {
+		stubConsumedSubjectTokenOfActiveUserWithPolicy(exchangePolicy());
+		// The subject token was minted before ACT cancelled the run
+		when(mockTaskRunDao.getForUpdate(RUN_ID))
+				.thenReturn(Optional.of(taskRun(TaskRunState.COMPLETED, USER_ID).setOutcome(TaskRunOutcome.CANCELLED)));
+
+		assertTokenExchangeRejectedWithInvalidGrant();
+
+		verify(mockTaskRunDao).getForUpdate(RUN_ID);
+		verifyNoMoreInteractions(mockTaskRunDao);
+		verifyNoInteractions(oauthRefreshTokenManager);
 	}
 
 	@Test

@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class TaskExecutorManager {
 
+	private static final String CHANGE_REGISTRATION = "change an executor registration";
 	private static final Pattern EXECUTOR_HOST = Pattern.compile(
 			"[a-z0-9-]+\\.(execute-api\\.[a-z0-9-]+\\.amazonaws\\.com|lambda-url\\.[a-z0-9-]+\\.on\\.aws)",
 			Pattern.CASE_INSENSITIVE);
@@ -103,7 +104,7 @@ public class TaskExecutorManager {
 	 */
 	@WriteTransaction
 	public void delete(UserInfo user, String executorId) {
-		checkACTOrAdmin(user);
+		checkACTOrAdmin(authorizationManager, user, CHANGE_REGISTRATION);
 		ValidateArgument.required(executorId, "executorId");
 		String clientId = getRegistration(executorId).getOauthClientId();
 		taskExecutorDao.delete(executorId);
@@ -115,7 +116,7 @@ public class TaskExecutorManager {
 	}
 
 	private void validate(UserInfo user, TaskExecutorRegistration registration) {
-		checkACTOrAdmin(user);
+		checkACTOrAdmin(authorizationManager, user, CHANGE_REGISTRATION);
 		ValidateArgument.required(registration, "registration");
 		ValidateArgument.requiredNotBlank(registration.getExecutorId(), "executorId");
 		ValidateArgument.required(registration.getOauthClientId(), "oauthClientId");
@@ -132,14 +133,20 @@ public class TaskExecutorManager {
 		ValidateArgument.requiredNotEmpty(registration.getSupportedTaskProperties(), "supportedTaskProperties");
 	}
 
-	private void checkACTOrAdmin(UserInfo user) {
+	/**
+	 * @param action what the caller may not do, such as "cancel a run", which the refusal names
+	 * @throws UnauthorizedException if the caller is not in the Access and Compliance Team or an administrator, or calls
+	 *                               with a run's access token
+	 */
+	static void checkACTOrAdmin(AuthorizationManager authorizationManager, UserInfo user, String action) {
 		ValidateArgument.required(user, "user");
-		// The registry decides which clients may act for users, which a run's access token must not change
+		// The registry decides which clients may act for users, and ACT oversees every run, neither of which a run's
+		// access token may do
 		if (TaskRunManager.isActingForClient(user)) {
-			throw new UnauthorizedException("A run's access token cannot change an executor registration.");
+			throw new UnauthorizedException("A run's access token cannot " + action + ".");
 		}
 		if (!authorizationManager.isACTTeamMemberOrAdmin(user)) {
-			throw new UnauthorizedException("Only the Access and Compliance Team or an administrator may change an executor registration.");
+			throw new UnauthorizedException("Only the Access and Compliance Team or an administrator may " + action + ".");
 		}
 	}
 

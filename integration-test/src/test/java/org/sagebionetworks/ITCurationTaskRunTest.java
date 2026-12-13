@@ -37,6 +37,7 @@ import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseForbiddenException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
 import org.sagebionetworks.client.exceptions.SynapseUnauthorizedException;
+import org.sagebionetworks.client.exceptions.UnknownSynapseServerException;
 import org.sagebionetworks.reflection.model.PaginatedResults;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AccessControlList;
@@ -705,6 +706,84 @@ public class ITCurationTaskRunTest {
 		assertTrue(notice.contains("The executor rejected the invocation with status 400."), notice);
 		assertTrue(notice.contains(executorId), notice);
 		waitForNotice(contributor, runId);
+	}
+
+	@Test
+	public void testListAndCancelRunsWithACT() throws Exception {
+		// A member of the Access and Compliance Team who is not an administrator, and has no READ on the project
+		SynapseClient actMember = newClient();
+		Long actMemberId = SynapseClientHelper.createUser(adminSynapse, actMember);
+		String actTeamId = BOOTSTRAP_PRINCIPAL.ACCESS_AND_COMPLIANCE_GROUP.getPrincipalId().toString();
+		adminSynapse.addTeamMember(actTeamId, actMemberId.toString(), null, null);
+		try {
+			Long dataManagerId = Long.valueOf(dataManager.getMyProfile().getOwnerId());
+			OAuthClient client = createVerifiedClient("cancelled executor");
+			OAuthClientIdAndSecret secret = dataManager.createOAuthClientSecret(client.getClient_id());
+			adminSynapse.putOAuthClientTokenExchangePolicy(client.getClient_id(), exchangePolicy(300L, 3600L));
+			String executorId = "it-cancel-" + UUID.randomUUID();
+			executorsToDelete.add(executorId);
+			adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
+					.setExecutorId(executorId)
+					.setOauthClientId(client.getClient_id())
+					.setEndpointUrl("http://localhost:" + executorServer.getAddress().getPort() + "/invoke")
+					.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName())));
+			project = dataManager.createEntity(new Project().setName("ITCurationTaskRunTest" + UUID.randomUUID()));
+			Long taskId = dataManager.createCurationTask(new CurationTask()
+					.setProjectId(project.getId())
+					.setDataType("manual:cancelled")
+					.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(executorId).setRunAsPrincipalId(dataManagerId)))
+					.getTaskId();
+			Long runId = dataManager.startTaskRun(taskId).getRunId();
+			SynapseClient executor = newClient();
+			OIDCTokenResponse runTokens = exchange(executor, secret, waitForBody(invocations).getString("subjectToken"));
+			TaskRun running = waitForState(taskId, runId, TaskRunState.RUNNING);
+
+			// call under test - ACT lists every task's RUNNING runs, newest first, and this test's run is the newest
+			ListTaskRunResponse runningRuns = actMember.listAllTaskRuns(new ListTaskRunRequest().setState(TaskRunState.RUNNING));
+			assertEquals(running, runningRuns.getPage().get(0));
+			assertTrue(runningRuns.getPage().stream().allMatch(run -> TaskRunState.RUNNING == run.getState()));
+			assertTrue(actMember.listAllTaskRuns(new ListTaskRunRequest().setState(TaskRunState.PENDING)).getPage().stream()
+					.noneMatch(run -> runId.equals(run.getRunId())));
+			// call under test - ACT reads the task's runs, a run and its events without READ on the project
+			assertEquals(new ListTaskRunResponse().setPage(List.of(running)),
+					actMember.listTaskRuns(taskId, new ListTaskRunRequest().setState(TaskRunState.RUNNING)));
+			assertEquals(running, actMember.getTaskRunContext(taskId, runId).getRun());
+			assertEquals(TaskRunEventType.STARTED,
+					actMember.listTaskRunEvents(taskId, runId, new ListTaskRunEventRequest()).getPage().get(0).getType());
+
+			// call under test - a user outside the Access and Compliance Team can neither list every run nor cancel one
+			assertThrows(SynapseForbiddenException.class, () -> dataManager.listAllTaskRuns(new ListTaskRunRequest()));
+			assertThrows(SynapseForbiddenException.class, () -> dataManager.cancelTaskRun(taskId, runId));
+
+			// call under test - cancel
+			TaskRun cancelled = actMember.cancelTaskRun(taskId, runId);
+			assertEquals(TaskRunState.COMPLETED, cancelled.getState());
+			assertEquals(TaskRunOutcome.CANCELLED, cancelled.getOutcome());
+			assertEquals("Cancelled by ACT.", cancelled.getMessage());
+			assertEquals(cancelled, dataManager.getTaskRunContext(taskId, runId).getRun());
+
+			// the run's tokens are revoked
+			executor.removeAuthorizationHeader();
+			executor.setBasicAuthorizationCredentials(secret.getClient_id(), secret.getClient_secret());
+			String refreshMessage = assertThrows(SynapseBadRequestException.class, () -> executor.getTokenResponse(
+					OAuthGrantType.refresh_token, null, null, runTokens.getRefresh_token(), null, null)).getMessage();
+			assertEquals("The token does not match an existing token.", refreshMessage);
+			executor.removeAuthorizationHeader();
+			executor.setBearerAuthorizationToken(runTokens.getAccess_token());
+			assertThrows(SynapseUnauthorizedException.class, executor::getMyProfile);
+
+			List<TaskRunEvent> cancelEvents = dataManager.listTaskRunEvents(taskId, runId, new ListTaskRunEventRequest()).getPage().stream()
+					.filter(event -> TaskRunEventType.CANCELLED == event.getType() || TaskRunEventType.TOKENS_REVOKED == event.getType()).toList();
+			assertEquals(List.of(TaskRunEventType.CANCELLED, TaskRunEventType.TOKENS_REVOKED), cancelEvents.stream().map(TaskRunEvent::getType).toList());
+			assertEquals(List.of(actMemberId.toString(), actMemberId.toString()), cancelEvents.stream().map(TaskRunEvent::getPrincipalId).toList());
+
+			// call under test - a COMPLETED run cannot be cancelled
+			UnknownSynapseServerException conflict = assertThrows(UnknownSynapseServerException.class, () -> actMember.cancelTaskRun(taskId, runId));
+			assertEquals(409, conflict.getStatusCode());
+		} finally {
+			adminSynapse.removeTeamMember(actTeamId, actMemberId.toString());
+			adminSynapse.deleteUser(actMemberId);
+		}
 	}
 
 	private TaskRun waitForState(Long taskId, Long runId, TaskRunState state) throws Exception {

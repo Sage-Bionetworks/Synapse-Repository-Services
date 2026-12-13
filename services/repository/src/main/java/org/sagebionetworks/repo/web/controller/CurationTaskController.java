@@ -400,7 +400,8 @@ public class CurationTaskController {
 
     /**
      * Get a <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> and its task. An
-     * access token bound to a run may get only that run. Any other caller needs READ on the task's project.
+     * access token bound to a run may get only that run. Any other caller needs READ on the task's project, or to be a
+     * member of the Access and Compliance Team.
      *
      * @param userId
      * @param taskId the ID of the task
@@ -420,14 +421,14 @@ public class CurationTaskController {
 
     /**
      * List a task's <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRuns</a>, a page at a
-     * time, newest first. The caller needs READ on the task's project. An
-     * access token bound to a run may read only that run, so it gets 403 here, as does a caller without READ. A task
-     * that does not exist gets 404.
+     * time, newest first, optionally only those in one state. The caller needs READ on the task's project, or to be a
+     * member of the Access and Compliance Team. An access token bound to a run may read only that run, so it gets 403
+     * here, as does any other caller without READ. A task that does not exist gets 404.
      *
      * @param userId
      * @param taskId the ID of the task
-     * @param request the limit of the first page, and the nextPageToken of the previous page, or none for the first
-     *                page
+     * @param request the state to list, or none for every state; the limit of the first page; and the nextPageToken
+     *                of the previous page, or none for the first page
      * @return a page of the task's runs and the token for the next page, absent on the last page
      */
     @RequiredScope({view})
@@ -439,6 +440,26 @@ public class CurationTaskController {
             @PathVariable Long taskId,
             @RequestBody ListTaskRunRequest request) {
         return service.listTaskRuns(userId, taskId, request);
+    }
+
+    /**
+     * List every task's <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRuns</a>, a page at
+     * a time, newest first, optionally only those in one state. Only the Access and Compliance Team or an administrator
+     * may list them; any other caller, and an access token bound to a run, gets 403.
+     *
+     * @param userId
+     * @param request the state to list, or none for every state; the limit of the first page; and the nextPageToken
+     *                of the previous page, or none for the first page
+     * @return a page of runs and the token for the next page, absent on the last page
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_RUN_LIST, method = RequestMethod.POST)
+    public @ResponseBody
+    ListTaskRunResponse listAllTaskRuns(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @RequestBody ListTaskRunRequest request) {
+        return service.listAllTaskRuns(userId, request);
     }
 
     /**
@@ -469,8 +490,9 @@ public class CurationTaskController {
     /**
      * Complete a RUNNING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> with its
      * outcome. Only the run's own access token may call this; any other caller gets 403, and a run that is not RUNNING
-     * gets 409. A resultFileHandleId must name a file uploaded by the run-as user. Completion revokes the run's tokens,
-     * so a retried completion gets 401, which an executor treats as done. When the outcome is SUCCEEDED, the
+     * gets 409. The outcome cannot be CANCELLED, which only the Access and Compliance Team's cancel sets. A
+     * resultFileHandleId must name a file uploaded by the run-as user. Completion revokes the run's tokens, so a
+     * retried completion gets 401, which an executor treats as done. When the outcome is SUCCEEDED, the
      * nextTaskTemplate of an Upload Task creates the next task, with a run of its own, once per batch; a next task that
      * cannot be created leaves the run COMPLETED with a NEXT_TASK_FAILED event, and the run-as user and the task's
      * onErrorNotifyPrincipalId are messaged.
@@ -494,11 +516,35 @@ public class CurationTaskController {
     }
 
     /**
+     * Cancel a <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> that is not
+     * COMPLETED: the run becomes COMPLETED with the outcome CANCELLED, and its tokens are revoked, so its executor can
+     * no longer act for the run-as user. A cancelled run starts no next task. Only the Access and Compliance Team or an
+     * administrator may cancel a run; any other caller, and an access token bound to a run, gets 403. A run that is not
+     * one of the task's runs gets 404, and a COMPLETED run gets 409.
+     *
+     * @param userId
+     * @param taskId the ID of the task
+     * @param runId the ID of the run
+     * @return the cancelled run
+     */
+    @RequiredScope({view, modify})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN_CANCEL, method = RequestMethod.POST)
+    public @ResponseBody
+    TaskRun cancelTaskRun(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @PathVariable Long runId) {
+        return service.cancelTaskRun(userId, taskId, runId);
+    }
+
+    /**
      * List the <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRunEvent}">TaskRunEvents</a> of a
      * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>, a page at a time, oldest
      * first: its creation, each invocation attempt with the executor's HTTP status, the token exchange, each status
      * report that changed the run's progress or message, a move to NEEDS_ATTENTION with its reason, the completion with
-     * its outcome, and the revocation of its tokens. The history is append-only, and is deleted with the run's task.
+     * its outcome or the Access and Compliance Team's cancel, a next task that could not be created, and the revocation
+     * of its tokens. The history is append-only, and is deleted with the run's task.
      * The caller needs READ on the task's project, or to be a member of the Access and Compliance Team. An access
      * token bound to a run gets 403, as does any other caller without READ. A task that does not exist, or a run that
      * is not one of the task's runs, gets 404.

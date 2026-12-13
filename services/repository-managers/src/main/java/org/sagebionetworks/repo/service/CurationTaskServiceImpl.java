@@ -147,4 +147,14 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     public ListTaskRunEventResponse listTaskRunEvents(Long userId, Long taskId, Long runId, ListTaskRunEventRequest request) {
         return taskRunManager.listEvents(userManager.getUserInfo(userId), taskId, runId, request);
     }
+
+    @Override
+    public ListTaskRunResponse listAllTaskRuns(Long userId, ListTaskRunRequest request) {
+        return taskRunManager.listAllRuns(userManager.getUserInfo(userId), request);
+    }
+
+    @Override
+    public TaskRun cancelTaskRun(Long userId, Long taskId, Long runId) {
+        return taskRunManager.cancel(userManager.getUserInfo(userId), taskId, runId);
+    }
 }

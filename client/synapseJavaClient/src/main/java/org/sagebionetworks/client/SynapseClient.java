@@ -5069,6 +5069,18 @@ public interface SynapseClient extends BaseClient {
      */
     ListTaskRunEventResponse listTaskRunEvents(Long taskId, Long runId, ListTaskRunEventRequest request) throws SynapseException;
 
+    /**
+     * Get a page of every task's runs, newest first. Only the Access and Compliance Team or an administrator may call
+     * this.
+     */
+    ListTaskRunResponse listAllTaskRuns(ListTaskRunRequest request) throws SynapseException;
+
+    /**
+     * Cancel a run that is not COMPLETED, which revokes its tokens. Only the Access and Compliance Team or an
+     * administrator may call this.
+     */
+    TaskRun cancelTaskRun(Long taskId, Long runId) throws SynapseException;
+
     RealmIdList listRealmIds() throws SynapseException ;
     
     Realm getRealm(String id) throws SynapseException ;

@@ -13,6 +13,10 @@
     {
       "name": "FAILED",
       "description": "The run could not do its work."
+    },
+    {
+      "name": "CANCELLED",
+      "description": "The Access and Compliance Team cancelled the run. An executor cannot complete a run with this outcome."
     }
   ]
 }

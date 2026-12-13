@@ -6,6 +6,7 @@ import java.util.Optional;
 
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 
 /**
  * Persists each TaskRun with the scheduling and token-binding state that never leaves Synapse: the number of
@@ -35,9 +36,11 @@ public interface TaskRunDao {
 	Optional<TaskRun> getForUpdate(Long runId);
 
 	/**
-	 * @return a page of the task's runs, newest first
+	 * @param taskId only the runs of this task, or every task's runs when null
+	 * @param state  only the runs in this state, or runs in every state when null
+	 * @return a page of the runs, newest first
 	 */
-	List<TaskRun> list(Long taskId, long limit, long offset);
+	List<TaskRun> list(Long taskId, TaskRunState state, long limit, long offset);
 
 	/**
 	 * Writes the run's state, resultFileHandleId and every other field but runId, taskId, createdOn and
