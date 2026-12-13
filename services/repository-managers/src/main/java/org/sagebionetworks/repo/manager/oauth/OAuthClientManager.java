@@ -6,6 +6,7 @@ import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.web.ServiceUnavailableException;
 
 /**
@@ -71,6 +72,33 @@ public interface OAuthClientManager {
 	 * @return
 	 */
 	OAuthClient updateOpenIDConnectClientVerifiedStatus(UserInfo userInfo, String clientId, String etag, boolean verifiedStatus);
+
+	/**
+	 * Get the OAuth client's exchange policy. Any signed-in user may call it.
+	 * 
+	 * @throws org.sagebionetworks.repo.web.NotFoundException if the client has no policy
+	 * @throws org.sagebionetworks.repo.model.UnauthorizedException if the user is anonymous
+	 */
+	OAuthClientTokenExchangePolicy getExchangePolicy(UserInfo userInfo, String clientId);
+
+	/**
+	 * Create the exchange policy of the policy's OAuth client, when the policy has no etag, or replace it, when the policy
+	 * carries the stored policy's current etag. A null subjectTokenLifetimeSeconds is the default, 300. Only an
+	 * administrator or a member of the ACT team may call it, never with a run's access token.
+	 * 
+	 * @throws org.sagebionetworks.repo.web.NotFoundException if the OAuth client does not exist
+	 * @throws IllegalArgumentException                       if a field is missing or out of bounds
+	 * @throws ConflictingUpdateException                     if the policy has no etag and the client has a policy, or
+	 *                                                        its etag is not the current one
+	 */
+	OAuthClientTokenExchangePolicy putExchangePolicy(UserInfo userInfo, OAuthClientTokenExchangePolicy policy);
+
+	/**
+	 * Delete the OAuth client's exchange policy, if it has one, and with it every refresh token of the client and the
+	 * access tokens they issued. Only an administrator or a member of the ACT team may call it, never with a run's access
+	 * token.
+	 */
+	void deleteExchangePolicy(UserInfo userInfo, String clientId);
 	
 	/**
 	 * Delete an Open ID Connect client.

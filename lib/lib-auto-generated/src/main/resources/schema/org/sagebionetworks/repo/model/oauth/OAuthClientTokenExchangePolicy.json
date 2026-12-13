@@ -1,5 +1,5 @@
 {
-  "description": "How an OAuth client may act for users in TaskRuns: the scopes, lifetimes and refresh of the tokens Synapse issues it by token exchange, and whether a user may consent to its runs. A client with no policy cannot be invoked to run a task or exchange a subject token. Only the Access and Compliance Team or an administrator may read or change a policy.",
+  "description": "How an OAuth client may act for users in TaskRuns: the scopes, lifetimes and refresh of the tokens Synapse issues it by token exchange, and whether a user may consent to its runs. A client with no policy cannot be invoked to run a task or exchange a subject token. Any signed-in user may read a policy, so that a data manager sees the scopes they consent to; only the Access and Compliance Team or an administrator may change one.",
   "properties": {
     "clientId": {
       "type": "string",

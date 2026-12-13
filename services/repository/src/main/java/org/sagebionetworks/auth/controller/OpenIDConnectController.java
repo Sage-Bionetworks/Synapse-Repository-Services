@@ -15,6 +15,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthClientVerificationPrecheckResult;
 import org.sagebionetworks.repo.model.oauth.OAuthConsentGrantedResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
@@ -254,6 +255,77 @@ public class OpenIDConnectController {
 		return serviceProvider.getOpenIDConnectService().updateAccessControlList(userId, id, acl);
 	}
 	
+	/**
+	 * Create or replace the
+	 * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
+	 * of an OAuth client: what the client may receive when it exchanges a curation task run's subject token at
+	 * <a href="${POST.oauth2.token}">POST /oauth2/token</a>. A policy with no etag creates the client's policy. A
+	 * replacement must carry the etag of the client's current policy; a stale etag, or a create for a client that
+	 * already has a policy, gets a 409 Conflict status.
+	 * <br>
+	 * Note: Only an administrator or a member of the Access and Compliance Team may invoke this service.
+	 *
+	 * @param userId
+	 * @param clientId the ID of the OAuth client
+	 * @param policy the client's policy; a missing subjectTokenLifetimeSeconds is 300
+	 * @return the policy as stored, with a new etag
+	 */
+	@RequiredScope({view,modify})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.OAUTH_2_CLIENT_ID_EXCHANGE_POLICY, method = RequestMethod.PUT)
+	public @ResponseBody
+	OAuthClientTokenExchangePolicy putExchangePolicy(
+			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+			@PathVariable(value = UrlHelpers.ID_PATH_VARIABLE) String clientId,
+			@RequestBody OAuthClientTokenExchangePolicy policy
+			) {
+		policy.setClientId(clientId);
+		return serviceProvider.getOpenIDConnectService().putExchangePolicy(userId, policy);
+	}
+
+	/**
+	 * Get the
+	 * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
+	 * of an OAuth client, so a data manager can see the scopes they consent to when a curation task runs as them.
+	 * <br>
+	 * Note: Any signed-in user may invoke this service; an anonymous caller gets a 403 Forbidden status.
+	 *
+	 * @param userId
+	 * @param clientId the ID of the OAuth client
+	 * @return the client's policy; a 404 Not Found status if the client has none
+	 * @throws NotFoundException
+	 */
+	@RequiredScope({view})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.OAUTH_2_CLIENT_ID_EXCHANGE_POLICY, method = RequestMethod.GET)
+	public @ResponseBody
+	OAuthClientTokenExchangePolicy getExchangePolicy(
+			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+			@PathVariable(value = UrlHelpers.ID_PATH_VARIABLE) String clientId
+			) throws NotFoundException {
+		return serviceProvider.getOpenIDConnectService().getExchangePolicy(userId, clientId);
+	}
+
+	/**
+	 * Delete the
+	 * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
+	 * of an OAuth client, with every refresh token of the client and the access tokens they issued. A client with no
+	 * policy also gets a 204 No Content status, and keeps its tokens.
+	 * <br>
+	 * Note: Only an administrator or a member of the Access and Compliance Team may invoke this service.
+	 *
+	 * @param userId
+	 * @param clientId the ID of the OAuth client
+	 */
+	@RequiredScope({view,modify})
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@RequestMapping(value = UrlHelpers.OAUTH_2_CLIENT_ID_EXCHANGE_POLICY, method = RequestMethod.DELETE)
+	public void deleteExchangePolicy(
+			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+			@PathVariable(value = UrlHelpers.ID_PATH_VARIABLE) String clientId
+			) {
+		serviceProvider.getOpenIDConnectService().deleteExchangePolicy(userId, clientId);
+	}
 
 	
 	/**

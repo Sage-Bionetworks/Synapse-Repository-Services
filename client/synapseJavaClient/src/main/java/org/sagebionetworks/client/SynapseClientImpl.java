@@ -323,6 +323,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthClientVerificationPrecheckResult;
 import org.sagebionetworks.repo.model.oauth.OAuthConsentGrantedResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
@@ -4789,6 +4790,22 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	@Override
 	public void deleteOAuthClient(String clientId) throws SynapseException {
 		deleteUri(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT+"/"+clientId);
+	}
+
+	@Override
+	public OAuthClientTokenExchangePolicy putOAuthClientTokenExchangePolicy(String clientId, OAuthClientTokenExchangePolicy policy)
+			throws SynapseException {
+		return putJSONEntity(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT + "/" + clientId + "/exchangePolicy", policy, OAuthClientTokenExchangePolicy.class);
+	}
+
+	@Override
+	public OAuthClientTokenExchangePolicy getOAuthClientTokenExchangePolicy(String clientId) throws SynapseException {
+		return getJSONEntity(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT + "/" + clientId + "/exchangePolicy", OAuthClientTokenExchangePolicy.class);
+	}
+
+	@Override
+	public void deleteOAuthClientTokenExchangePolicy(String clientId) throws SynapseException {
+		deleteUri(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT + "/" + clientId + "/exchangePolicy");
 	}
 
 	@Override

@@ -285,6 +285,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthProvider;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
@@ -2260,6 +2261,30 @@ public interface SynapseClient extends BaseClient {
 	 * @throws SynapseException
 	 */
 	void deleteOAuthClient(String id) throws SynapseException;
+
+	/**
+	 * Create or replace an OAuth client's token exchange policy. A replacement carries the current policy's etag. Only
+	 * the Access and Compliance Team or an administrator may call this.
+	 * 
+	 * @throws org.sagebionetworks.client.exceptions.SynapseConflictingUpdateException if the etag is stale, or a policy
+	 *                                                                                  with no etag is put for a client
+	 *                                                                                  that has one
+	 */
+	OAuthClientTokenExchangePolicy putOAuthClientTokenExchangePolicy(String clientId, OAuthClientTokenExchangePolicy policy)
+			throws SynapseException;
+
+	/**
+	 * Get an OAuth client's token exchange policy. Any signed-in user may call this.
+	 * 
+	 * @throws org.sagebionetworks.client.exceptions.SynapseNotFoundException if the client has no policy
+	 */
+	OAuthClientTokenExchangePolicy getOAuthClientTokenExchangePolicy(String clientId) throws SynapseException;
+
+	/**
+	 * Delete an OAuth client's token exchange policy, and with it the client's refresh tokens. Only the Access and
+	 * Compliance Team or an administrator may call this.
+	 */
+	void deleteOAuthClientTokenExchangePolicy(String clientId) throws SynapseException;
 	
 	/**
 	 * Get the access control list for an OAuth Client

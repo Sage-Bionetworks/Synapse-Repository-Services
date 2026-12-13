@@ -19,6 +19,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthClientVerificationPrecheckResult;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
@@ -127,6 +128,21 @@ public class OpenIDConnectServiceImpl implements OpenIDConnectService {
 	public OAuthClient updateOpenIDConnectClientVerifiedStatus(Long userId, String clientId, String etag, boolean verifiedStatus) {
 		UserInfo userInfo = userManager.getUserInfo(userId);
 		return oauthClientManager.updateOpenIDConnectClientVerifiedStatus(userInfo, clientId, etag, verifiedStatus);
+	}
+
+	@Override
+	public OAuthClientTokenExchangePolicy getExchangePolicy(Long userId, String clientId) {
+		return oauthClientManager.getExchangePolicy(userManager.getUserInfo(userId), clientId);
+	}
+
+	@Override
+	public OAuthClientTokenExchangePolicy putExchangePolicy(Long userId, OAuthClientTokenExchangePolicy policy) {
+		return oauthClientManager.putExchangePolicy(userManager.getUserInfo(userId), policy);
+	}
+
+	@Override
+	public void deleteExchangePolicy(Long userId, String clientId) {
+		oauthClientManager.deleteExchangePolicy(userManager.getUserInfo(userId), clientId);
 	}
 
 	@Override

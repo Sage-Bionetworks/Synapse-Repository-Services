@@ -1,6 +1,7 @@
 package org.sagebionetworks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -29,6 +30,7 @@ import org.sagebionetworks.client.SynapseAdminClient;
 import org.sagebionetworks.client.SynapseClient;
 import org.sagebionetworks.client.SynapseClientImpl;
 import org.sagebionetworks.client.exceptions.SynapseBadRequestException;
+import org.sagebionetworks.client.exceptions.SynapseConflictingUpdateException;
 import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseForbiddenException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
@@ -60,6 +62,7 @@ import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.oauth.OIDCTokenResponse;
@@ -198,6 +201,19 @@ public class ITCurationTaskRunTest {
 				.setRedirect_uris(List.of("https://executor.example.org/callback")));
 		clientsToDelete.add(client.getClient_id());
 		return adminSynapse.updateOAuthClientVerifiedStatus(client.getClient_id(), client.getEtag(), true);
+	}
+
+	/**
+	 * A policy that allows the executors' scopes, refresh and execution consent, with the given lifetimes.
+	 */
+	private static OAuthClientTokenExchangePolicy exchangePolicy(long subjectTokenLifetimeSeconds, long accessTokenLifetimeSeconds) {
+		return new OAuthClientTokenExchangePolicy()
+				.setMaxScopes(EXECUTOR_SCOPES)
+				.setSubjectTokenLifetimeSeconds(subjectTokenLifetimeSeconds)
+				.setAccessTokenLifetimeSeconds(accessTokenLifetimeSeconds)
+				.setAllowRefresh(true)
+				.setMaxDelegationLifetimeSeconds(1_209_600L)
+				.setAllowExecutionConsent(true);
 	}
 
 	private static SynapseClient newClient() {
@@ -520,5 +536,52 @@ public class ITCurationTaskRunTest {
 		executor.removeAuthorizationHeader();
 		executor.setBearerAuthorizationToken(orphanedTokens.getAccess_token());
 		assertThrows(SynapseUnauthorizedException.class, () -> executor.getMyProfile());
+	}
+
+	@Test
+	public void testExchangePolicyCRUDWithACT() throws Exception {
+		String clientId = createVerifiedClient("exchange policy client").getClient_id();
+		assertThrows(SynapseNotFoundException.class, () -> adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+
+		// call under test - create, with the default subject token lifetime
+		OAuthClientTokenExchangePolicy created = adminSynapse.putOAuthClientTokenExchangePolicy(clientId,
+				exchangePolicy(300L, 3600L).setSubjectTokenLifetimeSeconds(null));
+		assertNotNull(created.getEtag());
+		assertNotNull(created.getModifiedOn());
+		assertEquals(exchangePolicy(300L, 3600L).setClientId(clientId).setEtag(created.getEtag()).setModifiedOn(created.getModifiedOn())
+				.setModifiedBy(adminSynapse.getMyProfile().getOwnerId()), created);
+
+		// call under test - get
+		assertEquals(created, adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+
+		// call under test - a create for a client with a policy is a conflict
+		assertThrows(SynapseConflictingUpdateException.class,
+				() -> adminSynapse.putOAuthClientTokenExchangePolicy(clientId, exchangePolicy(60L, 600L).setMaxDelegationLifetimeSeconds(600L)));
+
+		// call under test - replace, with the current etag
+		OAuthClientTokenExchangePolicy replacement = exchangePolicy(60L, 600L).setAllowRefresh(false).setMaxDelegationLifetimeSeconds(600L)
+				.setAllowExecutionConsent(false);
+		OAuthClientTokenExchangePolicy replaced = adminSynapse.putOAuthClientTokenExchangePolicy(clientId,
+				replacement.setEtag(created.getEtag()));
+		assertNotEquals(created.getEtag(), replaced.getEtag());
+		assertEquals(replacement.setClientId(clientId).setEtag(replaced.getEtag()).setModifiedOn(replaced.getModifiedOn())
+				.setModifiedBy(created.getModifiedBy()), replaced);
+		assertEquals(replaced, adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+
+		// call under test - a replacement with a stale etag is a conflict, and changes nothing
+		assertThrows(SynapseConflictingUpdateException.class,
+				() -> adminSynapse.putOAuthClientTokenExchangePolicy(clientId, exchangePolicy(300L, 3600L).setEtag(created.getEtag())));
+		assertEquals(replaced, adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+
+		// call under test - any signed-in user reads a policy, but only the Access and Compliance Team changes it
+		assertEquals(replaced, dataManager.getOAuthClientTokenExchangePolicy(clientId));
+		assertThrows(SynapseForbiddenException.class, () -> newClient().getOAuthClientTokenExchangePolicy(clientId));
+		assertThrows(SynapseForbiddenException.class, () -> dataManager.putOAuthClientTokenExchangePolicy(clientId, replaced));
+		assertThrows(SynapseForbiddenException.class, () -> dataManager.deleteOAuthClientTokenExchangePolicy(clientId));
+
+		// call under test - delete, then delete again
+		adminSynapse.deleteOAuthClientTokenExchangePolicy(clientId);
+		assertThrows(SynapseNotFoundException.class, () -> adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+		adminSynapse.deleteOAuthClientTokenExchangePolicy(clientId);
 	}
 }
