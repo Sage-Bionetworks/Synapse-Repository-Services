@@ -3,6 +3,7 @@ package org.sagebionetworks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -244,6 +245,38 @@ public class StackConfigurationImplUnitTest {
 	}
 
 	@Test
+	public void testGetRequestThrottleEnabledWithTrue() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("true");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithFalse() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn(" FALSE ");
+		// call under test
+		assertFalse(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithFalseOnProduction() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("prod");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+		verify(mockProperties, never()).getProperty("org.sagebionetworks.request.throttle.enabled");
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithMistypedValue() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("flase");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+	}
+
+	@Test
 	public void testIntegrationSwitchesDefaultToEnabled() throws IOException {
 		Properties defaults = new Properties();
 		try (InputStream in = getClass().getResourceAsStream(ConfigurationPropertiesImpl.DEFAULT_PROPERTIES_FILENAME)) {
@@ -251,7 +284,7 @@ public class StackConfigurationImplUnitTest {
 		}
 
 		for (String key : Arrays.asList("org.sagebionetworks.opensearch.enabled", "org.sagebionetworks.bedrock.enabled",
-				"org.sagebionetworks.grid.websocket.enabled")) {
+				"org.sagebionetworks.grid.websocket.enabled", "org.sagebionetworks.request.throttle.enabled")) {
 			assertEquals("true", defaults.getProperty(key), key);
 		}
 	}
