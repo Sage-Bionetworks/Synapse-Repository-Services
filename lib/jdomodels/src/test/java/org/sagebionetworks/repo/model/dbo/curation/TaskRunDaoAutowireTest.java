@@ -33,10 +33,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Each test runs in a transaction that rolls back, so a run dispatcher on the same database, such as a local stack's
+ * TaskRunManager.invokeDueRuns, never sees a test's due runs and cannot claim them.
+ */
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(locations = { "classpath:jdomodels-test-context.xml" })
+@Transactional("txManager")
 class TaskRunDaoAutowireTest {
 
 	/**
@@ -164,7 +170,6 @@ class TaskRunDaoAutowireTest {
 		assertEquals(Optional.empty(), dao.get(NON_EXISTENT_RUN_ID));
 	}
 
-	@Transactional("txManager")
 	@Test
 	void testGetForUpdateWithTransaction() {
 		TaskRun created = dao.create(newRun(taskOne));
@@ -173,6 +178,7 @@ class TaskRunDaoAutowireTest {
 		assertEquals(Optional.of(created), dao.getForUpdate(created.getRunId()));
 	}
 
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	@Test
 	void testGetForUpdateWithoutTransaction() {
 		Long runId = dao.create(newRun(taskOne)).getRunId();
