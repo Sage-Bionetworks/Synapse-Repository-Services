@@ -23,6 +23,8 @@ x-maven-environment: &maven-environment
   # Every JVM here, Tomcat's included, reads settings.xml from HOME, even as a user whose home is another (root)
   JAVA_TOOL_OPTIONS: -Duser.home=/home/synapse
   AWS_ENDPOINT_URL: http://localhost.localstack.cloud:4566
+  # LocalStack takes a virtual-hosted S3 request, the SDK v2's addressing, only under s3.<its host>
+  AWS_ENDPOINT_URL_S3: http://s3.localhost.localstack.cloud:4566
   AWS_ACCESS_KEY_ID: test
   AWS_SECRET_ACCESS_KEY: test
   AWS_REGION: us-east-1
@@ -59,7 +61,11 @@ services:
       default:
         # Presigned URLs name localhost.localstack.cloud, and queue URLs sqs.us-east-1.localhost.localstack.cloud,
         # which public DNS resolves to 127.0.0.1: the same names then work from a browser, the host and every container.
-        aliases: [localhost.localstack.cloud, sqs.us-east-1.localhost.localstack.cloud]
+        # The SDK v2 sends S3 requests to <bucket>.s3.localhost.localstack.cloud.
+        # ponytail: one alias per bucket the backend's SDK v2 S3Client uses; a new one needs its alias here
+        aliases: [localhost.localstack.cloud, sqs.us-east-1.localhost.localstack.cloud, s3.localhost.localstack.cloud,
+                  dev.grid.patch.sagebase.org.s3.localhost.localstack.cloud,
+                  dev.grid.snapshot.sagebase.org.s3.localhost.localstack.cloud]
     healthcheck:
       # Ready once provisioning has run, and never when it failed
       test: [CMD-SHELL, "r=$$(curl -sf http://localhost:4566/_localstack/init/ready) && echo \"$$r\" | grep -q '\"completed\": true' && ! echo \"$$r\" | grep -q '\"state\": \"ERROR\"'"]

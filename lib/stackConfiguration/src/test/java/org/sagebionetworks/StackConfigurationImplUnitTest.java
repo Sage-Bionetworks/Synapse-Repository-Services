@@ -246,6 +246,7 @@ public class StackConfigurationImplUnitTest {
 
 	@Test
 	public void testGetRequestThrottleEnabledWithTrue() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
 		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("true");
 		// call under test
 		assertTrue(config.getRequestThrottleEnabled());
@@ -253,13 +254,23 @@ public class StackConfigurationImplUnitTest {
 
 	@Test
 	public void testGetRequestThrottleEnabledWithFalse() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
 		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn(" FALSE ");
 		// call under test
 		assertFalse(config.getRequestThrottleEnabled());
 	}
 
 	@Test
+	public void testGetRequestThrottleEnabledWithFalseOnProduction() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("prod");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+		verify(mockProperties, never()).getProperty("org.sagebionetworks.request.throttle.enabled");
+	}
+
+	@Test
 	public void testGetRequestThrottleEnabledWithMistypedValue() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
 		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("flase");
 		// call under test
 		assertTrue(config.getRequestThrottleEnabled());

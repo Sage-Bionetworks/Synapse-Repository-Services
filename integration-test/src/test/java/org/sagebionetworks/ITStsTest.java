@@ -139,12 +139,11 @@ public class ITStsTest {
 		// Validate can read file.txt.
 		tempClient.getObject(externalS3Bucket, baseKey + "/file.txt");
 
-		// We cannot read owner.txt. An AWS emulator, such as a local stack's LocalStack, does not enforce the
-		// credentials' policy.
-		if (System.getenv("AWS_ENDPOINT_URL") == null) {
-			AmazonServiceException ex = assertThrows(AmazonServiceException.class, () -> tempClient.getObject(
-					externalS3Bucket, baseKey + "owner.txt"));
-			assertEquals(403, ex.getStatusCode());
-		}
+		// We cannot read owner.txt.
+		Assumptions.assumeTrue(System.getenv("AWS_ENDPOINT_URL") == null,
+				"An AWS emulator, such as a local stack's LocalStack, does not enforce the credentials' policy");
+		AmazonServiceException ex = assertThrows(AmazonServiceException.class, () -> tempClient.getObject(
+				externalS3Bucket, baseKey + "/owner.txt"));
+		assertEquals(403, ex.getStatusCode());
 	}
 }
