@@ -1515,6 +1515,12 @@ public class SqlConstants {
     public static final String COL_TASK_EXECUTOR_REGISTRATION = "REGISTRATION";
     public static final String DDL_TASK_EXECUTOR = "schema/TaskExecutor-ddl.sql";
 
+    public static final String TABLE_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY = "OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY";
+    public static final String COL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY_CLIENT_ID = "CLIENT_ID";
+    public static final String COL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY_ETAG = "ETAG";
+    public static final String COL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY_POLICY = "POLICY";
+    public static final String DDL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY = "schema/OAuthClientTokenExchangePolicy-ddl.sql";
+
     public static final String TABLE_CURATION_TASK_RUN = "CURATION_TASK_RUN";
     public static final String COL_CURATION_TASK_RUN_ID = "ID";
     public static final String COL_CURATION_TASK_RUN_ETAG = "ETAG";

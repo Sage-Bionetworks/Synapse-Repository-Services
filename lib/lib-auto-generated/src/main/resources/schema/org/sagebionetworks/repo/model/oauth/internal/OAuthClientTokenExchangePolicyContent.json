@@ -1,0 +1,41 @@
+{
+  "description": "Internal, persistence only (never part of the REST API): the fields of an OAuthClientTokenExchangePolicy that have no column of their own in OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY, stored as its POLICY document.",
+  "properties": {
+    "maxScopes": {
+      "type": "array",
+      "items": {
+        "$ref": "org.sagebionetworks.repo.model.oauth.OAuthScope"
+      },
+      "description": "The most an access token issued to the client by token exchange may grant."
+    },
+    "subjectTokenLifetimeSeconds": {
+      "type": "integer",
+      "description": "How long a subject token lives before it is exchanged."
+    },
+    "accessTokenLifetimeSeconds": {
+      "type": "integer",
+      "description": "How long an access token issued to the client by token exchange or refresh lives."
+    },
+    "allowRefresh": {
+      "type": "boolean",
+      "description": "Whether the client may have and use a refresh token."
+    },
+    "maxDelegationLifetimeSeconds": {
+      "type": "integer",
+      "description": "How long a chain of refresh tokens may last, counted from the token exchange."
+    },
+    "allowExecutionConsent": {
+      "type": "boolean",
+      "description": "Whether a user may consent to the client running tasks as them."
+    },
+    "modifiedOn": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the policy was last written."
+    },
+    "modifiedBy": {
+      "type": "string",
+      "description": "The principal ID of the user who last wrote the policy."
+    }
+  }
+}

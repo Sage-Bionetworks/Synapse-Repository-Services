@@ -1,0 +1,49 @@
+{
+  "description": "How an OAuth client may act for users in TaskRuns: the scopes, lifetimes and refresh of the tokens Synapse issues it by token exchange, and whether a user may consent to its runs. A client with no policy cannot be invoked to run a task or exchange a subject token. Only the Access and Compliance Team or an administrator may read or change a policy.",
+  "properties": {
+    "clientId": {
+      "type": "string",
+      "description": "The ID of the OAuth client the policy applies to."
+    },
+    "maxScopes": {
+      "type": "array",
+      "items": {
+        "$ref": "org.sagebionetworks.repo.model.oauth.OAuthScope"
+      },
+      "description": "The most an access token issued to the client by token exchange may grant: one or more of view, download and modify. The scopes of the client's executor registration must be among them."
+    },
+    "subjectTokenLifetimeSeconds": {
+      "type": "integer",
+      "description": "How long a subject token lives before it is exchanged, from 1 to 3600 seconds. The default is 300."
+    },
+    "accessTokenLifetimeSeconds": {
+      "type": "integer",
+      "description": "How long an access token issued to the client by token exchange or refresh lives, from 60 to 259200 seconds."
+    },
+    "allowRefresh": {
+      "type": "boolean",
+      "description": "Whether the token exchange returns a refresh token to the client, and the client may use it."
+    },
+    "maxDelegationLifetimeSeconds": {
+      "type": "integer",
+      "description": "How long a chain of refresh tokens may last, counted from the token exchange that started it. An access token never outlives it. At least accessTokenLifetimeSeconds."
+    },
+    "allowExecutionConsent": {
+      "type": "boolean",
+      "description": "Whether a user may consent to the client running tasks as them."
+    },
+    "etag": {
+      "type": "string",
+      "description": "Changes each time the policy is written."
+    },
+    "modifiedOn": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the policy was last written."
+    },
+    "modifiedBy": {
+      "type": "string",
+      "description": "The principal ID of the user who last wrote the policy."
+    }
+  }
+}
