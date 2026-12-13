@@ -30,6 +30,9 @@ with open("/stack-builder/sns-and-sqs-config.json") as f:
     messaging = json.load(f)
 with open("/stack-builder/s3-buckets-config.json") as f:
     buckets = [b["name"].replace("${stack}", STACK) for b in json.load(f)["buckets"]]
+# The bucket the integration tests use as a user's own (StackConfiguration.getExternalS3TestBucketName), which a real
+# stack's account has apart from Stack-Builder
+buckets.append(f"{STACK}.external.s3.test.sagebase.org")
 with open("/stack-builder/kinesis-log-streams.json") as f:
     streams = [d["name"] for d in json.load(f)["streamDescriptors"]]
 
