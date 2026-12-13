@@ -20,7 +20,6 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
-import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -111,11 +110,6 @@ public class CurationTaskServiceImpl implements CurationTaskService {
     @Override
     public void deleteTaskExecutor(Long userId, String executorId) {
         taskExecutorManager.delete(userManager.getUserInfo(userId), executorId);
-    }
-
-    @Override
-    public TaskRun submitToCurationTask(Long userId, Long taskId, TaskSubmissionRequest request) {
-        return taskRunManager.submit(userManager.getUserInfo(userId), taskId, request);
     }
 
     @Override

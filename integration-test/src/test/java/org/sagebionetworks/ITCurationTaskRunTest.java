@@ -37,6 +37,7 @@ import org.sagebionetworks.client.exceptions.SynapseConflictingUpdateException;
 import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseForbiddenException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
+import org.sagebionetworks.client.exceptions.SynapseResultNotReadyException;
 import org.sagebionetworks.client.exceptions.SynapseUnauthorizedException;
 import org.sagebionetworks.client.exceptions.UnknownSynapseServerException;
 import org.sagebionetworks.reflection.model.PaginatedResults;
@@ -83,6 +84,8 @@ import org.sagebionetworks.repo.model.schema.CreateSchemaRequest;
 import org.sagebionetworks.repo.model.schema.CreateSchemaResponse;
 import org.sagebionetworks.repo.model.schema.JsonSchema;
 import org.sagebionetworks.repo.model.schema.Type;
+import org.sagebionetworks.util.Pair;
+import org.sagebionetworks.util.TimeUtils;
 
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -115,6 +118,7 @@ public class ITCurationTaskRunTest {
 	private BlockingQueue<String> invocations;
 	private BlockingQueue<String> invocationTraceparents;
 	private BlockingQueue<String> launches;
+	private BlockingQueue<String> launchTraceparents;
 	private BlockingQueue<String> rejections;
 	private Project project;
 	private final List<String> executorsToDelete = new ArrayList<>();
@@ -149,10 +153,11 @@ public class ITCurationTaskRunTest {
 		invocations = new LinkedBlockingQueue<>();
 		invocationTraceparents = new LinkedBlockingQueue<>();
 		launches = new LinkedBlockingQueue<>();
+		launchTraceparents = new LinkedBlockingQueue<>();
 		rejections = new LinkedBlockingQueue<>();
 		executorServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
 		executorServer.createContext("/invoke", recordTraceparent(invocationTraceparents, recordAndAnswer(invocations, 202)));
-		executorServer.createContext("/launch", recordAndAnswer(launches, 202));
+		executorServer.createContext("/launch", recordTraceparent(launchTraceparents, recordAndAnswer(launches, 202)));
 		executorServer.createContext("/reject", recordAndAnswer(rejections, 400));
 		executorServer.start();
 		deleteSchemaAndOrganization();
@@ -264,6 +269,31 @@ public class ITCurationTaskRunTest {
 		return JSONWebTokenHelper.parseJWT(token, dataManager.getOIDCJsonWebKeySet()).getBody();
 	}
 
+	/**
+	 * Submits through the asynchronous submission and waits for the run it creates.
+	 */
+	private static TaskRun submit(SynapseClient client, Long taskId, TaskSubmissionRequest request) throws Exception {
+		return waitForSubmission(client, taskId, client.startTaskSubmission(taskId, request));
+	}
+
+	private static TaskRun waitForSubmission(SynapseClient client, Long taskId, String token) throws Exception {
+		return TimeUtils.waitFor(MAX_WAIT_MS, 500L, () -> {
+			try {
+				return Pair.create(true, client.getTaskSubmissionResult(taskId, token).getRun());
+			} catch (SynapseResultNotReadyException e) {
+				return Pair.create(false, null);
+			}
+		});
+	}
+
+	private String uploadSidecar(String fileName, String json) throws SynapseException {
+		byte[] sidecarBytes = json.getBytes(StandardCharsets.UTF_8);
+		String sidecarId = contributor.multipartUpload(new ByteArrayInputStream(sidecarBytes), (long) sidecarBytes.length,
+				fileName, "application/json", null, false, false).getId();
+		fileHandlesToDelete.add(sidecarId);
+		return sidecarId;
+	}
+
 	private JSONObject waitForBody(BlockingQueue<String> bodies) throws InterruptedException {
 		String body = bodies.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS);
 		assertNotNull(body, "The executor was not invoked within " + MAX_WAIT_MS + " ms");
@@ -335,10 +365,17 @@ public class ITCurationTaskRunTest {
 		dataManager.updateACL(acl);
 
 		dataManager.createOrganization(new CreateOrganizationRequest().setOrganizationName(ORGANIZATION_NAME));
+		// distribution and subjects, the per-file and per-subject arrays of an RDDC sidecar, are validated an entry at a time
+		JsonSchema file = new JsonSchema().setType(Type.object).setProperties(Map.of("fileName", new JsonSchema().setType(Type.string)))
+				.setRequired(List.of("fileName"));
+		JsonSchema subject = new JsonSchema().setType(Type.object).setProperties(Map.of("subjectId", new JsonSchema().setType(Type.string)))
+				.setRequired(List.of("subjectId"));
 		AsyncJobHelper.assertAysncJobResult(dataManager, AsynchJobType.CreateJsonSchema,
 				new CreateSchemaRequest().setSchema(new JsonSchema().set$id(SIDECAR_SCHEMA_ID).setType(Type.object)
-						.setProperties(Map.of("batchId", new JsonSchema().setType(Type.string)))
-						.setRequired(List.of("batchId"))),
+						.setProperties(Map.of("batchId", new JsonSchema().setType(Type.string),
+								"distribution", new JsonSchema().setType(Type.array).setItems(file),
+								"subjects", new JsonSchema().setType(Type.array).setItems(subject)))
+						.setRequired(List.of("batchId", "distribution"))),
 				(CreateSchemaResponse response) -> assertNotNull(response.getNewVersionInfo()), MAX_WAIT_MS);
 
 		CurationTask uploadTask = dataManager.createCurationTask(new CurationTask()
@@ -359,18 +396,27 @@ public class ITCurationTaskRunTest {
 								.setHeartbeatSeconds(900L))));
 		Long taskId = uploadTask.getTaskId();
 
-		byte[] sidecarBytes = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}".getBytes(StandardCharsets.UTF_8);
-		String sidecarId = contributor.multipartUpload(new ByteArrayInputStream(sidecarBytes), (long) sidecarBytes.length,
-				"batch-1.sidecar.json", "application/json", null, false, false).getId();
-		fileHandlesToDelete.add(sidecarId);
+		TaskSubmissionAttestation attestation = new TaskSubmissionAttestation().setAccepted(true).setTextVersion("intake-attestation-v1");
 
+		// call under test - a sidecar whose second file is invalid fails the job, naming that file, and starts no run
+		String invalidSidecarId = uploadSidecar("batch-0.sidecar.json",
+				"{\"batchId\":\"batch-0\",\"distribution\":[{\"fileName\":\"a.fastq\"},{\"name\":\"b.fastq\"}],\"subjects\":[{\"subjectId\":\"s1\"}]}");
+		String invalidMessage = assertThrows(SynapseBadRequestException.class, () -> submit(contributor, taskId,
+				new TaskSubmissionRequest().setSidecarFileHandleId(invalidSidecarId).setAttestation(attestation))).getMessage();
+		assertTrue(invalidMessage.contains("#/distribution/1: required key [fileName] not found"), invalidMessage);
+		assertEquals(List.of(), dataManager.listTaskRuns(taskId, new ListTaskRunRequest()).getPage());
+
+		String sidecarId = uploadSidecar("batch-1.sidecar.json",
+				"{\"batchId\":\"batch-1\",\"distribution\":[{\"fileName\":\"a.fastq\"},{\"fileName\":\"b.fastq\"}],\"subjects\":[{\"subjectId\":\"s1\"}]}");
 		TaskSubmissionRequest submission = new TaskSubmissionRequest()
 				.setSidecarFileHandleId(sidecarId)
-				.setAttestation(new TaskSubmissionAttestation().setAccepted(true).setTextVersion("intake-attestation-v1"));
+				.setAttestation(attestation);
+		String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 
-		// call under test - submit
-		TaskRun submitted = contributor.submitToCurationTask(taskId, submission);
+		// call under test - submit, in the caller's trace
+		TaskRun submitted = waitForSubmission(contributor, taskId, contributor.startTaskSubmission(taskId, submission, traceparent));
 		Long runId = submitted.getRunId();
+		assertEquals(traceparent, submitted.getTraceparent());
 		assertEquals(TaskRunState.PENDING, submitted.getState());
 		assertEquals(TaskRunTrigger.SUBMISSION, submitted.getTrigger());
 		assertEquals(contributorId.toString(), submitted.getSubmittedBy());
@@ -383,6 +429,7 @@ public class ITCurationTaskRunTest {
 		assertEquals("batch-1.sidecar.json", dataManager.getEntityById(submitted.getSubmissionEntityId()).getName());
 
 		JSONObject invocation = waitForBody(invocations);
+		assertEquals(traceparent, invocationTraceparents.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS));
 		String subjectToken = invocation.getString("subjectToken");
 		assertEquals(Set.of("taskId", "runId", "subjectToken"), invocation.keySet());
 		assertEquals(taskId, invocation.getLong("taskId"));
@@ -481,7 +528,7 @@ public class ITCurationTaskRunTest {
 		assertEquals("The token does not match an existing token.", completedRefreshMessage);
 
 		// call under test - once the registration is deleted, a subject token minted before the delete cannot be exchanged
-		Long runBeforeDelete = contributor.submitToCurationTask(taskId, submission).getRunId();
+		Long runBeforeDelete = submit(contributor, taskId, submission).getRunId();
 		String subjectTokenBeforeDelete = waitForBody(invocations).getString("subjectToken");
 		adminSynapse.deleteTaskExecutor(intakeId);
 		String deregisteredExchangeMessage = assertThrows(SynapseBadRequestException.class,
@@ -490,6 +537,8 @@ public class ITCurationTaskRunTest {
 		adminSynapse.createTaskExecutor(updatedIntake);
 
 		JSONObject launch = waitForBody(launches);
+		// the next task's run, and its Cirro launch, continue the submission's trace
+		assertEquals(traceparent, launchTraceparents.poll(MAX_WAIT_MS, TimeUnit.MILLISECONDS));
 		// a launch passes through Cirro, so the task and run are only in the subject token's claims
 		assertEquals(Set.of("subjectToken", "input"), launch.keySet());
 		assertEquals("synapse-run://samplesheet.csv", launch.getString("input"));
@@ -519,6 +568,7 @@ public class ITCurationTaskRunTest {
 
 		TaskRunContext qcContext = cirroExecutor.getTaskRunContext(qcTaskId, qcRunId);
 		assertEquals(TaskRunTrigger.ON_COMPLETED, qcContext.getRun().getTrigger());
+		assertEquals(traceparent, qcContext.getRun().getTraceparent());
 		assertEquals(900L, qcContext.getRun().getHeartbeatSeconds());
 		assertEquals(expectedQcProperties, qcContext.getTask().getTaskProperties());
 
@@ -537,7 +587,7 @@ public class ITCurationTaskRunTest {
 
 		// a run's access token stays delegated when its task, and with it the run, is deleted
 		// a resubmitted sidecar is a new version
-		TaskRun resubmitted = contributor.submitToCurationTask(taskId, submission);
+		TaskRun resubmitted = submit(contributor, taskId, submission);
 		assertEquals(3L, resubmitted.getSubmissionVersionNumber());
 		OIDCTokenResponse orphanedTokens = exchange(executor, intakeSecret, waitForBody(invocations).getString("subjectToken"));
 
@@ -585,7 +635,7 @@ public class ITCurationTaskRunTest {
 		String orphanedSaveMessage = assertThrows(SynapseForbiddenException.class, () -> executor.createCurationTask(afterDelete)).getMessage();
 		assertEquals("A run's access token cannot save runAsPrincipalId; the run-as user must save the task.", orphanedSaveMessage);
 		String orphanedSubmitMessage = assertThrows(SynapseForbiddenException.class,
-				() -> executor.submitToCurationTask(taskId, submission)).getMessage();
+				() -> submit(executor, taskId, submission)).getMessage();
 		assertEquals("A run's access token cannot submit to a task.", orphanedSubmitMessage);
 		String otherRunMessage = assertThrows(SynapseForbiddenException.class, () -> executor.getTaskRunContext(qcTaskId, qcRunId)).getMessage();
 		assertEquals("The access token is not bound to this run.", otherRunMessage);

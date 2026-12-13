@@ -15,7 +15,6 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
-import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.web.NotFoundException;
 
 public interface CurationTaskService {
@@ -44,8 +43,6 @@ public interface CurationTaskService {
     TaskExecutorRegistration updateTaskExecutor(Long userId, TaskExecutorRegistration registration);
 
     void deleteTaskExecutor(Long userId, String executorId);
-
-    TaskRun submitToCurationTask(Long userId, Long taskId, TaskSubmissionRequest request);
 
     TaskRun startTaskRun(Long userId, Long taskId);
 

@@ -164,6 +164,7 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionResponse;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -6988,15 +6989,21 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     }
 
     @Override
-    public TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request) throws SynapseException {
-        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission", request, TaskRun.class);
+    public String startTaskSubmission(Long taskId, TaskSubmissionRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission/async/start", request, AsyncJobId.class).getToken();
     }
 
     @Override
-    public TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException {
+    public String startTaskSubmission(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException {
         ValidateArgument.required(traceparent, "traceparent");
-        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission", request,
-                Collections.singletonMap(TRACEPARENT_HEADER, traceparent), TaskRun.class);
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission/async/start", request,
+                Collections.singletonMap(TRACEPARENT_HEADER, traceparent), AsyncJobId.class).getToken();
+    }
+
+    @Override
+    public TaskSubmissionResponse getTaskSubmissionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException {
+        String url = "/curation/task/" + taskId + "/submission/async/get/" + asyncToken;
+        return (TaskSubmissionResponse) getAsynchJobResponse(url, TaskSubmissionResponse.class, getRepoEndpoint());
     }
 
     @Override

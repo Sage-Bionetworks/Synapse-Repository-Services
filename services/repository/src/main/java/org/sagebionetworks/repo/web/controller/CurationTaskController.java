@@ -29,6 +29,7 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionResponse;
 import org.sagebionetworks.repo.service.AsynchronousJobServices;
 import org.sagebionetworks.repo.service.CurationTaskService;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -355,33 +356,63 @@ public class CurationTaskController {
     }
 
     /**
-     * Submit a batch's sidecar to an Upload Task. The caller must be the task's assignee, or a member of the assignee
-     * team, and must have uploaded the sidecar. The sidecar, decoded by its Content-Encoding, must be a JSON object of
-     * at most 1 GiB, and at most 100 times its recorded size, that validates against the task's sidecarSchemaId and
-     * has a batchId that matches ^[A-Za-z0-9._:-]+$; a failure names the first invalid entry by its JSON pointer. Each
-     * entry of a top-level array the schema declares with items alone is validated on its own, and must be at most
-     * 1 MiB, as must the rest of the sidecar. It is stored as a FileEntity, named by the sidecar's
-     * file name, in the task's submissions folder; a sidecar with the same name is stored as a new version. A valid
-     * submission creates a PENDING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>
-     * of the task's executor, which Synapse then invokes. A submission that fails any check creates no run.
-     * The run's traceparent is the request's
-     * <a href="https://www.w3.org/TR/trace-context/#traceparent-header">W3C traceparent</a> header, downgraded to
-     * version 00; an absent or invalid header starts a new trace, and is never an error.
+     * Start an asynchronous job that submits a batch's sidecar to an Upload Task. The caller must be the task's
+     * assignee, or a member of the assignee team, and must have uploaded the sidecar. The sidecar, decoded by its
+     * Content-Encoding, must be a JSON object of at most 1 GiB (2^30 bytes), and at most 100 times its recorded size,
+     * that has a batchId that matches ^[A-Za-z0-9._:-]+$. The job validates the whole sidecar against the task's
+     * sidecarSchemaId before any run starts, and a failed job names the first invalid entry by its JSON pointer. Each
+     * entry of a top-level array the schema's properties declare with items, and that no other keyword constrains as a
+     * whole, is validated on its own and must be at most 1 MiB, as must the rest of the sidecar. A batchId whose next
+     * task's dataType differs only by case from that of a task in the project is refused. A valid sidecar is stored as
+     * a FileEntity, named by the sidecar's file name, in the task's submissions folder; a sidecar with the same name is
+     * stored as a new version. A valid submission creates a PENDING
+     * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> of the task's executor,
+     * which Synapse then invokes. A submission that fails any check creates no run. The run's traceparent is the start
+     * request's <a href="https://www.w3.org/TR/trace-context/#traceparent-header">W3C traceparent</a> header,
+     * downgraded to version 00; an absent or invalid header starts a new trace, and is never an error. Get the result
+     * with
+     * <a href="${GET.curation.task.taskId.submission.async.get.asyncToken}">GET /curation/task/{taskId}/submission/async/get/{asyncToken}</a>.
      *
      * @param userId
      * @param taskId the ID of the Upload Task
      * @param request the sidecar's file handle and the contributor's attestation
-     * @return the PENDING run
+     * @return an AsyncJobId token to poll for the result
      */
     @RequiredScope({view, modify})
     @ResponseStatus(HttpStatus.CREATED)
-    @RequestMapping(value = UrlHelpers.CURATION_TASK_SUBMISSION, method = RequestMethod.POST)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_SUBMISSION_ASYNC_START, method = RequestMethod.POST)
     public @ResponseBody
-    TaskRun submitToCurationTask(
+    AsyncJobId startTaskSubmission(
             @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
             @PathVariable Long taskId,
             @RequestBody TaskSubmissionRequest request) {
-        return service.submitToCurationTask(userId, taskId, request);
+        request.setTaskId(taskId);
+        AsynchronousJobStatus job = asynchronousJobServices.startJob(userId, request);
+        AsyncJobId asyncJobId = new AsyncJobId();
+        asyncJobId.setToken(job.getJobId());
+        return asyncJobId;
+    }
+
+    /**
+     * Get the result of a submission job: the PENDING
+     * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> that the submission created.
+     *
+     * @param userId
+     * @param taskId the ID of the Upload Task
+     * @param asyncToken the token returned by the start of the submission
+     * @return the submission's run
+     * @throws Throwable
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_SUBMISSION_ASYNC_GET, method = RequestMethod.GET)
+    public @ResponseBody
+    TaskSubmissionResponse getTaskSubmissionResult(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @PathVariable String asyncToken) throws Throwable {
+        AsynchronousJobStatus jobStatus = asynchronousJobServices.getJobStatusAndThrow(userId, asyncToken);
+        return (TaskSubmissionResponse) jobStatus.getResponseBody();
     }
 
     /**

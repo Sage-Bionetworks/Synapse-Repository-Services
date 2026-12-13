@@ -8,6 +8,8 @@ import org.sagebionetworks.repo.model.asynch.AsynchronousRequestBody;
 import org.sagebionetworks.repo.model.asynch.AsynchronousResponseBody;
 import org.sagebionetworks.repo.model.curation.ComputeTaskExecutionRequest;
 import org.sagebionetworks.repo.model.curation.ComputeTaskExecutionResponse;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionResponse;
 import org.sagebionetworks.repo.model.doi.v2.DoiRequest;
 import org.sagebionetworks.repo.model.doi.v2.DoiResponse;
 import org.sagebionetworks.repo.model.download.AddToDownloadListRequest;
@@ -144,7 +146,9 @@ public enum AsynchJobType {
 
 	COMPUTE_TASK_EXECUTION(ComputeTaskExecutionRequest.class, ComputeTaskExecutionResponse.class),
 
-	SEARCH_QUERY(SearchIndexQuery.class, SearchQueryResults.class);
+	SEARCH_QUERY(SearchIndexQuery.class, SearchQueryResults.class),
+
+	TASK_SUBMISSION(TaskSubmissionRequest.class, TaskSubmissionResponse.class);
 
 	private final Class<? extends AsynchronousRequestBody> requestClass;
 	private final Class<? extends AsynchronousResponseBody> responseClass;

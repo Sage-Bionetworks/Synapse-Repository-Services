@@ -1,0 +1,14 @@
+{
+  "description": "The result of a submission to an Upload Task.",
+  "implements": [
+    {
+      "$ref": "org.sagebionetworks.repo.model.asynch.AsynchronousResponseBody"
+    }
+  ],
+  "properties": {
+    "run": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRun",
+      "description": "The PENDING run that the submission created."
+    }
+  }
+}

@@ -273,7 +273,7 @@ public class TaskRunManagerTest {
 	}
 
 	private TaskSubmissionRequest submission() {
-		return new TaskSubmissionRequest().setSidecarFileHandleId("fh-1")
+		return new TaskSubmissionRequest().setTaskId(TASK_ID).setSidecarFileHandleId("fh-1")
 				.setAttestation(new TaskSubmissionAttestation().setAccepted(true).setTextVersion("v1"));
 	}
 
@@ -325,7 +325,7 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.create(expectedSubmissionRun(1L))).thenReturn(created);
 
 		// call under test
-		TaskRun result = manager.submit(contributor, TASK_ID, submission());
+		TaskRun result = manager.submit(contributor, submission());
 
 		assertEquals(created, result);
 		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.SUBMITTED).setPrincipalId(CONTRIBUTOR_ID.toString()));
@@ -346,7 +346,7 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.create(argThat(withNewTrace(expectedSubmissionRun(2L))))).thenReturn(created);
 
 		// call under test
-		TaskRun result = manager.submit(contributor, TASK_ID, submission());
+		TaskRun result = manager.submit(contributor, submission());
 
 		assertEquals(created, result);
 	}
@@ -364,7 +364,7 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.create(expectedSubmissionRun(2L))).thenReturn(created);
 
 		// call under test
-		TaskRun result = manager.submit(contributor, TASK_ID, submission());
+		TaskRun result = manager.submit(contributor, submission());
 
 		assertEquals(created, result);
 		verify(mockEntityManager).updateEntity(contributor,
@@ -379,7 +379,7 @@ public class TaskRunManagerTest {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 
 		// call under test
-		assertThrows(UnauthorizedException.class, () -> manager.submit(stranger, TASK_ID, submission()));
+		assertThrows(UnauthorizedException.class, () -> manager.submit(stranger, submission()));
 
 		verifyNoInteractions(mockFileHandleManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
@@ -389,7 +389,7 @@ public class TaskRunManagerTest {
 		UserInfo assignee = runToken(TASK_ID, RUN_ID);
 
 		// call under test
-		String message = assertThrows(UnauthorizedException.class, () -> manager.submit(assignee, TASK_ID, submission())).getMessage();
+		String message = assertThrows(UnauthorizedException.class, () -> manager.submit(assignee, submission())).getMessage();
 
 		assertEquals("A run's access token cannot submit to a task.", message);
 		verifyNoInteractions(mockCurationTaskDao, mockFileHandleManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
@@ -401,7 +401,7 @@ public class TaskRunManagerTest {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
 
 		// call under test
-		assertThrows(UnauthorizedException.class, () -> manager.submit(contributor, TASK_ID, submission()));
+		assertThrows(UnauthorizedException.class, () -> manager.submit(contributor, submission()));
 
 		verifyNoInteractions(mockFileHandleManager, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
@@ -412,9 +412,20 @@ public class TaskRunManagerTest {
 		request.getAttestation().setAccepted(false);
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, request)).getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, request)).getMessage();
 
 		assertEquals("The attestation must be accepted.", message);
+		verifyNoInteractions(mockCurationTaskDao, mockFileHandleManager, mockTaskRunDao, mockTransactionTemplate);
+	}
+
+	@Test
+	public void testSubmitWithMissingTaskId() {
+		TaskSubmissionRequest request = submission().setTaskId(null);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, request)).getMessage();
+
+		assertEquals("taskId is required.", message);
 		verifyNoInteractions(mockCurationTaskDao, mockFileHandleManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
@@ -424,7 +435,7 @@ public class TaskRunManagerTest {
 		request.getAttestation().setTextVersion(null);
 
 		// call under test
-		assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, request));
+		assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, request));
 
 		verifyNoInteractions(mockCurationTaskDao, mockFileHandleManager, mockTaskRunDao, mockTransactionTemplate);
 	}
@@ -437,7 +448,7 @@ public class TaskRunManagerTest {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(qcTask));
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();
 
 		assertEquals("Only an Upload Task accepts submissions.", message);
 		verifyNoInteractions(mockFileHandleManager, mockTaskRunDao, mockTransactionTemplate);
@@ -449,7 +460,7 @@ public class TaskRunManagerTest {
 		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenThrow(new UnauthorizedException("not the creator"));
 
 		// call under test
-		assertThrows(UnauthorizedException.class, () -> manager.submit(contributor, TASK_ID, submission()));
+		assertThrows(UnauthorizedException.class, () -> manager.submit(contributor, submission()));
 
 		verifyNoInteractions(mockSidecarValidator, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
@@ -462,7 +473,7 @@ public class TaskRunManagerTest {
 				.thenThrow(new IllegalArgumentException("The sidecar does not match org.sage-sidecar-1.0.0: #/distribution/1: required key [fileName] not found"));
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();
 
 		assertEquals("The sidecar does not match org.sage-sidecar-1.0.0: #/distribution/1: required key [fileName] not found", message);
 		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
@@ -477,7 +488,7 @@ public class TaskRunManagerTest {
 		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();
 
 		assertEquals("The sidecar must be at most 1073741824 bytes.", message);
 		verifyNoInteractions(mockSidecarValidator, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
@@ -489,9 +500,80 @@ public class TaskRunManagerTest {
 		stubSidecar("b".repeat(245));
 
 		// call under test
-		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, TASK_ID, submission())).getMessage();
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();
 
 		assertEquals("The batchId makes the next task's dataType longer than 256 characters.", message);
+		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+		verify(mockCurationTaskDao, never()).getMatchingDataType(any(Long.class), any(String.class));
+	}
+
+	/**
+	 * Stubs the creation of the submission's run, with the given batchId, after the sidecar is stored as a new version.
+	 */
+	private TaskRun stubRunCreation(String batchId) {
+		stubTransactionToRunCallback();
+		EntityLookupRequest lookup = new EntityLookupRequest().setParentId("syn12").setEntityName("batch-1.sidecar.json");
+		when(mockEntityManager.lookupChild(contributor, lookup)).thenReturn(new EntityId().setId("syn99"));
+		when(mockEntityManager.getEntity(contributor, "syn99", FileEntity.class)).thenReturn(
+				new FileEntity().setId("syn99").setDataFileHandleId("fh-0").setVersionNumber(1L),
+				new FileEntity().setId("syn99").setDataFileHandleId("fh-1").setVersionNumber(2L));
+		TaskRun created = expectedSubmissionRun(2L).setBatchId(batchId).setRunId(RUN_ID).setState(TaskRunState.PENDING);
+		when(mockTaskRunDao.create(expectedSubmissionRun(2L).setBatchId(batchId))).thenReturn(created);
+		return created;
+	}
+
+	@Test
+	public void testSubmitWithBatchIdMakingNextDataTypeOfMaxLength() {
+		// qc:source-1: and 244 characters is as long as CURATION_TASK.DATA_TYPE holds
+		String batchId = "b".repeat(244);
+		stubSidecar(batchId);
+		TaskRun created = stubRunCreation(batchId);
+
+		// call under test
+		TaskRun result = manager.submit(contributor, submission());
+
+		assertEquals(created, result);
+		verify(mockCurationTaskDao).getMatchingDataType(123L, "qc:source-1:" + batchId);
+	}
+
+	@Test
+	public void testSubmitWithLongBatchIdAndNoNextTaskTemplate() {
+		((UploadTaskProperties) uploadTask.getTaskProperties()).setNextTaskTemplate(null);
+		// No next task, so no dataType bounds the batchId
+		String batchId = "b".repeat(300);
+		stubSidecar(batchId);
+		TaskRun created = stubRunCreation(batchId);
+
+		// call under test
+		TaskRun result = manager.submit(contributor, submission());
+
+		assertEquals(created, result);
+		verify(mockCurationTaskDao, never()).getMatchingDataType(any(Long.class), any(String.class));
+	}
+
+	@Test
+	public void testSubmitWithBatchIdOfExistingNextTask() {
+		stubSidecar("batch-1");
+		// A resubmission of the batch, whose earlier run already started the next task
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.of("qc:source-1:batch-1"));
+		TaskRun created = stubRunCreation("batch-1");
+
+		// call under test
+		TaskRun result = manager.submit(contributor, submission());
+
+		assertEquals(created, result);
+	}
+
+	@Test
+	public void testSubmitWithBatchIdDifferingOnlyByCase() {
+		stubSidecar("Batch-1");
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:Batch-1")).thenReturn(Optional.of("qc:source-1:batch-1"));
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();
+
+		assertEquals("The batchId makes the next task's dataType qc:source-1:Batch-1, which differs only by case from the dataType"
+				+ " qc:source-1:batch-1 of a task in the project.", message);
 		verifyNoInteractions(mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
 	}
 
@@ -1727,7 +1809,7 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, "fh-report"))).thenReturn(completed);
 		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.empty());
 		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
 				.thenReturn(AuthorizationStatus.authorized());
 		when(mockCurationTaskDao.createCurationTask(RUN_AS_ID, nextTask()))
@@ -1751,7 +1833,7 @@ public class TaskRunManagerTest {
 		verifyNoInteractions(mockCurationTaskManager, mockOpenIDConnectManager);
 		InOrder inOrder = inOrder(mockCurationTaskDao);
 		inOrder.verify(mockCurationTaskDao).getEtagForCurationTaskForUpdate(TASK_ID);
-		inOrder.verify(mockCurationTaskDao).doesDataTypeExist(123L, "qc:source-1:batch-1");
+		inOrder.verify(mockCurationTaskDao).getMatchingDataType(123L, "qc:source-1:batch-1");
 	}
 
 	private static TaskRun nextRun() {
@@ -1787,7 +1869,7 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
 		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.empty());
 		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
 				.thenReturn(AuthorizationStatus.authorized());
 		// e.g. the next task's assignee was deleted
@@ -1897,7 +1979,7 @@ public class TaskRunManagerTest {
 		assertEquals(completed, result);
 		verify(mockRefreshTokenDao).deleteToken("777");
 		verifyNoInteractions(mockCurationTaskManager, mockFileHandleManager);
-		verify(mockCurationTaskDao, never()).doesDataTypeExist(any(), any());
+		verify(mockCurationTaskDao, never()).getMatchingDataType(any(Long.class), any(String.class));
 		verify(mockTaskRunDao, never()).create(any());
 	}
 
@@ -1908,7 +1990,7 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
 		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(true);
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.of("qc:source-1:batch-1"));
 
 		// call under test
 		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
@@ -1921,13 +2003,35 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
+	public void testCompleteWithNextTaskDataTypeInProjectDifferingByCase() {
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.of("qc:source-1:Batch-1"));
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
+				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		assertEquals(completed, result);
+		verify(mockRefreshTokenDao).deleteToken("777");
+		verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+		verify(mockTaskRunDao, never()).create(any());
+		verifyNoInteractions(mockAuthorizationManager);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEXT_TASK_FAILED).setMessage(TaskRunManager.NEXT_TASK_DATA_TYPE_TAKEN));
+		verify(mockNotificationManager).sendNotice(uploadTask, completed, TaskRunManager.NEXT_TASK_DATA_TYPE_TAKEN);
+	}
+
+	@Test
 	public void testCompleteWithRunAsLackingCreate() {
 		stubRunningRunForCompletion();
 		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
 		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
 		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.empty());
 		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
 				.thenReturn(AuthorizationStatus.accessDenied("no CREATE"));
 
@@ -1949,7 +2053,7 @@ public class TaskRunManagerTest {
 		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
 		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockCurationTaskDao.getMatchingDataType(123L, "qc:source-1:batch-1")).thenReturn(Optional.empty());
 		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
 				.thenReturn(AuthorizationStatus.accessDenied("no CREATE"));
 		doThrow(new IllegalStateException("S3 is unavailable")).when(mockNotificationManager).sendNotice(uploadTask, completed,
@@ -1977,7 +2081,7 @@ public class TaskRunManagerTest {
 		manager.complete(boundRunToken, TASK_ID, RUN_ID, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
 
 		verifyNoInteractions(mockCurationTaskManager);
-		verify(mockCurationTaskDao, never()).doesDataTypeExist(any(), any());
+		verify(mockCurationTaskDao, never()).getMatchingDataType(any(Long.class), any(String.class));
 		verify(mockTaskRunDao, never()).create(any());
 	}
 

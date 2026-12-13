@@ -202,6 +202,7 @@
 		<!-- Curation compute task execution -->
 		<ref bean="computeTaskExecutionTrigger"/>
 		<ref bean="taskRunInvocationWorkerTrigger"/>
+		<ref bean="taskSubmissionWorkerTrigger"/>
 
 	</util:list>
 

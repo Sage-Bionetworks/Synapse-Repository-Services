@@ -95,6 +95,7 @@ public class TaskRunManager {
 	static final String CANCELLED_BY_ACT = "Cancelled by ACT.";
 	static final String NEXT_TASK_NOT_CREATED = "The run succeeded, but its next task could not be created.";
 	static final String NEXT_TASK_NOT_PERMITTED = "The run succeeded, but the run-as user can no longer create the next task in the task's project.";
+	static final String NEXT_TASK_DATA_TYPE_TAKEN = "The run succeeded, but a task in the project has a dataType that differs from its next task's only by case.";
 	static final BodyHandler<Void> DISCARDING_BODY_HANDLER = BodyHandlers.discarding();
 	// An executor verifies and exchanges the subject token before it answers, which takes longer than a webhook's 2 s
 	static final Duration INVOCATION_TIMEOUT = Duration.ofSeconds(10);
@@ -157,25 +158,28 @@ public class TaskRunManager {
 	}
 
 	/**
-	 * A contributor's submission of a batch's sidecar to an Upload Task. The sidecar is stored as a version of a
-	 * FileEntity in the task's submissions folder, and a PENDING run of the task's executor is created. A submission
-	 * that fails any check creates no run. The run keeps the traceparent of the caller's context, or starts a new trace
-	 * when the context has none.
+	 * A contributor's submission of a batch's sidecar to an Upload Task, which the submission job runs. The whole
+	 * sidecar is validated first; then it is stored as a version of a FileEntity in the task's submissions folder, and a
+	 * PENDING run of the task's executor is created. A submission that fails any check creates no run. The run keeps
+	 * the traceparent of the caller's context, or starts a new trace when the context has none.
 	 *
+	 * @param request the submission, which names its Upload Task
 	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, or calls
 	 *                                  with a run's access token
 	 * @throws IllegalArgumentException if the attestation is not accepted, the sidecar's file handle records no size or
 	 *                                  one over 1 GiB, the sidecar fails {@link SidecarValidator#validate}, or its
-	 *                                  batchId makes the next task's dataType too long
+	 *                                  batchId makes the next task's dataType too long, or one that differs only by
+	 *                                  case from the dataType of a task in the project
 	 */
-	public TaskRun submit(UserInfo user, Long taskId, TaskSubmissionRequest request) {
+	public TaskRun submit(UserInfo user, TaskSubmissionRequest request) {
 		ValidateArgument.required(user, "user");
-		ValidateArgument.required(taskId, "taskId");
 		// A submission starts a run, which a run's access token must not do
 		if (isActingForClient(user)) {
 			throw new UnauthorizedException("A run's access token cannot submit to a task.");
 		}
 		ValidateArgument.required(request, "request");
+		Long taskId = request.getTaskId();
+		ValidateArgument.required(taskId, "taskId");
 		ValidateArgument.required(request.getSidecarFileHandleId(), "sidecarFileHandleId");
 		TaskSubmissionAttestation attestation = request.getAttestation();
 		ValidateArgument.required(attestation, "attestation");
@@ -193,11 +197,10 @@ public class TaskRunManager {
 		// Refuses a sidecar before reading it; the validator also counts its decoded bytes, which the recorded size does not bound
 		ValidateArgument.requirement(sidecar.getContentSize() != null && sidecar.getContentSize() <= SidecarValidator.MAX_SIDECAR_BYTES,
 				"The sidecar must be at most " + SidecarValidator.MAX_SIDECAR_BYTES + " bytes.");
+		// No transaction is held while the sidecar streams, which can take minutes
 		String batchId = sidecarValidator.validate(upload.getSidecarSchemaId(), sidecar.getId(), sidecar.getContentSize());
-		// The completion that creates the next task must not fail on its dataType
 		if (upload.getNextTaskTemplate() != null) {
-			ValidateArgument.requirement(getNextDataType(upload, batchId).length() <= MAX_DATA_TYPE_LENGTH,
-					"The batchId makes the next task's dataType longer than " + MAX_DATA_TYPE_LENGTH + " characters.");
+			validateNextDataType(task, getNextDataType(upload, batchId));
 		}
 
 		return readCommitedTransactionTemplate.execute(status -> {
@@ -389,9 +392,10 @@ public class TaskRunManager {
 	/**
 	 * The executor's completion of a RUNNING run, authorized by the run's access token. The run's tokens are revoked,
 	 * so a retried completion is unauthenticated. When the outcome is SUCCEEDED, an Upload Task's next task is created
-	 * with a run of its own, once per batch, if the run-as user may still create in the task's project. The completion
-	 * commits first, so a next task that cannot be created leaves the run COMPLETED, with a NEXT_TASK_FAILED event, and
-	 * the run-as user and the task's onErrorNotifyPrincipalId are messaged.
+	 * with a run of its own, once per batch, if the run-as user may still create in the task's project and no task there
+	 * has the next task's dataType but for case. The completion commits first, so a next task that cannot be created
+	 * leaves the run COMPLETED, with a NEXT_TASK_FAILED event, and the run-as user and the task's
+	 * onErrorNotifyPrincipalId are messaged.
 	 *
 	 * @param user the run-as user, whom the run's access token authenticates
 	 * @throws IllegalArgumentException if the outcome is CANCELLED
@@ -712,7 +716,8 @@ public class TaskRunManager {
 	}
 
 	/**
-	 * @return why the next task was not created, if the run-as user may no longer create it
+	 * @return why the next task was not created, if the run-as user may no longer create it, or a task in the project
+	 *         has its dataType but for case
 	 */
 	private Optional<String> startNextTask(UserInfo runAs, CurationTask task, TaskRun run) {
 		if (!(task.getTaskProperties() instanceof UploadTaskProperties upload) || upload.getNextTaskTemplate() == null) {
@@ -722,9 +727,11 @@ public class TaskRunManager {
 		String dataType = getNextDataType(upload, run.getBatchId());
 		// Completions of the task's runs take turns here, so that a batch's next task is created once
 		curationTaskDao.getEtagForCurationTaskForUpdate(task.getTaskId());
-		if (curationTaskDao.doesDataTypeExist(KeyFactory.stringToKey(task.getProjectId()), dataType)) {
-			// An earlier run of the same batch already started the next task.
-			return Optional.empty();
+		Optional<String> existing = curationTaskDao.getMatchingDataType(KeyFactory.stringToKey(task.getProjectId()), dataType);
+		if (existing.isPresent()) {
+			// An earlier run of the same batch already started the next task; a dataType that differs only by case is
+			// another task, which the project's unique dataType would not let this one be created beside
+			return existing.get().equals(dataType) ? Optional.empty() : Optional.of(NEXT_TASK_DATA_TYPE_TAKEN);
 		}
 		// The run-as user may have lost CREATE since saving the task
 		if (!authorizationManager.canAccess(runAs, task.getProjectId(), ObjectType.ENTITY, ACCESS_TYPE.CREATE).isAuthorized()) {
@@ -753,6 +760,20 @@ public class TaskRunManager {
 				// A batch's chain of runs is one trace
 				.setTraceparent(run.getTraceparent()), TaskRunEventType.STARTED);
 		return Optional.empty();
+	}
+
+	/**
+	 * The completion that creates the next task must not fail on its dataType, nor find a task whose dataType differs
+	 * from it only by case, which the project's unique dataType treats as the same task and so never creates it.
+	 */
+	private void validateNextDataType(CurationTask task, String nextDataType) {
+		ValidateArgument.requirement(nextDataType.length() <= MAX_DATA_TYPE_LENGTH,
+				"The batchId makes the next task's dataType longer than " + MAX_DATA_TYPE_LENGTH + " characters.");
+		Optional<String> matching = curationTaskDao.getMatchingDataType(KeyFactory.stringToKey(task.getProjectId()), nextDataType);
+		if (matching.isPresent() && !matching.get().equals(nextDataType)) {
+			throw new IllegalArgumentException("The batchId makes the next task's dataType " + nextDataType
+					+ ", which differs only by case from the dataType " + matching.get() + " of a task in the project.");
+		}
 	}
 
 	private static String getNextDataType(UploadTaskProperties upload, String batchId) {

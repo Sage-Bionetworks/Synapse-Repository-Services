@@ -895,6 +895,25 @@ class CurationTaskDaoAutowireTest {
         dao.deleteCurationTask(created.getTaskId());
     }
 
+    @Test
+    public void testGetMatchingDataTypeWithCaseAndOtherProject() {
+        CurationTask created = dao.createCurationTask(userId, new CurationTask()
+                .setProjectId(project1.getId())
+                .setDataType("qc:source-1:Batch-1")
+                .setTaskProperties(createTaskProperties(CurationTaskPropertiesType.FILE_BASED)));
+        Long project1Id = KeyFactory.stringToKey(project1.getId());
+        Long project2Id = KeyFactory.stringToKey(project2.getId());
+
+        // call under test
+        assertEquals(Optional.of("qc:source-1:Batch-1"), dao.getMatchingDataType(project1Id, "qc:source-1:Batch-1"));
+        // the stored spelling of a dataType that differs only by case
+        assertEquals(Optional.of("qc:source-1:Batch-1"), dao.getMatchingDataType(project1Id, "qc:source-1:batch-1"));
+        assertEquals(Optional.empty(), dao.getMatchingDataType(project1Id, "qc:source-1:batch-2"));
+        assertEquals(Optional.empty(), dao.getMatchingDataType(project2Id, "qc:source-1:Batch-1"));
+
+        dao.deleteCurationTask(created.getTaskId());
+    }
+
     private CurationTaskProperties createTaskProperties(CurationTaskPropertiesType taskType) {
         switch (taskType) {
             case FILE_BASED:

@@ -329,6 +329,12 @@ public class CurationTaskDaoImpl implements CurationTaskDao {
     }
 
     @Override
+    public Optional<String> getMatchingDataType(Long projectId, String dataType) {
+        return jdbcTemplate.queryForList("SELECT DATA_TYPE FROM CURATION_TASK WHERE PROJECT_ID = ? AND DATA_TYPE = ?", String.class,
+                projectId, dataType).stream().findFirst();
+    }
+
+    @Override
     @MandatoryWriteTransaction
     public String getEtagForCurationTaskForUpdate(Long taskId) {
         String sql = "SELECT " + COL_CURATION_TASK_ETAG + " FROM " + TABLE_CURATION_TASK + " WHERE "

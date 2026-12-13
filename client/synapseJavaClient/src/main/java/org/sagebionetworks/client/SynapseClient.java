@@ -135,6 +135,7 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionResponse;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -5037,14 +5038,26 @@ public interface SynapseClient extends BaseClient {
     void deleteTaskExecutor(String executorId) throws SynapseException;
 
     /**
-     * Submit a batch's sidecar to an Upload Task, which creates a PENDING TaskRun.
+     * Start an asynchronous job that validates a batch's sidecar and submits it to an Upload Task, which creates a
+     * PENDING TaskRun.
+     * 
+     * @return the job's token for {@link #getTaskSubmissionResult(Long, String)}
      */
-    TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request) throws SynapseException;
+    String startTaskSubmission(Long taskId, TaskSubmissionRequest request) throws SynapseException;
 
     /**
-     * Submit a batch's sidecar to an Upload Task with the W3C traceparent header, which the run keeps when it is valid.
+     * Start a submission with the W3C traceparent header, which the run keeps when it is valid.
+     * 
+     * @return the job's token for {@link #getTaskSubmissionResult(Long, String)}
      */
-    TaskRun submitToCurationTask(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException;
+    String startTaskSubmission(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException;
+
+    /**
+     * Get the result of a submission job, whose run is the PENDING TaskRun the submission created.
+     * 
+     * @throws SynapseResultNotReadyException if the job has not finished
+     */
+    TaskSubmissionResponse getTaskSubmissionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException;
 
     /**
      * As the task's run-as user, start a run of an External Execution task, which creates a PENDING TaskRun.
