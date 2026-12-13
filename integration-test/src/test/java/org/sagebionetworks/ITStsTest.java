@@ -129,7 +129,7 @@ public class ITStsTest {
 		// Get read-only credentials.
 		AWSCredentialsProvider awsCredentialsProvider = new SynapseStsCredentialsProvider(synapse, folder.getId(),
 				StsPermission.read_only);
-		AmazonS3 tempClient = AwsClientFactory.createAmazonS3Client(Regions.US_EAST_1, awsCredentialsProvider);
+		AmazonS3 tempClient = AwsClientFactory.createAmazonS3ClientWithCredentials(Regions.US_EAST_1, awsCredentialsProvider);
 
 		// Validate we can list the bucket from the base key.
 		ListObjectsRequest listObjectsRequest = new ListObjectsRequest().withBucketName(externalS3Bucket)
