@@ -5,6 +5,8 @@ import { handler } from './index.mjs'
 http
   .createServer((req, res) => {
     let body = ''
+    // Decodes across chunks, so a character split between two reads stays whole
+    req.setEncoding('utf8')
     req.on('data', chunk => (body += chunk))
     req.on('end', async () => {
       const out = await handler({ body })

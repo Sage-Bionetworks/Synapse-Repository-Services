@@ -2,17 +2,23 @@
 
 The lists come from Synapse-Stack-Builder, which creates the same resources for a real stack:
 src/main/resources/templates/repo/sns-and-sqs-config.json and kinesis-log-streams.json, and
-templates/s3/s3-buckets-config.json, copied into /stack-builder by ./local/synapse. LocalStack runs this on every
-start, since its state is in memory.
+templates/s3/s3-buckets-config.json, copied into /stack-builder by ./local/synapse. The queues and subscriptions are
+the template's (repo/sns-and-sqs-template.json.vpt): SNS envelopes, and a dead-letter queue where a queue names a
+failure count. LocalStack runs this on every start, since its state is in memory.
 """
 import json
+import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ThreadPoolExecutor
 
 import boto3
 
-STACK, INSTANCE = "dev", "local"
-# Origins of the web client and of synapse-web-monorepo's dev servers, which upload to the data bucket directly
-CORS = {"CORSRules": [{"AllowedOrigins": ["*"], "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
+# The stack and instance that local/settings.xml gives the backend
+PROPERTIES = {element.tag.rpartition("}")[2]: element.text for element in ElementTree.parse("/settings.xml").iter()}
+STACK, INSTANCE = PROPERTIES["org.sagebionetworks.stack"], PROPERTIES["org.sagebionetworks.stack.instance"]
+# Pages on this machine, such as the web client and synapse-web-monorepo's apps, upload to the buckets directly; a page
+# on any other origin may not read or write them
+CORS = {"CORSRules": [{"AllowedOrigins": ["http://localhost:*", "http://127.0.0.1:*"],
+                       "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
                        "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3000}]}
 
 aws = {"endpoint_url": "http://localhost:4566", "region_name": "us-east-1",
@@ -37,19 +43,24 @@ def topic(name):
     return sns.create_topic(Name=name)["TopicArn"]
 
 
+def queue_arn(url):
+    return sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+
+
 def queue(descriptor):
     name = f"{STACK}-{INSTANCE}-{descriptor['queueName']}"
     attributes = {"VisibilityTimeout": str(descriptor.get("messageVisibilityTimeoutSec", 30))}
+    if "messageRetentionPeriodSec" in descriptor:
+        attributes["MessageRetentionPeriod"] = str(descriptor["messageRetentionPeriodSec"])
     if name.endswith(".fifo"):
         attributes["FifoQueue"] = "true"
-        sqs.create_queue(QueueName=name[:-5] + "-dead-letter.fifo", Attributes={"FifoQueue": "true"})
-    else:
-        sqs.create_queue(QueueName=name + "-dead-letter")
-    url = sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"]
-    arn = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+    if "deadLetterQueueMaxFailureCount" in descriptor:
+        dead_letter = sqs.create_queue(QueueName=name + "-dead-letter")["QueueUrl"]
+        attributes["RedrivePolicy"] = json.dumps({"deadLetterTargetArn": queue_arn(dead_letter),
+                                                  "maxReceiveCount": str(descriptor["deadLetterQueueMaxFailureCount"])})
+    arn = queue_arn(sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"])
     for topic_name in descriptor.get("subscribedTopicNames", []):
-        sns.subscribe(TopicArn=topics[topic_name], Protocol="sqs", Endpoint=arn,
-                      Attributes={"RawMessageDelivery": "true"})
+        sns.subscribe(TopicArn=topics[topic_name], Protocol="sqs", Endpoint=arn)
 
 
 def stream(name):

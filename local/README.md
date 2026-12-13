@@ -1,7 +1,8 @@
 # Local Synapse stack
 
 `./local/synapse up` builds this checkout and runs it as a complete Synapse backend on your machine: the repo, auth and file services and every worker, including the timer workers.
-MySQL runs in a container, and LocalStack stands in for AWS, so the stack needs no AWS account and calls none.
+MySQL runs in a container, and LocalStack stands in for AWS, so the stack needs and calls no AWS account.
+The few outside systems it still reaches, all public and read-only, are listed under "How each integration point is set".
 It is for trying a branch end to end before it reaches a real stack: from the REST API, a client, a web app or an executor.
 
 ## What you need
@@ -17,11 +18,12 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 
 | Command | What it does |
 |---|---|
-| `./local/synapse up` | Builds the checkout, starts the stack, and seeds a test user. The first run takes about 15 minutes |
+| `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test users. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
 | `./local/synapse restart` | Rebuilds the checkout and restarts the backend. The stack's data is kept |
-| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, and no call to real AWS |
-| `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a test's own executor on `localhost` is reachable. Without `-Dit.test` it runs them all; tests of features that are off fail |
+| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, and no call to real AWS or a Sage service |
+| `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off |
+| `./local/synapse seed` | Seeds the test users again, with fresh access tokens |
 | `./local/synapse status` | What is running, and the addresses |
 | `./local/synapse logs` | Follows the backend's log |
 | `./local/synapse down` | Stops the stack and deletes its data. The build and the Maven cache in `local/.m2` are kept |
@@ -33,8 +35,8 @@ To run another branch, check it out and run `./local/synapse restart`, or `down`
 | Piece | Where |
 |---|---|
 | REST API | `http://localhost:8080/services-repository-develop-SNAPSHOT/{repo,auth,file}/v1` |
-| Admin | HTTP basic `admin:admin` on `GET /repo/v1/admin/user/1/token`, which returns an access token |
-| Test user | `local/.state/user.json`: the user `local-user`, certified, with its password and a fresh access token |
+| Admin | HTTP basic `admin:<secret>` on `GET /repo/v1/admin/user/1/token`, which returns an access token. The secret is in `local/.state/admin-secret`, made for each stack, since any web page open in a browser could use a well-known one |
+| Test users | `local/.state/users.json`, and `local/.state/user.json` for `local-user`; see below |
 | Python client | `SYNAPSE_CONFIG_FILE=local/.state/synapseConfig` points synapseclient at the stack, as the test user |
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 
@@ -42,6 +44,22 @@ The context path `/services-repository-develop-SNAPSHOT` is part of the stack's 
 
 The stack is `dev`, instance `local`.
 Its queues and topics are `dev-local-*`, and its buckets are the dev stack's names, such as `devdata.sagebase.org`, in LocalStack.
+
+## Test users
+
+`up` and `seed` write each user's name, ID, password and a fresh access token to `local/.state/users.json`, by role, as `{"<role>": {"userName", "userId", "accessToken", "password"}}`.
+Other repositories' local modes read that file, so its shape stays as it is.
+
+| Role | User | What it can do |
+|---|---|---|
+| `admin` | The bootstrap admin, user 1 | Everything; it has no password, only the admin secret above |
+| `act` | `local-act` | Certified, validated, and a member of the Access and Compliance Team (ACT), so it does what the ACT does, such as reviewing access requests |
+| `dataManager` | `local-data-manager` | Certified and validated, for the user who sets up a project and its curation |
+| `contributor` | `local-contributor` | Certified and validated, for the user who submits data to it |
+| (none) | `local-user` | Certified, in `local/.state/user.json`, with a synapseclient config in `local/.state/synapseConfig` |
+
+Every password is made on the first `up` and kept until you delete `local/.state`.
+All of them are fake and exist only in this stack.
 
 ## How each integration point is set
 
@@ -61,6 +79,10 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | Athena and Glue (the monthly statistics) | Not emulated: the statistics workers log a failure each cycle and carry on | None needed |
 | Notification markdown | A local copy of Synapse's markdown service | `org.sagebionetworks.markdown.service.endpoint.template` |
 | The "am I production?" check that gates notifications | This stack's own `/version` | `org.sagebionetworks.repositoryservice.endpoint.prod` |
+| The OAuth consent page, which the OIDC discovery document names | `http://127.0.0.1:3010/`, synapse-web-monorepo's synapse-oauth-signin, which nothing serves until you run it | `org.sagebionetworks.oauth.authorization.endpoint` |
+| The latest Terms of Service version | Read from GitHub (`Sage-Bionetworks/Sage-Governance-Documents`) | None |
+| Sign-in through Google, ORCID and the other identity providers | Their public discovery documents are read, but sign-in through them is not set up | None |
+| The lists of buckets, topics and queues | Read from GitHub's Synapse-Stack-Builder by every `up`, unless `STACK_BUILDER_DIR` names a checkout | `STACK_BUILDER_REF` |
 | Downloads through CloudFront | Off, so downloads are presigned LocalStack URLs | The `DATA_DOWNLOAD_THROUGH_CLOUDFRONT` feature, turned off by `local/seed.py` |
 | `//` in request paths | Merged by an nginx front door, as production's proxy does | `local/nginx.conf` |
 
@@ -75,6 +97,8 @@ After a Docker restart, run `./local/synapse down` and then `up`, so that the da
 | Symptom | Cause and fix |
 |---|---|
 | `up` says a port is in use | Another program, or another Synapse, holds 8080 or 4566. Stop it |
+| `up` says LocalStack is unhealthy | Provisioning failed: `docker compose -f local/compose.yml logs localstack` names the error |
 | The backend stops during start | `./local/synapse logs`, and look for the first `Caused by:` |
 | `verify` says the backend called real AWS | A client ignored `AWS_ENDPOINT_URL`. The fake key means nothing happened there; the log lines name the client |
+| `verify` says the backend called a Sage service | A URL in `local/settings.xml` no longer covers what the backend calls; the log lines name it |
 | A request gets 401 after a restart | Restarting the backend signs everyone out. Run `./local/synapse seed` for a fresh token |

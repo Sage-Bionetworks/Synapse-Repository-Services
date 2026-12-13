@@ -3,6 +3,30 @@
 # user; see local/README.md.
 name: synapse-local
 
+# The backend and the integration tests run Maven as the host's user on this checkout
+x-maven: &maven
+  image: maven:3.9.12-amazoncorretto-21
+  user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
+  working_dir: /synapse
+  volumes:
+    - ..:/synapse
+    # The stack's configuration, read by Maven and by Tomcat at startup (SettingsLoader): local/settings.xml, plus the
+    # admin's basic-auth secret in the copy ./local/synapse makes for this stack (local/.state/settings.xml)
+    - ${SYNAPSE_LOCAL_SETTINGS:-./settings.xml}:/home/synapse/.m2/settings.xml:ro
+    # The host's Maven repository, read-only, so the build downloads only what it lacks
+    - ${SYNAPSE_LOCAL_HOST_M2:-~/.m2/repository}:/host-m2:ro
+
+x-maven-environment: &maven-environment
+  HOME: /home/synapse
+  # The image's entry point otherwise writes to /root/.m2, which this user cannot
+  MAVEN_CONFIG: /home/synapse/.m2
+  # Every JVM here, Tomcat's included, reads settings.xml from HOME, even as a user whose home is another (root)
+  JAVA_TOOL_OPTIONS: -Duser.home=/home/synapse
+  AWS_ENDPOINT_URL: http://localhost.localstack.cloud:4566
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_REGION: us-east-1
+
 services:
   mysql:
     # Equal to production RDS (Synapse-Stack-Builder Constants.RDS_ENGINE_VERSION)
@@ -31,38 +55,26 @@ services:
       # Creates the stack's buckets, topics and queues from Synapse-Stack-Builder's config on every start
       - ./localstack-provision.py:/etc/localstack/init/ready.d/provision.py:ro
       - ./.stack-builder:/stack-builder:ro
+      - ./settings.xml:/settings.xml:ro
     networks:
       default:
         # Presigned URLs name localhost.localstack.cloud, which public DNS resolves to 127.0.0.1: the same name then
         # works from a browser, the host and every container.
         aliases: [localhost.localstack.cloud]
     healthcheck:
-      test: [CMD-SHELL, "curl -sf http://localhost:4566/_localstack/init/ready | grep -q '\"completed\": true'"]
+      # Ready once provisioning has run, and never when it failed
+      test: [CMD-SHELL, "r=$$(curl -sf http://localhost:4566/_localstack/init/ready) && echo \"$$r\" | grep -q '\"completed\": true' && ! echo \"$$r\" | grep -q '\"state\": \"ERROR\"'"]
       interval: 5s
       start_period: 60s
       retries: 60
 
   backend:
-    image: maven:3.9.12-amazoncorretto-21
-    user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
-    working_dir: /synapse
+    <<: *maven
     command: [bash, local/backend.sh, run]
     environment:
-      HOME: /home/synapse
-      # The image's entry point otherwise writes to /root/.m2, which this user cannot
-      MAVEN_CONFIG: /home/synapse/.m2
-      AWS_ENDPOINT_URL: http://localhost.localstack.cloud:4566
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
-      AWS_REGION: us-east-1
+      <<: *maven-environment
       # Packaging the workers WAR needs more than 2 GB
       MAVEN_OPTS: -Xms256m -Xmx3g
-    volumes:
-      - ..:/synapse
-      # The stack's configuration, read by Maven and by Tomcat at startup (SettingsLoader)
-      - ./settings.xml:/home/synapse/.m2/settings.xml:ro
-      # The host's Maven repository, read-only, so the build downloads only what it lacks
-      - ${SYNAPSE_LOCAL_HOST_M2:-~/.m2/repository}:/host-m2:ro
     ports:
       # The host's :8080 is the nginx front door (proxy, :8082 inside); Tomcat itself is :8080 inside this network
       - "127.0.0.1:8080:8082"
@@ -85,23 +97,11 @@ services:
     depends_on: [backend]
 
   it:
-    # Runs the integration tests in the backend's network: localhost:8080 is Tomcat, and an executor a test serves
-    # on localhost is reachable from the stack
-    image: maven:3.9.12-amazoncorretto-21
-    user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
+    # Runs the integration tests in the backend's network: localhost:8080 is Tomcat, and a server a test starts on
+    # localhost is reachable from the stack
+    <<: *maven
     network_mode: service:backend
-    working_dir: /synapse
-    environment:
-      HOME: /home/synapse
-      MAVEN_CONFIG: /home/synapse/.m2
-      AWS_ENDPOINT_URL: http://localhost.localstack.cloud:4566
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
-      AWS_REGION: us-east-1
-    volumes:
-      - ..:/synapse
-      - ./settings.xml:/home/synapse/.m2/settings.xml:ro
-      - ${SYNAPSE_LOCAL_HOST_M2:-~/.m2/repository}:/host-m2:ro
+    environment: *maven-environment
     profiles: [tools]
 
   tools:
