@@ -11,6 +11,8 @@ The client's exchange policy gates the invocation, the token exchange, refresh a
 - No transaction is held during an executor's HTTP request.
 - A completion commits in a transaction of its own before the next task is created in another, so a failed next task never rolls back a completion.
 - Every move to NEEDS_ATTENTION goes through `needsAttentionIf`, which revokes the run's tokens in the transaction that moves the run.
+- Every change to a run, including a status report that changes nothing, sets its `MODIFIED_ON`, which is the run's heartbeat.
+  A run copies its task's `heartbeatSeconds` when it is created, so the sweep in `invokeDueRuns` selects only runs past their own deadline, and editing a task never changes a running run's timeout.
 
 ## Notices
 

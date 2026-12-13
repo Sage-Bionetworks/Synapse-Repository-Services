@@ -90,6 +90,11 @@ public class TaskRunManager {
 	static final int MAX_ATTEMPTS = 5;
 	static final long BACKOFF_BASE_MS = 10_000L;
 	static final long DUE_RUNS_PER_CYCLE = 10L;
+	static final long SILENT_RUNS_PER_CYCLE = 10L;
+	static final long MIN_HEARTBEAT_SECONDS = 600L;
+	static final long DEFAULT_HEARTBEAT_SECONDS = MIN_HEARTBEAT_SECONDS;
+	static final long MAX_HEARTBEAT_SECONDS = 86_400L;
+	static final String HEARTBEAT_MISSED = "The executor reported no status for the run's heartbeatSeconds, %d seconds.";
 	static final String CIRRO_INPUT = "synapse-run://samplesheet.csv";
 	static final String ATTEMPTS_USED = "Every invocation attempt failed.";
 	static final String NEXT_TASK_NOT_CREATED = "The run succeeded, but its next task could not be created.";
@@ -213,7 +218,8 @@ public class TaskRunManager {
 					.setSubmissionEntityId(stored.getId())
 					.setSubmissionVersionNumber(stored.getVersionNumber())
 					.setBatchId(batchId)
-					.setAttestationTextVersion(attestation.getTextVersion()), TaskRunEventType.SUBMITTED);
+					.setAttestationTextVersion(attestation.getTextVersion())
+					.setHeartbeatSeconds(heartbeatOrDefault(upload.getHeartbeatSeconds())), TaskRunEventType.SUBMITTED);
 		});
 	}
 
@@ -242,16 +248,18 @@ public class TaskRunManager {
 				.setTrigger(TaskRunTrigger.MANUAL)
 				.setSubmittedBy(user.getId().toString())
 				.setRunAs(user.getId().toString())
-				.setExecutorId(external.getExecutorId()), TaskRunEventType.STARTED);
+				.setExecutorId(external.getExecutorId())
+				.setHeartbeatSeconds(heartbeatOrDefault(external.getHeartbeatSeconds())), TaskRunEventType.STARTED);
 	}
 
 	/**
-	 * Invokes the executor of each run that is due. No transaction is held during an executor's HTTP request.
+	 * Moves each RUNNING run that has not changed for its heartbeatSeconds to NEEDS_ATTENTION, then invokes the executor
+	 * of each run that is due. No transaction is held during an executor's HTTP request.
 	 */
 	public void invokeDueRuns() {
-		// ponytail: nothing moves a RUNNING run whose heartbeat stopped to NEEDS_ATTENTION, so a run whose executor died
-		// stays RUNNING; a sweep here needs the last heartbeat as an indexed column
-		for (Long runId : taskRunDao.getDueRunIds(clock.now(), DUE_RUNS_PER_CYCLE)) {
+		Date now = clock.now();
+		timeOutSilentRuns(now);
+		for (Long runId : taskRunDao.getDueRunIds(now, DUE_RUNS_PER_CYCLE)) {
 			// An interrupted send returns at once, which would use up an attempt without an invocation
 			if (Thread.currentThread().isInterrupted()) {
 				return;
@@ -543,6 +551,32 @@ public class TaskRunManager {
 	}
 
 	/**
+	 * A RUNNING run's every change is a sign of life, so one that has not changed for its heartbeatSeconds has an
+	 * executor that stopped.
+	 */
+	private void timeOutSilentRuns(Date now) {
+		for (TaskRun silent : taskRunDao.getSilentRunningRuns(now, SILENT_RUNS_PER_CYCLE)) {
+			try {
+				// A status report that lands before the lock leaves the run RUNNING
+				needsAttentionIf(silent.getRunId(), run -> isSilent(run, now), String.format(HEARTBEAT_MISSED, silent.getHeartbeatSeconds()));
+			} catch (RuntimeException e) {
+				LOG.warn("The heartbeat check of run {} failed with {}", silent.getRunId(), e.getClass().getName());
+			}
+		}
+	}
+
+	/**
+	 * @return true if the run is RUNNING and has not changed for its heartbeatSeconds as of now
+	 */
+	static boolean isSilent(TaskRun run, Date now) {
+		return TaskRunState.RUNNING == run.getState() && run.getModifiedOn().getTime() + run.getHeartbeatSeconds() * 1000L <= now.getTime();
+	}
+
+	private static long heartbeatOrDefault(Long heartbeatSeconds) {
+		return heartbeatSeconds == null ? DEFAULT_HEARTBEAT_SECONDS : heartbeatSeconds;
+	}
+
+	/**
 	 * The executor's token exchange, a status report or another worker can move a run at any time, so the run moves
 	 * only if it still passes the check under its lock.
 	 *
@@ -665,6 +699,7 @@ public class TaskRunManager {
 				.setTaskProperties(new ExternalExecutionTaskProperties()
 						.setExecutorId(template.getExecutorId())
 						.setRunAsPrincipalId(runAs.getId())
+						.setHeartbeatSeconds(template.getHeartbeatSeconds())
 						.setOnErrorNotifyPrincipalId(template.getOnErrorNotifyPrincipalId())
 						.setInputTaskId(task.getTaskId())
 						.setInputRunId(run.getRunId())));
@@ -673,7 +708,8 @@ public class TaskRunManager {
 				.setTrigger(TaskRunTrigger.ON_COMPLETED)
 				.setSubmittedBy(run.getRunAs())
 				.setRunAs(run.getRunAs())
-				.setExecutorId(template.getExecutorId()), TaskRunEventType.STARTED);
+				.setExecutorId(template.getExecutorId())
+				.setHeartbeatSeconds(heartbeatOrDefault(template.getHeartbeatSeconds())), TaskRunEventType.STARTED);
 		return Optional.empty();
 	}
 

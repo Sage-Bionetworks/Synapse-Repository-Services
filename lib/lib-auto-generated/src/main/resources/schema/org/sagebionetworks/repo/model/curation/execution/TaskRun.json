@@ -70,6 +70,10 @@
       "type": "string",
       "description": "When this run last changed.",
       "format": "date-time"
+    },
+    "heartbeatSeconds": {
+      "type": "integer",
+      "description": "The longest this run may go without a change while RUNNING before it needs attention, the heartbeatSeconds of its task when the run was created."
     }
   }
 }

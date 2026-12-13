@@ -20,7 +20,8 @@ public interface TaskRunDao {
 	int MAX_EVENT_MESSAGE_LENGTH = 1024;
 
 	/**
-	 * Creates a PENDING run that is due at once, with no attempts and no refresh token.
+	 * Creates a PENDING run that is due at once, with no attempts and no refresh token. The run's heartbeatSeconds is
+	 * required, and never changes.
 	 * 
 	 * @return the run with its runId, state, createdOn and modifiedOn set
 	 */
@@ -39,10 +40,15 @@ public interface TaskRunDao {
 	List<TaskRun> list(Long taskId, long limit, long offset);
 
 	/**
-	 * Writes the run's state, resultFileHandleId and every other field but runId, taskId and createdOn, and sets
-	 * modifiedOn.
+	 * Writes the run's state, resultFileHandleId and every other field but runId, taskId, createdOn and
+	 * heartbeatSeconds, and sets modifiedOn.
 	 */
 	TaskRun update(TaskRun run);
+
+	/**
+	 * @return the RUNNING runs whose modifiedOn is at least their heartbeatSeconds before now, longest unchanged first
+	 */
+	List<TaskRun> getSilentRunningRuns(Date now, long limit);
 
 	/**
 	 * @return the IDs of PENDING runs whose next attempt is due at or before now, oldest first
@@ -58,7 +64,7 @@ public interface TaskRunDao {
 	Optional<Long> claimAttempt(Long runId, Date now, Date nextAttemptOn);
 
 	/**
-	 * Binds a refresh token to a run that has none.
+	 * Binds a refresh token to a run that has none, and sets the run's modifiedOn.
 	 * 
 	 * @return false if the run already has a refresh token
 	 */

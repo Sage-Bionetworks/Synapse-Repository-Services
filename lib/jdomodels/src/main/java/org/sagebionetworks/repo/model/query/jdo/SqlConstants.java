@@ -1530,6 +1530,8 @@ public class SqlConstants {
     public static final String COL_CURATION_TASK_RUN_NEXT_ATTEMPT_ON = "NEXT_ATTEMPT_ON";
     public static final String COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID = "REFRESH_TOKEN_ID";
     public static final String COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID = "RESULT_FILE_HANDLE_ID";
+    public static final String COL_CURATION_TASK_RUN_MODIFIED_ON = "MODIFIED_ON";
+    public static final String COL_CURATION_TASK_RUN_HEARTBEAT_SECONDS = "HEARTBEAT_SECONDS";
     public static final String COL_CURATION_TASK_RUN_RUN = "RUN";
     public static final String DDL_CURATION_TASK_RUN = "schema/CurationTaskRun-ddl.sql";
 

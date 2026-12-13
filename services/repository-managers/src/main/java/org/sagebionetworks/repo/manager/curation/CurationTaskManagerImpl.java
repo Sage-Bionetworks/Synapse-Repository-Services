@@ -321,6 +321,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
             ValidateArgument.required(uploadProperties.getSidecarSchemaId(), "sidecarSchemaId");
             validateRunAs(userInfo, uploadProperties.getRunAsPrincipalId());
             validateErrorContact(userInfo, uploadProperties.getOnErrorNotifyPrincipalId(), "onErrorNotifyPrincipalId");
+            validateHeartbeatSeconds(uploadProperties.getHeartbeatSeconds(), "heartbeatSeconds");
             validateFolder(userInfo, uploadProperties.getDataFolderId(), "dataFolderId");
             validateFolder(userInfo, uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
             validateFolder(userInfo, uploadProperties.getReportFolderId(), "reportFolderId");
@@ -334,12 +335,14 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
                         "nextTaskTemplate.dataType must contain " + TaskRunManager.BATCH_ID_VARIABLE + ".");
                 validatePrincipalExists(template.getAssigneePrincipalId(), "nextTaskTemplate.assigneePrincipalId");
                 validateErrorContact(userInfo, template.getOnErrorNotifyPrincipalId(), "nextTaskTemplate.onErrorNotifyPrincipalId");
+                validateHeartbeatSeconds(template.getHeartbeatSeconds(), "nextTaskTemplate.heartbeatSeconds");
                 executors.add(getExecutorSupporting(template.getExecutorId(), "nextTaskTemplate.executorId",
                         ExternalExecutionTaskProperties.class));
             }
         } else if (task.getTaskProperties() instanceof ExternalExecutionTaskProperties externalProperties) {
             validateRunAs(userInfo, externalProperties.getRunAsPrincipalId());
             validateErrorContact(userInfo, externalProperties.getOnErrorNotifyPrincipalId(), "onErrorNotifyPrincipalId");
+            validateHeartbeatSeconds(externalProperties.getHeartbeatSeconds(), "heartbeatSeconds");
             if (externalProperties.getInputTaskId() != null) {
                 validateReferencedTask(externalProperties.getInputTaskId(), "inputTaskId", UploadTaskProperties.class, task.getProjectId());
             }
@@ -381,6 +384,15 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
                 String.format("The %s '%s' is a bootstrap principal.", fieldName, principalId));
         ValidateArgument.requirement(messageManager.canMessage(runAs, principalId),
                 String.format("The run-as user may not message the %s '%s'.", fieldName, principalId));
+    }
+
+    /**
+     * A null heartbeatSeconds is the default.
+     */
+    private static void validateHeartbeatSeconds(Long heartbeatSeconds, String fieldName) {
+        ValidateArgument.requirement(heartbeatSeconds == null
+                || (heartbeatSeconds >= TaskRunManager.MIN_HEARTBEAT_SECONDS && heartbeatSeconds <= TaskRunManager.MAX_HEARTBEAT_SECONDS),
+                fieldName + " must be from " + TaskRunManager.MIN_HEARTBEAT_SECONDS + " to " + TaskRunManager.MAX_HEARTBEAT_SECONDS + ".");
     }
 
     private void validateFolder(UserInfo userInfo, String folderId, String fieldName) {

@@ -16,7 +16,7 @@
     },
     {
       "name": "NEEDS_ATTENTION",
-      "description": "Synapse cannot invoke the executor, because the run-as user's consent is unusable or every invocation attempt failed, or the executor rejected the invocation. The run's tokens are revoked, and the run-as user and the task's onErrorNotifyPrincipalId are messaged."
+      "description": "Synapse cannot invoke the executor, because the run-as user's consent is unusable or every invocation attempt failed, or the executor rejected the invocation or stopped reporting the run's status. The run's tokens are revoked, and the run-as user and the task's onErrorNotifyPrincipalId are messaged."
     }
   ]
 }

@@ -15,8 +15,8 @@ import org.sagebionetworks.repo.model.migration.MigrationType;
 import org.sagebionetworks.repo.model.query.jdo.SqlConstants;
 
 /**
- * A TaskRun with its scheduling and token-binding state, and the fields that have no column in its RUN document. Its
- * events are its secondary type.
+ * A TaskRun with its scheduling and token-binding state, when it last changed and how long it may stay silent, and the
+ * fields that have no column in its RUN document. Its events are its secondary type.
  */
 public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskRun> {
 
@@ -29,6 +29,8 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 			new FieldColumn("nextAttemptOn", SqlConstants.COL_CURATION_TASK_RUN_NEXT_ATTEMPT_ON),
 			new FieldColumn("refreshTokenId", SqlConstants.COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID),
 			new FieldColumn("resultFileHandleId", SqlConstants.COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID).withHasFileHandleRef(true),
+			new FieldColumn("modifiedOn", SqlConstants.COL_CURATION_TASK_RUN_MODIFIED_ON),
+			new FieldColumn("heartbeatSeconds", SqlConstants.COL_CURATION_TASK_RUN_HEARTBEAT_SECONDS),
 			new FieldColumn("runJson", SqlConstants.COL_CURATION_TASK_RUN_RUN)
 	};
 
@@ -45,6 +47,8 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 					.setNextAttemptOn(rs.getTimestamp(SqlConstants.COL_CURATION_TASK_RUN_NEXT_ATTEMPT_ON))
 					.setRefreshTokenId(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID, Long.class))
 					.setResultFileHandleId(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID, Long.class))
+					.setModifiedOn(rs.getTimestamp(SqlConstants.COL_CURATION_TASK_RUN_MODIFIED_ON))
+					.setHeartbeatSeconds(rs.getLong(SqlConstants.COL_CURATION_TASK_RUN_HEARTBEAT_SECONDS))
 					.setRunJson(rs.getString(SqlConstants.COL_CURATION_TASK_RUN_RUN));
 		}
 
@@ -77,6 +81,8 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 	private Timestamp nextAttemptOn;
 	private Long refreshTokenId;
 	private Long resultFileHandleId;
+	private Timestamp modifiedOn;
+	private Long heartbeatSeconds;
 	private String runJson;
 
 	public Long getId() {
@@ -151,6 +157,24 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 		return this;
 	}
 
+	public Timestamp getModifiedOn() {
+		return modifiedOn;
+	}
+
+	public DBOTaskRun setModifiedOn(Timestamp modifiedOn) {
+		this.modifiedOn = modifiedOn;
+		return this;
+	}
+
+	public Long getHeartbeatSeconds() {
+		return heartbeatSeconds;
+	}
+
+	public DBOTaskRun setHeartbeatSeconds(Long heartbeatSeconds) {
+		this.heartbeatSeconds = heartbeatSeconds;
+		return this;
+	}
+
 	public String getRunJson() {
 		return runJson;
 	}
@@ -192,7 +216,8 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 
 	@Override
 	public int hashCode() {
-		return Objects.hash(attempts, etag, id, nextAttemptOn, refreshTokenId, resultFileHandleId, runJson, state, taskId);
+		return Objects.hash(attempts, etag, heartbeatSeconds, id, modifiedOn, nextAttemptOn, refreshTokenId, resultFileHandleId, runJson, state,
+				taskId);
 	}
 
 	@Override
@@ -203,8 +228,10 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 		if (!(obj instanceof DBOTaskRun other)) {
 			return false;
 		}
-		return Objects.equals(attempts, other.attempts) && Objects.equals(etag, other.etag) && Objects.equals(id, other.id)
-				&& Objects.equals(nextAttemptOn, other.nextAttemptOn) && Objects.equals(refreshTokenId, other.refreshTokenId)
+		return Objects.equals(attempts, other.attempts) && Objects.equals(etag, other.etag)
+				&& Objects.equals(heartbeatSeconds, other.heartbeatSeconds) && Objects.equals(id, other.id)
+				&& Objects.equals(modifiedOn, other.modifiedOn) && Objects.equals(nextAttemptOn, other.nextAttemptOn)
+				&& Objects.equals(refreshTokenId, other.refreshTokenId)
 				&& Objects.equals(resultFileHandleId, other.resultFileHandleId) && Objects.equals(runJson, other.runJson)
 				&& Objects.equals(state, other.state) && Objects.equals(taskId, other.taskId);
 	}

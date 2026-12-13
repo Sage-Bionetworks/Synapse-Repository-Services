@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -1305,6 +1306,69 @@ public class CurationTaskManagerImplUnitTest {
         String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
 
         assertEquals("The run-as user may not message the onErrorNotifyPrincipalId '401'.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 600L, 2700L, 86_400L })
+    public void testCreateCurationTaskWithUploadTaskAndHeartbeatsInBounds(long heartbeatSeconds) {
+        CurationTask toCreate = createUploadTask();
+        UploadTaskProperties upload = (UploadTaskProperties) toCreate.getTaskProperties();
+        upload.setHeartbeatSeconds(heartbeatSeconds);
+        upload.getNextTaskTemplate().setHeartbeatSeconds(heartbeatSeconds);
+        CurationTask createdByDao = new CurationTask().setTaskId(999L);
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+        when(mockTaskExecutorDao.get("cirro")).thenReturn(Optional.of(cirroExecutor()));
+        when(mockAuthorizationManager.canAccess(eq(userInfo), eq(projectId), eq(ObjectType.ENTITY), eq(ACCESS_TYPE.CREATE))).thenReturn(mockAuthorizationStatus);
+        when(mockCurationTaskDao.createCurationTask(userId, toCreate)).thenReturn(createdByDao);
+
+        // call under test
+        CurationTask result = curationTaskManager.createCurationTask(userInfo, toCreate);
+
+        assertSame(createdByDao, result);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 0L, 599L, 86_401L })
+    public void testCreateCurationTaskWithUploadTaskAndHeartbeatOutOfBounds(long heartbeatSeconds) {
+        CurationTask toCreate = createUploadTask();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).setHeartbeatSeconds(heartbeatSeconds);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("heartbeatSeconds must be from 600 to 86400.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 599L, 86_401L })
+    public void testCreateCurationTaskWithUploadTaskAndTemplateHeartbeatOutOfBounds(long heartbeatSeconds) {
+        CurationTask toCreate = createUploadTask();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).getNextTaskTemplate().setHeartbeatSeconds(heartbeatSeconds);
+        stubUploadFolders();
+        when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intakeExecutor()));
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("nextTaskTemplate.heartbeatSeconds must be from 600 to 86400.", message);
+        verifyNoInteractions(mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @Test
+    public void testCreateCurationTaskWithExternalExecutionAndHeartbeatOutOfBounds() {
+        CurationTask toCreate = createExternalExecutionTask();
+        ((ExternalExecutionTaskProperties) toCreate.getTaskProperties()).setHeartbeatSeconds(599L);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("heartbeatSeconds must be from 600 to 86400.", message);
         verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
         verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
     }

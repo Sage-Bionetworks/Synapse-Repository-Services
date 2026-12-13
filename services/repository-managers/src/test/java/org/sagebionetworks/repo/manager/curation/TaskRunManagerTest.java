@@ -1,6 +1,7 @@
 package org.sagebionetworks.repo.manager.curation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -208,6 +209,7 @@ public class TaskRunManagerTest {
 								.setDataType("qc:${sourceId}:${batchId}")
 								.setAssigneePrincipalId("401")
 								.setExecutorId("cirro")
+								.setHeartbeatSeconds(2700L)
 								.setOnErrorNotifyPrincipalId("402")));
 		intake = new TaskExecutorRegistration()
 				.setExecutorId("intake")
@@ -249,7 +251,8 @@ public class TaskRunManagerTest {
 				.setBatchId("batch-1")
 				.setAttestationTextVersion("v1")
 				.setCreatedOn(createdOn)
-				.setModifiedOn(createdOn);
+				.setModifiedOn(createdOn)
+				.setHeartbeatSeconds(600L);
 	}
 
 	private TaskRun runInState(TaskRunState state) {
@@ -289,7 +292,8 @@ public class TaskRunManagerTest {
 				.setSubmissionEntityId("syn99")
 				.setSubmissionVersionNumber(versionNumber)
 				.setBatchId("batch-1")
-				.setAttestationTextVersion("v1");
+				.setAttestationTextVersion("v1")
+				.setHeartbeatSeconds(600L);
 	}
 
 	@Test
@@ -949,6 +953,7 @@ public class TaskRunManagerTest {
 			assertTrue(Thread.interrupted());
 		}
 
+		verify(mockTaskRunDao).getSilentRunningRuns(now, TaskRunManager.SILENT_RUNS_PER_CYCLE);
 		verify(mockTaskRunDao).getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE);
 		verifyNoMoreInteractions(mockTaskRunDao);
 		verifyNoInteractions(mockOpenIDConnectManager, mockHttpClient);
@@ -965,6 +970,103 @@ public class TaskRunManagerTest {
 
 		verify(mockTaskRunDao, never()).claimAttempt(anyLong(), any(), any());
 		verifyNoInteractions(mockHttpClient);
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+			// the run's heartbeatSeconds, the time since it last changed (ms), whether it is silent
+			"600, 599999, false",
+			"600, 600000, true",
+			"2700, 2699999, false",
+			"2700, 2700000, true",
+			"86400, 86400000, true" })
+	public void testIsSilentWithRunningRun(long heartbeatSeconds, long sinceChangeMs, boolean expected) {
+		Date now = new Date(createdOn.getTime() + sinceChangeMs);
+
+		// call under test
+		assertEquals(expected, TaskRunManager.isSilent(runInState(TaskRunState.RUNNING).setHeartbeatSeconds(heartbeatSeconds), now));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = TaskRunState.class, names = { "PENDING", "COMPLETED", "NEEDS_ATTENTION" })
+	public void testIsSilentWithRunNotRunning(TaskRunState state) {
+		Date now = new Date(createdOn.getTime() + 86_400_000L);
+
+		// call under test
+		assertFalse(TaskRunManager.isSilent(runInState(state), now));
+	}
+
+	/**
+	 * Stubs one RUNNING run that has been silent for its heartbeat at now, and whose move to NEEDS_ATTENTION finds it
+	 * as locked.
+	 */
+	private Date stubSilentRun(TaskRun locked) {
+		Date now = new Date(createdOn.getTime() + 600_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getSilentRunningRuns(now, TaskRunManager.SILENT_RUNS_PER_CYCLE)).thenReturn(List.of(runInState(TaskRunState.RUNNING)));
+		stubTransactionToRunCallback();
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(locked));
+		return now;
+	}
+
+	@Test
+	public void testInvokeDueRunsWithSilentRun() {
+		Date now = stubSilentRun(runInState(TaskRunState.RUNNING));
+		String reason = "The executor reported no status for the run's heartbeatSeconds, 600 seconds.";
+		TaskRun moved = runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason);
+		when(mockTaskRunDao.update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason))).thenReturn(moved);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		InOrder inOrder = inOrder(mockTaskRunDao, mockRefreshTokenDao, mockNotificationManager);
+		inOrder.verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(reason));
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEEDS_ATTENTION).setMessage(reason));
+		inOrder.verify(mockRefreshTokenDao).deleteToken("777");
+		inOrder.verify(mockNotificationManager).sendNotice(uploadTask, moved, reason);
+		// The sweep comes before the cycle's invocations
+		inOrder.verify(mockTaskRunDao).getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithSilentRunReportingBeforeTheLock() {
+		// The executor's status report changed the run after the sweep's query
+		Date now = stubSilentRun(runInState(TaskRunState.RUNNING).setModifiedOn(new Date(createdOn.getTime() + 1_000L)));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao, never()).update(any());
+		verifyNoInteractions(mockRefreshTokenDao, mockNotificationManager);
+		verify(mockTaskRunDao).getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithSilentRunCompletedBeforeTheLock() {
+		stubSilentRun(runInState(TaskRunState.COMPLETED).setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao, never()).update(any());
+		verifyNoInteractions(mockRefreshTokenDao, mockNotificationManager);
+	}
+
+	@Test
+	public void testInvokeDueRunsWithSilentRunFailing() {
+		Date now = new Date(createdOn.getTime() + 600_000L);
+		when(mockClock.now()).thenReturn(now);
+		when(mockTaskRunDao.getSilentRunningRuns(now, TaskRunManager.SILENT_RUNS_PER_CYCLE)).thenReturn(List.of(runInState(TaskRunState.RUNNING)));
+		when(mockTransactionTemplate.execute(any(TransactionCallback.class))).thenThrow(new IllegalStateException("deadlock"));
+
+		// call under test
+		manager.invokeDueRuns();
+
+		// The cycle goes on, and the next sweep tries again
+		verify(mockTaskRunDao).getDueRunIds(now, TaskRunManager.DUE_RUNS_PER_CYCLE);
+		verifyNoInteractions(mockRefreshTokenDao, mockNotificationManager);
 	}
 
 	@ParameterizedTest
@@ -1410,7 +1512,8 @@ public class TaskRunManagerTest {
 				.setTrigger(TaskRunTrigger.ON_COMPLETED)
 				.setSubmittedBy(RUN_AS_ID.toString())
 				.setRunAs(RUN_AS_ID.toString())
-				.setExecutorId("cirro");
+				.setExecutorId("cirro")
+				.setHeartbeatSeconds(2700L);
 	}
 
 	private static CurationTask nextTask() {
@@ -1421,6 +1524,7 @@ public class TaskRunManagerTest {
 				.setTaskProperties(new ExternalExecutionTaskProperties()
 						.setExecutorId("cirro")
 						.setRunAsPrincipalId(RUN_AS_ID)
+						.setHeartbeatSeconds(2700L)
 						.setOnErrorNotifyPrincipalId("402")
 						.setInputTaskId(TASK_ID)
 						.setInputRunId(RUN_ID));
@@ -1463,7 +1567,8 @@ public class TaskRunManagerTest {
 				.setTrigger(TaskRunTrigger.MANUAL)
 				.setSubmittedBy(RUN_AS_ID.toString())
 				.setRunAs(RUN_AS_ID.toString())
-				.setExecutorId("apply");
+				.setExecutorId("apply")
+				.setHeartbeatSeconds(600L);
 	}
 
 	@Test

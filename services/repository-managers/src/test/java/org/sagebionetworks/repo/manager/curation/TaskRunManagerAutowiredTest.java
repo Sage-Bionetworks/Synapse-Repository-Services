@@ -94,7 +94,8 @@ public class TaskRunManagerAutowiredTest {
 				.setSubmittedBy(runAs.getId().toString())
 				.setRunAs(runAs.getId().toString())
 				.setExecutorId("intake")
-				.setBatchId("batch-1"));
+				.setBatchId("batch-1")
+				.setHeartbeatSeconds(600L));
 		return taskRunDao.update(run.setState(TaskRunState.RUNNING));
 	}
 

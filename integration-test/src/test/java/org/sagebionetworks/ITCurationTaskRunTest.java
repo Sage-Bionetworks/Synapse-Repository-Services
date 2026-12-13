@@ -336,7 +336,9 @@ public class ITCurationTaskRunTest {
 						.setSidecarSchemaId(SIDECAR_SCHEMA_ID)
 						.setExecutorId(intakeId)
 						.setRunAsPrincipalId(dataManagerId)
-						.setNextTaskTemplate(new NextTaskTemplate().setDataType("qc:${sourceId}:${batchId}").setExecutorId(cirroId))));
+						.setHeartbeatSeconds(2700L)
+						.setNextTaskTemplate(new NextTaskTemplate().setDataType("qc:${sourceId}:${batchId}").setExecutorId(cirroId)
+								.setHeartbeatSeconds(900L))));
 		Long taskId = uploadTask.getTaskId();
 
 		byte[] sidecarBytes = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}".getBytes(StandardCharsets.UTF_8);
@@ -358,6 +360,7 @@ public class ITCurationTaskRunTest {
 		assertEquals(intakeId, submitted.getExecutorId());
 		assertEquals("batch-1", submitted.getBatchId());
 		assertEquals("intake-attestation-v1", submitted.getAttestationTextVersion());
+		assertEquals(2700L, submitted.getHeartbeatSeconds());
 		assertEquals(1L, submitted.getSubmissionVersionNumber());
 		assertEquals("batch-1.sidecar.json", dataManager.getEntityById(submitted.getSubmissionEntityId()).getName());
 
@@ -481,6 +484,7 @@ public class ITCurationTaskRunTest {
 		ExternalExecutionTaskProperties expectedQcProperties = new ExternalExecutionTaskProperties()
 				.setExecutorId(cirroId)
 				.setRunAsPrincipalId(dataManagerId)
+				.setHeartbeatSeconds(900L)
 				.setInputTaskId(taskId)
 				.setInputRunId(runId);
 		assertEquals(expectedQcProperties, qcTask.getTaskProperties());
@@ -497,6 +501,7 @@ public class ITCurationTaskRunTest {
 
 		TaskRunContext qcContext = cirroExecutor.getTaskRunContext(qcTaskId, qcRunId);
 		assertEquals(TaskRunTrigger.ON_COMPLETED, qcContext.getRun().getTrigger());
+		assertEquals(900L, qcContext.getRun().getHeartbeatSeconds());
 		assertEquals(expectedQcProperties, qcContext.getTask().getTaskProperties());
 
 		TaskRun qcCompleted = cirroExecutor.completeTaskRun(qcTaskId, qcRunId,

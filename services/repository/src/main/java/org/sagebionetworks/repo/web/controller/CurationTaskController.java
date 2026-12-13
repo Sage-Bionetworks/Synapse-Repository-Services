@@ -444,6 +444,9 @@ public class CurationTaskController {
     /**
      * Report the progress of a RUNNING <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>.
      * Only the run's own access token may call this; any other caller gets 403, and a run that is not RUNNING gets 409.
+     * A RUNNING run that does not change for its heartbeatSeconds, 600 by default, goes to NEEDS_ATTENTION and loses
+     * its tokens, so an executor reports at least that often; a report that changes neither the progress nor the message
+     * still counts.
      *
      * @param userId
      * @param taskId the ID of the task

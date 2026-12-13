@@ -49,11 +49,6 @@
       "type": "string",
       "description": "When the run was created.",
       "format": "date-time"
-    },
-    "modifiedOn": {
-      "type": "string",
-      "description": "When the run last changed.",
-      "format": "date-time"
     }
   }
 }
