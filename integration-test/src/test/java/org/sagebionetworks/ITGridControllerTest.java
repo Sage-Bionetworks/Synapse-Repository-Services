@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.net.URISyntaxException;
@@ -149,7 +150,8 @@ public class ITGridControllerTest {
     }
 
 	@Test
-	public void testPingGrid() throws AssertionError, SynapseException, URISyntaxException, InterruptedException {
+	public void testPingGrid(StackConfiguration config) throws AssertionError, SynapseException, URISyntaxException, InterruptedException {
+		assumeTrue(config.getGridWebsocketEnabled());
 		// call under test
 		CreateGridResponse resposne = (CreateGridResponse) AsyncJobHelper
 				.assertAysncJobResult(synapse, AsynchJobType.CreateGrid, new CreateGridRequest(), body -> {
