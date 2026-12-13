@@ -1,5 +1,5 @@
 {
-  "description": "How an OAuth client may act for users in TaskRuns: the scopes, lifetimes and refresh of the tokens Synapse issues it by token exchange, and whether a user may consent to its runs. A client with no policy cannot be invoked to run a task or exchange a subject token. Any signed-in user may read a policy, so that a data manager sees the scopes they consent to; only the Access and Compliance Team or an administrator may change one.",
+  "description": "How an OAuth client may act for users in TaskRuns: the scopes, lifetimes and refresh of the tokens Synapse issues it by token exchange, and whether a user may consent to its runs. An executor is registered only for a client whose policy allows execution consent, and a client with no policy cannot be invoked to run a task, exchange a subject token or refresh a run's token. Any signed-in user may read a policy, so that a data manager sees the scopes they consent to; only the Access and Compliance Team or an administrator may change one.",
   "properties": {
     "clientId": {
       "type": "string",
@@ -10,7 +10,7 @@
       "items": {
         "$ref": "org.sagebionetworks.repo.model.oauth.OAuthScope"
       },
-      "description": "The most an access token issued to the client by token exchange may grant: one or more of view, download and modify. The scopes of the client's executor registration must be among them."
+      "description": "The scopes of every subject token Synapse sends the client to start a run, and the most an access token issued to the client by token exchange or refresh may grant: one or more of view, download and modify. A user's consent to the client's runs is a consent to these scopes, so a change to them needs each run-as user to consent again."
     },
     "subjectTokenLifetimeSeconds": {
       "type": "integer",

@@ -69,7 +69,7 @@ public interface OIDCTokenManager {
 
 	/**
 	 * Create the single-use subject token that starts a TaskRun: a token of type TASK_RUN_SUBJECT_TOKEN, naming the
-	 * client that may act for the user and the run's task and run, that expires in five minutes. A record for the token is persisted so that it can be consumed once with
+	 * client that may act for the user and the run's task and run, that expires after the given lifetime. A record for the token is persisted so that it can be consumed once with
 	 * {@link #consumeTaskRunSubjectToken(String)}.
 	 *
 	 * @param userId        the user the run acts as
@@ -79,10 +79,11 @@ public interface OIDCTokenManager {
 	 * @param taskId        the ID of the run's task
 	 * @param runId         the ID of the run
 	 * @param scopes        the scopes the run's access token may be granted
+	 * @param expirationTimeSeconds how long the token lives
 	 * @return a serialized JSON Web Token
 	 */
 	String createTaskRunSubjectToken(Long userId, String issuer, String subject, String oauthClientId, Long taskId, Long runId,
-			List<OAuthScope> scopes);
+			List<OAuthScope> scopes, long expirationTimeSeconds);
 
 	/**
 	 * Delete the record of a subject token, so that it cannot be consumed again.

@@ -9,13 +9,6 @@
       "$ref": "org.sagebionetworks.repo.model.curation.execution.CirroLaunch",
       "description": "How Synapse launches the executor on Cirro."
     },
-    "scopes": {
-      "type": "array",
-      "items": {
-        "$ref": "org.sagebionetworks.repo.model.oauth.OAuthScope"
-      },
-      "description": "The most an access token issued to the executor may grant."
-    },
     "supportedTaskProperties": {
       "type": "array",
       "items": {

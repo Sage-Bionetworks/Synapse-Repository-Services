@@ -99,7 +99,6 @@ public class TaskExecutorDaoImpl implements TaskExecutorDao {
 		return new TaskExecutorContent()
 				.setEndpointUrl(dto.getEndpointUrl())
 				.setLaunch(dto.getLaunch())
-				.setScopes(dto.getScopes())
 				.setSupportedTaskProperties(dto.getSupportedTaskProperties())
 				.setDescription(dto.getDescription());
 	}
@@ -111,7 +110,6 @@ public class TaskExecutorDaoImpl implements TaskExecutorDao {
 				.setOauthClientId(dbo.getClientId().toString())
 				.setEndpointUrl(content.getEndpointUrl())
 				.setLaunch(content.getLaunch())
-				.setScopes(content.getScopes())
 				.setSupportedTaskProperties(content.getSupportedTaskProperties())
 				.setDescription(content.getDescription())
 				.setCreatedBy(content.getCreatedBy())

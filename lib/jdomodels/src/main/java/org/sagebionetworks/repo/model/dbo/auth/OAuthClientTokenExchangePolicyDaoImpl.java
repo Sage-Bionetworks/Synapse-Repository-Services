@@ -7,6 +7,7 @@ import org.sagebionetworks.repo.model.ConflictingUpdateException;
 import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.internal.OAuthClientTokenExchangePolicyContent;
+import org.sagebionetworks.repo.transactions.MandatoryWriteTransaction;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,6 +28,13 @@ public class OAuthClientTokenExchangePolicyDaoImpl implements OAuthClientTokenEx
 	@Override
 	public Optional<OAuthClientTokenExchangePolicy> get(String clientId) {
 		return jdbcTemplate.query("SELECT * FROM OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY WHERE CLIENT_ID = ?", ROW_MAPPER, Long.parseLong(clientId))
+				.stream().findFirst().map(OAuthClientTokenExchangePolicyDaoImpl::toDto);
+	}
+
+	@Override
+	@MandatoryWriteTransaction
+	public Optional<OAuthClientTokenExchangePolicy> getForShare(String clientId) {
+		return jdbcTemplate.query("SELECT * FROM OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY WHERE CLIENT_ID = ? FOR SHARE", ROW_MAPPER, Long.parseLong(clientId))
 				.stream().findFirst().map(OAuthClientTokenExchangePolicyDaoImpl::toDto);
 	}
 

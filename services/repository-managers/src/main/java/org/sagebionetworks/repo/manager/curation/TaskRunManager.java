@@ -50,6 +50,7 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
@@ -57,6 +58,7 @@ import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.schema.ValidationResults;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -103,6 +105,7 @@ public class TaskRunManager {
 	private final AuthorizationManager authorizationManager;
 	private final TaskRunDao taskRunDao;
 	private final TaskExecutorDao taskExecutorDao;
+	private final OAuthClientTokenExchangePolicyDao exchangePolicyDao;
 	private final OAuthClientDao oauthClientDao;
 	private final UserStatusDao userStatusDao;
 	private final OpenIDConnectManager openIDConnectManager;
@@ -118,7 +121,8 @@ public class TaskRunManager {
 	private final String tokenIssuer;
 
 	public TaskRunManager(CurationTaskDao curationTaskDao, CurationTaskManager curationTaskManager,
-			AuthorizationManager authorizationManager, TaskRunDao taskRunDao, TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
+			AuthorizationManager authorizationManager, TaskRunDao taskRunDao, TaskExecutorDao taskExecutorDao,
+			OAuthClientTokenExchangePolicyDao exchangePolicyDao, OAuthClientDao oauthClientDao, UserStatusDao userStatusDao,
 			OpenIDConnectManager openIDConnectManager, OAuthRefreshTokenManager oauthRefreshTokenManager,
 			FileHandleManager fileHandleManager, EntityManager entityManager, JsonSchemaManager jsonSchemaManager,
 			JsonSchemaValidationManager jsonSchemaValidationManager,
@@ -130,6 +134,7 @@ public class TaskRunManager {
 		this.authorizationManager = authorizationManager;
 		this.taskRunDao = taskRunDao;
 		this.taskExecutorDao = taskExecutorDao;
+		this.exchangePolicyDao = exchangePolicyDao;
 		this.oauthClientDao = oauthClientDao;
 		this.userStatusDao = userStatusDao;
 		this.openIDConnectManager = openIDConnectManager;
@@ -366,31 +371,50 @@ public class TaskRunManager {
 			return;
 		}
 		TaskExecutorRegistration executor = taskExecutorDao.get(run.getExecutorId()).orElse(null);
+		OAuthClientTokenExchangePolicy policy = executor == null ? null : exchangePolicyDao.get(executor.getOauthClientId()).orElse(null);
 		Long runAs = Long.valueOf(run.getRunAs());
-		Optional<String> problem = getInvocationProblem(executor, runAs);
+		Optional<String> problem = getInvocationProblem(executor, policy, runAs);
 		if (problem.isPresent()) {
 			setStateIfPending(runId, TaskRunState.NEEDS_ATTENTION, problem.get());
 			return;
 		}
 		String subjectToken = openIDConnectManager.createTaskRunSubjectToken(runAs, executor.getOauthClientId(), run.getTaskId(), runId,
-				executor.getScopes(), tokenIssuer);
+				policy.getMaxScopes(), policy.getSubjectTokenLifetimeSeconds(), tokenIssuer);
 		int status = send(buildInvocation(executor, run, subjectToken));
 		LOG.info("Invocation attempt {} of run {} answered with status {}", attempt, runId, status);
 		recordResponse(runId, attempt, status);
 	}
 
-	private Optional<String> getInvocationProblem(TaskExecutorRegistration executor, Long runAs) {
+	private Optional<String> getInvocationProblem(TaskExecutorRegistration executor, OAuthClientTokenExchangePolicy policy, Long runAs) {
 		if (executor == null) {
 			return Optional.of("The run's executor is no longer registered.");
 		}
 		if (!TaskExecutorManager.isClientVerified(oauthClientDao, executor.getOauthClientId())) {
 			return Optional.of("The executor's OAuth client is not verified.");
 		}
+		Optional<String> policyProblem = getPolicyProblem(policy);
+		if (policyProblem.isPresent()) {
+			return policyProblem;
+		}
 		if (userStatusDao.isDisabled(runAs)) {
 			return Optional.of("The run-as user's account is locked.");
 		}
-		if (!openIDConnectManager.hasExecutorConsent(runAs, executor.getOauthClientId(), executor.getScopes())) {
+		if (!openIDConnectManager.hasExecutorConsent(runAs, executor.getOauthClientId())) {
 			return Optional.of("The run-as user has not consented to the executor's scopes. Saving the task again as the run-as user records the consent.");
+		}
+		return Optional.empty();
+	}
+
+	/**
+	 * @param policy the exchange policy of the executor's OAuth client, or null if it has none
+	 * @return why the policy keeps the executor from being invoked, if it does
+	 */
+	static Optional<String> getPolicyProblem(OAuthClientTokenExchangePolicy policy) {
+		if (policy == null) {
+			return Optional.of("The executor's OAuth client has no exchange policy.");
+		}
+		if (!Boolean.TRUE.equals(policy.getAllowExecutionConsent())) {
+			return Optional.of("The executor's exchange policy does not allow execution consent.");
 		}
 		return Optional.empty();
 	}

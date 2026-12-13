@@ -379,7 +379,7 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
      */
     private void saveExecutorConsents(UserInfo userInfo, List<TaskExecutorRegistration> executors) {
         for (TaskExecutorRegistration executor : executors) {
-            openIDConnectManager.grantExecutorConsent(userInfo.getId(), executor.getOauthClientId(), executor.getScopes());
+            openIDConnectManager.grantExecutorConsent(userInfo.getId(), executor.getOauthClientId());
         }
     }
 

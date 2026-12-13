@@ -257,8 +257,10 @@ public class CurationTaskController {
     /**
      * Register an executor: a verified OAuth client that runs curation tasks. Synapse invokes the executor with a
      * single-use subject token, which the executor exchanges at the OAuth token endpoint for an access token bound to
-     * one <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>. Only the Access and
-     * Compliance Team or an administrator may register an executor.
+     * one <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>. The client must have an
+     * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
+     * that allows execution consent; its maxScopes are the scopes of the run's tokens. Only the Access and Compliance
+     * Team or an administrator may register an executor.
      *
      * @param userId
      * @param registration the executor's registration. Exactly one of endpointUrl and launch is set.
@@ -310,9 +312,10 @@ public class CurationTaskController {
     }
 
     /**
-     * Replace an executor's registration. The executor's OAuth client cannot change. Only the Access and Compliance
-     * Team or an administrator may update a registration. A change to the executor's scopes needs each run-as user to
-     * save their tasks again before the executor is invoked for them.
+     * Replace an executor's registration. The executor's OAuth client cannot change, and must still have an
+     * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
+     * that allows execution consent. Only the Access and Compliance Team or an administrator may update a
+     * registration.
      *
      * @param userId
      * @param executorId the ID of the executor

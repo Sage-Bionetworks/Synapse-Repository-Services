@@ -17,7 +17,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -36,7 +35,9 @@ import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.web.NotFoundException;
 
@@ -45,6 +46,8 @@ public class TaskExecutorManagerTest {
 
 	@Mock
 	private TaskExecutorDao mockTaskExecutorDao;
+	@Mock
+	private OAuthClientTokenExchangePolicyDao mockExchangePolicyDao;
 	@Mock
 	private OAuthClientDao mockOAuthClientDao;
 	@Mock
@@ -69,14 +72,12 @@ public class TaskExecutorManagerTest {
 				.setExecutorId("intake")
 				.setOauthClientId("555")
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke")
-				.setScopes(List.of(OAuthScope.view, OAuthScope.modify))
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch");
 		created = new TaskExecutorRegistration()
 				.setExecutorId("intake")
 				.setOauthClientId("555")
 				.setEndpointUrl(intake.getEndpointUrl())
-				.setScopes(intake.getScopes())
 				.setSupportedTaskProperties(intake.getSupportedTaskProperties())
 				.setDescription(intake.getDescription())
 				.setCreatedBy("101")
@@ -89,6 +90,25 @@ public class TaskExecutorManagerTest {
 		when(mockOAuthClientDao.isOauthClientVerified(clientId)).thenReturn(true);
 	}
 
+	/**
+	 * The policy of the Cirro QC workflow's client (PLFM-10220), with modify added.
+	 */
+	private static OAuthClientTokenExchangePolicy policy(String clientId) {
+		return new OAuthClientTokenExchangePolicy()
+				.setClientId(clientId)
+				.setMaxScopes(List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify))
+				.setSubjectTokenLifetimeSeconds(3600L)
+				.setAccessTokenLifetimeSeconds(3600L)
+				.setAllowRefresh(true)
+				.setMaxDelegationLifetimeSeconds(1_209_600L)
+				.setAllowExecutionConsent(true);
+	}
+
+	private void stubACTAndVerifiedClientWithPolicy(String clientId) {
+		stubACTAndVerifiedClient(clientId);
+		when(mockExchangePolicyDao.get(clientId)).thenReturn(Optional.of(policy(clientId)));
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = {
 			"https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke",
@@ -97,7 +117,7 @@ public class TaskExecutorManagerTest {
 			"https://xyz789.lambda-url.us-east-1.on.aws/invoke/path" })
 	public void testCreateWithAllowedEndpoint(String endpointUrl) {
 		intake.setEndpointUrl(endpointUrl);
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 		when(mockTaskExecutorDao.create(101L, intake)).thenReturn(created);
 
 		// call under test
@@ -114,9 +134,8 @@ public class TaskExecutorManagerTest {
 				.setOauthClientId("666")
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch")
 						.setCirroClientId("cirro-client").setProjectId("cirro-project").setPipelineId("qc-pipeline"))
-				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
 				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
-		stubACTAndVerifiedClient("666");
+		stubACTAndVerifiedClientWithPolicy("666");
 		when(mockTaskExecutorDao.create(101L, cirro)).thenReturn(cirro);
 
 		// call under test
@@ -131,9 +150,8 @@ public class TaskExecutorManagerTest {
 				.setExecutorId("cirro")
 				.setOauthClientId("666")
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://example.org/launch"))
-				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
 				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
-		stubACTAndVerifiedClient("666");
+		stubACTAndVerifiedClientWithPolicy("666");
 
 		// call under test
 		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, cirro));
@@ -144,7 +162,7 @@ public class TaskExecutorManagerTest {
 		@Test
 	public void testCreateWithLocalhostOnDevelopStack() {
 		intake.setEndpointUrl("http://localhost:8123/invoke");
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 		when(mockStackConfiguration.isDevelopStack()).thenReturn(true);
 		when(mockTaskExecutorDao.create(101L, intake)).thenReturn(created);
 
@@ -157,7 +175,7 @@ public class TaskExecutorManagerTest {
 	@Test
 	public void testCreateWithLocalhostOnOtherStack() {
 		intake.setEndpointUrl("http://localhost:8123/invoke");
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 		when(mockStackConfiguration.isDevelopStack()).thenReturn(false);
 
 		// call under test
@@ -180,7 +198,7 @@ public class TaskExecutorManagerTest {
 			"not a url" })
 	public void testCreateWithDisallowedEndpoint(String endpointUrl) {
 		intake.setEndpointUrl(endpointUrl);
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 
 		// call under test
 		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
@@ -225,7 +243,7 @@ public class TaskExecutorManagerTest {
 	@Test
 	public void testCreateWithEndpointAndLaunch() {
 		intake.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"));
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
@@ -237,7 +255,7 @@ public class TaskExecutorManagerTest {
 	@Test
 	public void testCreateWithNeitherEndpointNorLaunch() {
 		intake.setEndpointUrl(null);
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
@@ -249,7 +267,7 @@ public class TaskExecutorManagerTest {
 	@Test
 	public void testCreateWithLaunchWithoutLaunchUrl() {
 		intake.setEndpointUrl(null).setLaunch(new CirroLaunch().setPipelineId("qc-pipeline"));
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
@@ -270,33 +288,33 @@ public class TaskExecutorManagerTest {
 	}
 
 	@Test
-	public void testCreateWithEmptyScopes() {
-		intake.setScopes(List.of());
+	public void testCreateWithNoExchangePolicy() {
 		stubACTAndVerifiedClient("555");
-
-		// call under test
-		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
-
-		verifyNoInteractions(mockTaskExecutorDao);
-	}
-
-	@ParameterizedTest
-	@EnumSource(value = OAuthScope.class, mode = EnumSource.Mode.EXCLUDE, names = { "view", "download", "modify" })
-	public void testCreateWithDisallowedScope(OAuthScope scope) {
-		intake.setScopes(List.of(OAuthScope.view, scope));
-		stubACTAndVerifiedClient("555");
+		when(mockExchangePolicyDao.get("555")).thenReturn(Optional.empty());
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
 
-		assertEquals("An executor's scopes may only be view, download and modify.", message);
+		assertEquals("The OAuth client 555 has no exchange policy that allows execution consent.", message);
+		verifyNoInteractions(mockTaskExecutorDao);
+	}
+
+	@Test
+	public void testCreateWithExchangePolicyDisallowingExecutionConsent() {
+		stubACTAndVerifiedClient("555");
+		when(mockExchangePolicyDao.get("555")).thenReturn(Optional.of(policy("555").setAllowExecutionConsent(false)));
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake)).getMessage();
+
+		assertEquals("The OAuth client 555 has no exchange policy that allows execution consent.", message);
 		verifyNoInteractions(mockTaskExecutorDao);
 	}
 
 	@Test
 	public void testCreateWithEmptySupportedTaskProperties() {
 		intake.setSupportedTaskProperties(List.of());
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 
 		// call under test
 		assertThrows(IllegalArgumentException.class, () -> manager.create(actUser, intake));
@@ -379,7 +397,7 @@ public class TaskExecutorManagerTest {
 		intake.setDescription("Registers a batch and writes its report");
 		TaskExecutorRegistration updated = new TaskExecutorRegistration().setExecutorId("intake").setOauthClientId("555")
 				.setDescription("Registers a batch and writes its report");
-		stubACTAndVerifiedClient("555");
+		stubACTAndVerifiedClientWithPolicy("555");
 		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(created));
 		when(mockTaskExecutorDao.update(intake)).thenReturn(updated);
 
@@ -392,7 +410,7 @@ public class TaskExecutorManagerTest {
 	@Test
 	public void testUpdateWithChangedClient() {
 		intake.setOauthClientId("556");
-		stubACTAndVerifiedClient("556");
+		stubACTAndVerifiedClientWithPolicy("556");
 		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(created));
 
 		// call under test

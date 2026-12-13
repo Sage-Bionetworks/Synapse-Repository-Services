@@ -707,7 +707,7 @@ public class OIDCTokenManagerImplTest {
 		List<OAuthScope> scopes = Arrays.asList(OAuthScope.view, OAuthScope.modify);
 
 		// call under test
-		String subjectToken = oidcTokenManager.createTaskRunSubjectToken(USER_ID, ISSUER, SUBJECT_ID, CLIENT_ID, 321L, 789L, scopes);
+		String subjectToken = oidcTokenManager.createTaskRunSubjectToken(USER_ID, ISSUER, SUBJECT_ID, CLIENT_ID, 321L, 789L, scopes, 900L);
 
 		Claims claims = jwtParser.parseClaimsJws(subjectToken).getBody();
 		assertEquals(Set.of("iss", "aud", "sub", "iat", "nbf", "exp", "jti", "token_type", "may_act", "synapse_task_id", "synapse_run_id",
@@ -721,7 +721,7 @@ public class OIDCTokenManagerImplTest {
 		assertEquals(SUBJECT_ID, claims.getSubject());
 		assertEquals(NOW / 1000L, claims.getIssuedAt().getTime() / 1000L);
 		assertEquals(NOW / 1000L, claims.getNotBefore().getTime() / 1000L);
-		assertEquals(NOW / 1000L + 300L, claims.getExpiration().getTime() / 1000L);
+		assertEquals(NOW / 1000L + 900L, claims.getExpiration().getTime() / 1000L);
 		assertEquals(scopes, ClaimsJsonUtil.getScopeFromClaims(claims));
 		// persisted with no refresh token, so that it can be consumed once
 		verify(mockAccessTokenDao).storeAccessTokenRecord(new OIDCAccessTokenData()

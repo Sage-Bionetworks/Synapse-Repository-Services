@@ -46,7 +46,11 @@ public interface OpenIDConnectManager {
 	 * Obtain an access token and a new refresh token, and conditionally an ID token using a refresh token. The access
 	 * token of a refresh token bound to a TaskRun carries the claims of the run's access token and, with the ID token, is
 	 * issued by {@link org.sagebionetworks.StackConfiguration#getStackIssuer()}; an executor's refresh token that is
-	 * bound to no run is rejected with invalid_grant.
+	 * bound to no run is rejected with invalid_grant. A run's refresh token is also rejected with invalid_grant when its
+	 * client's {@link org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy} is missing, disallows refresh
+	 * or execution consent, or its maxDelegationLifetimeSeconds have passed since the token exchange, and with
+	 * invalid_scope when the scopes exceed the policy's maxScopes; its access token lives for the policy's
+	 * accessTokenLifetimeSeconds or the rest of the delegation, whichever is shorter.
 	 * @param refreshToken
 	 * @param verifiedClientId Client ID verified via client authentication
 	 * @param scope
@@ -60,32 +64,40 @@ public interface OpenIDConnectManager {
 	 * subject token is consumed, so it can be exchanged once. The access token carries an 'act' claim naming the client
 	 * and the run's 'synapse_task_id' and 'synapse_run_id', and is issued by
 	 * {@link org.sagebionetworks.StackConfiguration#getStackIssuer()}, as is the subject token. Both tokens are bound
-	 * to the run: revoking the run's refresh token also revokes the access token.
+	 * to the run: revoking the run's refresh token also revokes the access token. The client's
+	 * {@link org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy} sets the access token's lifetime, the
+	 * shorter of its accessTokenLifetimeSeconds and maxDelegationLifetimeSeconds, and the response omits the refresh
+	 * token unless the policy allows refresh.
 	 * 
 	 * @param subjectToken     a subject token from {@link #createTaskRunSubjectToken}
 	 * @param verifiedClientId Client ID verified via client authentication, which must be the subject token's audience
 	 * @param scope            optional, a subset of the subject token's scopes
 	 * @throws org.sagebionetworks.repo.model.oauth.OAuthBadRequestException invalid_grant if the subject token is not a
 	 *                                                                       valid, unused subject token for the client
-	 *                                                                       and a run that can still start, or its
-	 *                                                                       run-as user no longer consents
+	 *                                                                       and a run that can still start, the client
+	 *                                                                       has no exchange policy, or its run-as user
+	 *                                                                       no longer consents to the policy's
+	 *                                                                       maxScopes; invalid_scope if the
+	 *                                                                       scopes exceed the subject token's or the
+	 *                                                                       policy's maxScopes
 	 */
 	OIDCTokenResponse generateTokenResponseWithTokenExchange(String subjectToken, String verifiedClientId, String scope);
 
 	/**
-	 * Mint the single-use subject token Synapse sends an executor to start a run. It names the run, lives for five
-	 * minutes, and cannot authenticate any request: it can only be exchanged by the executor's client with
+	 * Mint the single-use subject token Synapse sends an executor to start a run. It names the run, lives for the given
+	 * lifetime, and cannot authenticate any request: it can only be exchanged by the executor's client with
 	 * {@link #generateTokenResponseWithTokenExchange}.
 	 * 
 	 * @param runAsUserId      the user the run acts as
 	 * @param executorClientId the executor's OAuth client, the token's audience
 	 * @param taskId           the run's task
 	 * @param runId
-	 * @param scopes           the scopes the exchanged access token grants
+	 * @param scopes           the scopes the exchanged access token grants, the maxScopes of the client's exchange policy
+	 * @param lifetimeSeconds  how long the token lives, the subjectTokenLifetimeSeconds of the client's exchange policy
 	 * @param oauthEndpoint    the token's issuer
 	 */
 	String createTaskRunSubjectToken(Long runAsUserId, String executorClientId, Long taskId, Long runId, List<OAuthScope> scopes,
-			String oauthEndpoint);
+			long lifetimeSeconds, String oauthEndpoint);
 
 	/**
 	 * Given an OAuth access token with an audience and subject, 'decode' the
@@ -97,16 +109,19 @@ public interface OpenIDConnectManager {
 	ValidatedAccessToken validateAccessToken(String accessToken) throws UnauthorizedException;
 
 	/**
-	 * Record the user's consent for an executor's client to act for them, in a TaskRun, with the given scopes. The
-	 * consent lasts as long as an authorization of a client does, and revoking the client's access deletes it.
+	 * Record the user's consent for an executor's client to act for them, in a TaskRun, with the maxScopes of the
+	 * client's exchange policy. The consent lasts as long as an authorization of a client does, revoking the client's
+	 * access deletes it, and a change to the policy's maxScopes leaves it unmatched.
+	 *
+	 * @throws IllegalArgumentException if the client has no exchange policy that allows execution consent
 	 */
-	void grantExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes);
+	void grantExecutorConsent(Long userId, String clientId);
 
 	/**
-	 * @return true if the user's consent for the executor's client to act for them with the given scopes, in any
-	 *         order, has neither expired nor been revoked
+	 * @return true if the client's exchange policy allows execution consent, and the user's consent for the executor's
+	 *         client to act for them with the policy's maxScopes, in any order, has neither expired nor been revoked
 	 */
-	boolean hasExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes);
+	boolean hasExecutorConsent(Long userId, String clientId);
 
 	/**
 	 * Return true iff the specified user has already granted consent for the given client, socpe and claims

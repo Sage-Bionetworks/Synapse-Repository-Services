@@ -83,8 +83,10 @@ public interface OAuthClientManager {
 
 	/**
 	 * Create the exchange policy of the policy's OAuth client, when the policy has no etag, or replace it, when the policy
-	 * carries the stored policy's current etag. A null subjectTokenLifetimeSeconds is the default, 300. Only an
-	 * administrator or a member of the ACT team may call it, never with a run's access token.
+	 * carries the stored policy's current etag. A null subjectTokenLifetimeSeconds is the default, 300. A replacement
+	 * that turns off allowExecutionConsent or allowRefresh, or drops any of the maxScopes, also deletes every refresh
+	 * token of the client and the access tokens they issued. Only an administrator or a member of the ACT team may call
+	 * it, never with a run's access token.
 	 * 
 	 * @throws org.sagebionetworks.repo.web.NotFoundException if the OAuth client does not exist
 	 * @throws IllegalArgumentException                       if a field is missing or out of bounds

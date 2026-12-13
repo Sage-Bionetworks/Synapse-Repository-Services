@@ -3,6 +3,7 @@ package org.sagebionetworks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
@@ -248,6 +249,12 @@ public class ITCurationTaskRunTest {
 		OAuthClientIdAndSecret intakeSecret = dataManager.createOAuthClientSecret(intakeClient.getClient_id());
 		OAuthClient cirroClient = createVerifiedClient("cirro executor");
 		OAuthClientIdAndSecret cirroSecret = dataManager.createOAuthClientSecret(cirroClient.getClient_id());
+		// each client's policy holds its executor's scopes, and must exist before the executor is registered
+		OAuthClientTokenExchangePolicy intakePolicy = adminSynapse.putOAuthClientTokenExchangePolicy(intakeClient.getClient_id(),
+				exchangePolicy(600L, 3600L));
+		// the Cirro executor gets no refresh token, so its access token is the whole delegation
+		OAuthClientTokenExchangePolicy cirroPolicy = adminSynapse.putOAuthClientTokenExchangePolicy(cirroClient.getClient_id(),
+				exchangePolicy(900L, 1800L).setAllowRefresh(false).setMaxDelegationLifetimeSeconds(1800L));
 
 		String intakeId = "it-intake-" + UUID.randomUUID();
 		String cirroId = "it-cirro-" + UUID.randomUUID();
@@ -259,14 +266,12 @@ public class ITCurationTaskRunTest {
 				.setExecutorId(intakeId)
 				.setOauthClientId(intakeClient.getClient_id())
 				.setEndpointUrl("http://localhost:" + port + "/invoke")
-				.setScopes(EXECUTOR_SCOPES)
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch"));
 		TaskExecutorRegistration cirro = adminSynapse.createTaskExecutor(new TaskExecutorRegistration()
 				.setExecutorId(cirroId)
 				.setOauthClientId(cirroClient.getClient_id())
 				.setLaunch(new CirroLaunch().setLaunchUrl("http://localhost:" + port + "/launch").setPipelineId("qc-pipeline"))
-				.setScopes(EXECUTOR_SCOPES)
 				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName())));
 		assertEquals(adminSynapse.getMyProfile().getOwnerId(), intake.getCreatedBy());
 
@@ -355,6 +360,8 @@ public class ITCurationTaskRunTest {
 		assertEquals(Map.of("client_id", intakeClient.getClient_id()), subjectClaims.get("may_act"));
 		assertEquals(taskId.toString(), subjectClaims.get("synapse_task_id", String.class));
 		assertEquals(runId.toString(), subjectClaims.get("synapse_run_id", String.class));
+		assertEquals(intakePolicy.getSubjectTokenLifetimeSeconds(),
+				(subjectClaims.getExpiration().getTime() - subjectClaims.getIssuedAt().getTime()) / 1000L);
 
 		SynapseClient executor = newClient();
 		executor.setBearerAuthorizationToken(subjectToken);
@@ -373,6 +380,7 @@ public class ITCurationTaskRunTest {
 		assertEquals("Bearer", runTokens.getToken_type());
 		assertEquals("urn:ietf:params:oauth:token-type:access_token", runTokens.getIssued_token_type());
 		assertNotNull(runTokens.getRefresh_token());
+		assertEquals(intakePolicy.getAccessTokenLifetimeSeconds(), runTokens.getExpires_in());
 		String replayMessage = assertThrows(SynapseBadRequestException.class, () -> exchange(executor, intakeSecret, subjectToken)).getMessage();
 		assertEquals("invalid_grant. Invalid subject token.", replayMessage);
 
@@ -404,6 +412,7 @@ public class ITCurationTaskRunTest {
 		OIDCTokenResponse refreshedTokens = executor.getTokenResponse(OAuthGrantType.refresh_token, null, null,
 				runTokens.getRefresh_token(), null, null);
 		assertEquals(issuer, claimsOf(refreshedTokens.getAccess_token()).getIssuer());
+		assertEquals(intakePolicy.getAccessTokenLifetimeSeconds(), refreshedTokens.getExpires_in());
 		executor.removeAuthorizationHeader();
 		executor.setBearerAuthorizationToken(refreshedTokens.getAccess_token());
 		assertEquals(75L, executor.updateTaskRunStatus(taskId, runId, new TaskRunStatusRequest().setProgress(75L)).getProgress());
@@ -462,8 +471,13 @@ public class ITCurationTaskRunTest {
 				.setInputRunId(runId);
 		assertEquals(expectedQcProperties, qcTask.getTaskProperties());
 
+		assertEquals(cirroPolicy.getSubjectTokenLifetimeSeconds(),
+				(qcSubjectClaims.getExpiration().getTime() - qcSubjectClaims.getIssuedAt().getTime()) / 1000L);
+
 		SynapseClient cirroExecutor = newClient();
 		OIDCTokenResponse qcRunTokens = exchange(cirroExecutor, cirroSecret, launch.getString("subjectToken"));
+		assertEquals(cirroPolicy.getAccessTokenLifetimeSeconds(), qcRunTokens.getExpires_in());
+		assertNull(qcRunTokens.getRefresh_token());
 		cirroExecutor.removeAuthorizationHeader();
 		cirroExecutor.setBearerAuthorizationToken(qcRunTokens.getAccess_token());
 
@@ -541,7 +555,18 @@ public class ITCurationTaskRunTest {
 	@Test
 	public void testExchangePolicyCRUDWithACT() throws Exception {
 		String clientId = createVerifiedClient("exchange policy client").getClient_id();
+		TaskExecutorRegistration registration = new TaskExecutorRegistration()
+				.setExecutorId("it-policy-" + UUID.randomUUID())
+				.setOauthClientId(clientId)
+				.setEndpointUrl("http://localhost:" + executorServer.getAddress().getPort() + "/invoke")
+				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
+		executorsToDelete.add(registration.getExecutorId());
+
+		// a client with no policy cannot be registered
 		assertThrows(SynapseNotFoundException.class, () -> adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+		String unregisteredMessage = assertThrows(SynapseBadRequestException.class, () -> adminSynapse.createTaskExecutor(registration))
+				.getMessage();
+		assertEquals("The OAuth client " + clientId + " has no exchange policy that allows execution consent.", unregisteredMessage);
 
 		// call under test - create, with the default subject token lifetime
 		OAuthClientTokenExchangePolicy created = adminSynapse.putOAuthClientTokenExchangePolicy(clientId,
@@ -553,6 +578,8 @@ public class ITCurationTaskRunTest {
 
 		// call under test - get
 		assertEquals(created, adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+
+		adminSynapse.createTaskExecutor(registration);
 
 		// call under test - a create for a client with a policy is a conflict
 		assertThrows(SynapseConflictingUpdateException.class,
@@ -567,6 +594,16 @@ public class ITCurationTaskRunTest {
 		assertEquals(replacement.setClientId(clientId).setEtag(replaced.getEtag()).setModifiedOn(replaced.getModifiedOn())
 				.setModifiedBy(created.getModifiedBy()), replaced);
 		assertEquals(replaced, adminSynapse.getOAuthClientTokenExchangePolicy(clientId));
+
+		// a data manager cannot consent to the executor's runs once its policy disallows it
+		project = dataManager.createEntity(new Project().setName("ITCurationTaskRunTest" + UUID.randomUUID()));
+		Long dataManagerId = Long.valueOf(dataManager.getMyProfile().getOwnerId());
+		CurationTask task = new CurationTask()
+				.setProjectId(project.getId())
+				.setDataType("manual:qc")
+				.setTaskProperties(new ExternalExecutionTaskProperties().setExecutorId(registration.getExecutorId()).setRunAsPrincipalId(dataManagerId));
+		String consentMessage = assertThrows(SynapseBadRequestException.class, () -> dataManager.createCurationTask(task)).getMessage();
+		assertEquals("The OAuth client " + clientId + " has no exchange policy that allows execution consent.", consentMessage);
 
 		// call under test - a replacement with a stale etag is a conflict, and changes nothing
 		assertThrows(SynapseConflictingUpdateException.class,

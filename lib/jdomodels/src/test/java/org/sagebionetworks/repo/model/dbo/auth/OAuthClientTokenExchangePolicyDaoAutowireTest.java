@@ -28,6 +28,8 @@ import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.annotation.Transactional;
 
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(locations = { "classpath:jdomodels-test-context.xml" })
@@ -185,6 +187,26 @@ class OAuthClientTokenExchangePolicyDaoAutowireTest {
 		});
 
 		assertEquals(Optional.empty(), dao.get(clientOne));
+	}
+
+	@Transactional("txManager")
+	@Test
+	void testGetForShareWithPolicyAndNoPolicy() {
+		OAuthClientTokenExchangePolicy created = dao.put(userId, newPolicy(clientOne));
+
+		// call under test
+		assertEquals(Optional.of(created), dao.getForShare(clientOne));
+		assertEquals(Optional.empty(), dao.getForShare(clientTwo));
+	}
+
+	@Test
+	void testGetForShareWithoutTransaction() {
+		dao.put(userId, newPolicy(clientOne));
+
+		assertThrows(IllegalTransactionStateException.class, () -> {
+			// call under test
+			dao.getForShare(clientOne);
+		});
 	}
 
 	@Test

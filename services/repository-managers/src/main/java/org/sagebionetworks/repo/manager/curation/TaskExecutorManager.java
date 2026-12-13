@@ -1,9 +1,7 @@
 package org.sagebionetworks.repo.manager.curation;
 
 import java.net.URI;
-import java.util.EnumSet;
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.sagebionetworks.StackConfiguration;
@@ -17,8 +15,8 @@ import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
-import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.util.ValidateArgument;
@@ -26,28 +24,28 @@ import org.springframework.stereotype.Service;
 
 /**
  * The registry of the executors that run curation tasks. Only the Access and Compliance Team or an administrator may
- * change it; any authenticated user may read it.
+ * change it, and only for an OAuth client whose exchange policy allows execution consent; any authenticated user may
+ * read it.
  */
 @Service
 public class TaskExecutorManager {
-
-	// A run needs no more, and 'authorize' would let its access token issue tokens bound to no run
-	private static final Set<OAuthScope> ALLOWED_SCOPES = EnumSet.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
 
 	private static final Pattern EXECUTOR_HOST = Pattern.compile(
 			"[a-z0-9-]+\\.(execute-api\\.[a-z0-9-]+\\.amazonaws\\.com|lambda-url\\.[a-z0-9-]+\\.on\\.aws)",
 			Pattern.CASE_INSENSITIVE);
 
 	private final TaskExecutorDao taskExecutorDao;
+	private final OAuthClientTokenExchangePolicyDao exchangePolicyDao;
 	private final OAuthClientDao oauthClientDao;
 	private final OAuthRefreshTokenDao oauthRefreshTokenDao;
 	private final AuthorizationManager authorizationManager;
 	private final StackConfiguration stackConfiguration;
 
-	public TaskExecutorManager(TaskExecutorDao taskExecutorDao, OAuthClientDao oauthClientDao,
-			OAuthRefreshTokenDao oauthRefreshTokenDao, AuthorizationManager authorizationManager,
+	public TaskExecutorManager(TaskExecutorDao taskExecutorDao, OAuthClientTokenExchangePolicyDao exchangePolicyDao,
+			OAuthClientDao oauthClientDao, OAuthRefreshTokenDao oauthRefreshTokenDao, AuthorizationManager authorizationManager,
 			StackConfiguration stackConfiguration) {
 		this.taskExecutorDao = taskExecutorDao;
+		this.exchangePolicyDao = exchangePolicyDao;
 		this.oauthClientDao = oauthClientDao;
 		this.oauthRefreshTokenDao = oauthRefreshTokenDao;
 		this.authorizationManager = authorizationManager;
@@ -123,14 +121,14 @@ public class TaskExecutorManager {
 		ValidateArgument.required(registration.getOauthClientId(), "oauthClientId");
 		ValidateArgument.requirement(isClientVerified(oauthClientDao, registration.getOauthClientId()),
 				"The oauthClientId must name an existing, verified OAuth client.");
+		ValidateArgument.requirement(
+				exchangePolicyDao.get(registration.getOauthClientId()).map(p -> Boolean.TRUE.equals(p.getAllowExecutionConsent())).orElse(false),
+				"The OAuth client " + registration.getOauthClientId() + " has no exchange policy that allows execution consent.");
 		ValidateArgument.requirement((registration.getEndpointUrl() == null) != (registration.getLaunch() == null),
 				"Exactly one of endpointUrl and launch must be set.");
 		String invocationUrl = getInvocationUrl(registration);
 		ValidateArgument.required(invocationUrl, "launch.launchUrl");
 		validateEndpoint(invocationUrl);
-		ValidateArgument.requiredNotEmpty(registration.getScopes(), "scopes");
-		ValidateArgument.requirement(ALLOWED_SCOPES.containsAll(registration.getScopes()),
-				"An executor's scopes may only be view, download and modify.");
 		ValidateArgument.requiredNotEmpty(registration.getSupportedTaskProperties(), "supportedTaskProperties");
 	}
 

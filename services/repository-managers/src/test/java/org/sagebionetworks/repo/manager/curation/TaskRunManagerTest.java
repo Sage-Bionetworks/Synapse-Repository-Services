@@ -85,6 +85,7 @@ import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation;
 import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
 import org.sagebionetworks.repo.model.dbo.curation.CurationTaskDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
@@ -92,6 +93,7 @@ import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.entity.EntityLookupRequest;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.schema.JsonSchema;
 import org.sagebionetworks.repo.model.schema.ValidationResults;
@@ -113,6 +115,8 @@ public class TaskRunManagerTest {
 	private TaskRunDao mockTaskRunDao;
 	@Mock
 	private TaskExecutorDao mockTaskExecutorDao;
+	@Mock
+	private OAuthClientTokenExchangePolicyDao mockExchangePolicyDao;
 	@Mock
 	private OAuthClientDao mockOAuthClientDao;
 	@Mock
@@ -150,6 +154,8 @@ public class TaskRunManagerTest {
 	private static final Long CONTRIBUTOR_ID = 201L;
 	private static final Long ASSIGNEE_TEAM_ID = 301L;
 	private static final String SUBJECT_TOKEN = "the-subject-token";
+	private static final long SUBJECT_TOKEN_LIFETIME_SECONDS = 900L;
+	private static final List<OAuthScope> EXECUTOR_SCOPES = List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify);
 	private static final String SIDECAR_JSON = "{\"batchId\":\"batch-1\",\"files\":[\"a.fastq\",\"b.fastq\"]}";
 
 	private final Date createdOn = new Date(1_700_000_000_000L);
@@ -167,7 +173,7 @@ public class TaskRunManagerTest {
 		when(mockStackConfiguration.getStackIssuer()).thenReturn("https://repo-prod.dev.sagebase.org/auth/v1");
 		when(mockStackConfiguration.getStackInstance()).thenReturn("123");
 		manager = new TaskRunManager(mockCurationTaskDao, mockCurationTaskManager, mockAuthorizationManager, mockTaskRunDao, mockTaskExecutorDao,
-				mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenManager, mockFileHandleManager,
+				mockExchangePolicyDao, mockOAuthClientDao, mockUserStatusDao, mockOpenIDConnectManager, mockRefreshTokenManager, mockFileHandleManager,
 				mockEntityManager, mockJsonSchemaManager, mockJsonSchemaValidationManager, mockHttpClient,
 				mockTransactionTemplate, mockClock, mockStackConfiguration);
 
@@ -197,13 +203,11 @@ public class TaskRunManagerTest {
 				.setExecutorId("intake")
 				.setOauthClientId("555")
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/prod/invoke")
-				.setScopes(List.of(OAuthScope.view, OAuthScope.modify))
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()));
 		cirro = new TaskExecutorRegistration()
 				.setExecutorId("cirro")
 				.setOauthClientId("666")
 				.setLaunch(new CirroLaunch().setLaunchUrl("https://xyz789.lambda-url.us-east-1.on.aws/launch"))
-				.setScopes(List.of(OAuthScope.view, OAuthScope.download))
 				.setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
 		sidecarSchema = new JsonSchema().set$id("org.sage-sidecar-1.0.0");
 		// The largest sidecar accepted
@@ -478,6 +482,20 @@ public class TaskRunManagerTest {
 	}
 
 	/**
+	 * A policy that allows execution consent, with every scope a run may have.
+	 */
+	private static OAuthClientTokenExchangePolicy policy(String clientId) {
+		return new OAuthClientTokenExchangePolicy()
+				.setClientId(clientId)
+				.setMaxScopes(EXECUTOR_SCOPES)
+				.setSubjectTokenLifetimeSeconds(SUBJECT_TOKEN_LIFETIME_SECONDS)
+				.setAccessTokenLifetimeSeconds(3600L)
+				.setAllowRefresh(true)
+				.setMaxDelegationLifetimeSeconds(1_209_600L)
+				.setAllowExecutionConsent(true);
+	}
+
+	/**
 	 * Stubs a due PENDING run of the given executor whose claim succeeds as the given attempt, and whose executor
 	 * passes every check before an invocation.
 	 */
@@ -488,11 +506,13 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(run));
 		when(mockTaskRunDao.claimAttempt(RUN_ID, now, new Date(now.getTime() + 10_000L))).thenReturn(Optional.of(attempt));
 		when(mockTaskExecutorDao.get(executor.getExecutorId())).thenReturn(Optional.of(executor));
+		when(mockExchangePolicyDao.get(executor.getOauthClientId())).thenReturn(Optional.of(policy(executor.getOauthClientId())));
 		when(mockOAuthClientDao.isOauthClientVerified(executor.getOauthClientId())).thenReturn(true);
 		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(false);
-		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, executor.getOauthClientId(), executor.getScopes())).thenReturn(true);
+		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, executor.getOauthClientId())).thenReturn(true);
+		// The subject token lives as long as the executor's exchange policy says
 		when(mockOpenIDConnectManager.createTaskRunSubjectToken(RUN_AS_ID, executor.getOauthClientId(), TASK_ID, RUN_ID,
-				executor.getScopes(), "https://repo-prod.dev.sagebase.org/auth/v1")).thenReturn(SUBJECT_TOKEN);
+				EXECUTOR_SCOPES, SUBJECT_TOKEN_LIFETIME_SECONDS, "https://repo-prod.dev.sagebase.org/auth/v1")).thenReturn(SUBJECT_TOKEN);
 	}
 
 	private void stubResponse(int status) throws Exception {
@@ -740,9 +760,44 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
+	public void testInvokeDueRunsWithNoExchangePolicy() {
+		stubClaim(1L);
+		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockExchangePolicyDao.get("555")).thenReturn(Optional.empty());
+		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
+		stubPendingRunForUpdate();
+
+		// call under test
+		manager.invokeDueRuns();
+
+		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage("The executor's OAuth client has no exchange policy."));
+		verifyNoInteractions(mockUserStatusDao, mockOpenIDConnectManager, mockHttpClient);
+	}
+
+	@Test
+	public void testGetPolicyProblemWithNoPolicy() {
+		// call under test
+		assertEquals(Optional.of("The executor's OAuth client has no exchange policy."), TaskRunManager.getPolicyProblem(null));
+	}
+
+	@Test
+	public void testGetPolicyProblemWithExecutionConsentDisallowed() {
+		// call under test
+		assertEquals(Optional.of("The executor's exchange policy does not allow execution consent."),
+				TaskRunManager.getPolicyProblem(policy("555").setAllowExecutionConsent(false)));
+	}
+
+	@Test
+	public void testGetPolicyProblemWithExecutionConsentAllowed() {
+		// call under test
+		assertEquals(Optional.empty(), TaskRunManager.getPolicyProblem(policy("555")));
+	}
+
+	@Test
 	public void testInvokeDueRunsWithRunAsUserLocked() {
 		stubClaim(1L);
 		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockExchangePolicyDao.get("555")).thenReturn(Optional.of(policy("555")));
 		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
 		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(true);
 		stubPendingRunForUpdate();
@@ -758,9 +813,10 @@ public class TaskRunManagerTest {
 	public void testInvokeDueRunsWithConsentRevoked() {
 		stubClaim(1L);
 		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockExchangePolicyDao.get("555")).thenReturn(Optional.of(policy("555")));
 		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
 		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(false);
-		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, "555", intake.getScopes())).thenReturn(false);
+		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, "555")).thenReturn(false);
 		stubPendingRunForUpdate();
 
 		// call under test
@@ -768,7 +824,7 @@ public class TaskRunManagerTest {
 
 		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION).setMessage(
 				"The run-as user has not consented to the executor's scopes. Saving the task again as the run-as user records the consent."));
-		verify(mockOpenIDConnectManager, never()).createTaskRunSubjectToken(any(), any(), any(), any(), any(), any());
+		verify(mockOpenIDConnectManager, never()).createTaskRunSubjectToken(any(), any(), any(), any(), any(), anyLong(), any());
 		verifyNoInteractions(mockHttpClient);
 	}
 
@@ -782,11 +838,12 @@ public class TaskRunManagerTest {
 		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
 		when(mockTaskRunDao.claimAttempt(RUN_ID, now, new Date(now.getTime() + 10_000L))).thenReturn(Optional.of(1L));
 		when(mockTaskExecutorDao.get("intake")).thenReturn(Optional.of(intake));
+		when(mockExchangePolicyDao.get("555")).thenReturn(Optional.of(policy("555")));
 		when(mockOAuthClientDao.isOauthClientVerified("555")).thenReturn(true);
 		when(mockUserStatusDao.isDisabled(RUN_AS_ID)).thenReturn(false);
-		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, "555", intake.getScopes())).thenReturn(true);
-		when(mockOpenIDConnectManager.createTaskRunSubjectToken(RUN_AS_ID, "555", TASK_ID, RUN_ID, intake.getScopes(),
-				"https://repo-prod.dev.sagebase.org/auth/v1")).thenReturn(SUBJECT_TOKEN);
+		when(mockOpenIDConnectManager.hasExecutorConsent(RUN_AS_ID, "555")).thenReturn(true);
+		when(mockOpenIDConnectManager.createTaskRunSubjectToken(RUN_AS_ID, "555", TASK_ID, RUN_ID, EXECUTOR_SCOPES,
+				SUBJECT_TOKEN_LIFETIME_SECONDS, "https://repo-prod.dev.sagebase.org/auth/v1")).thenReturn(SUBJECT_TOKEN);
 		stubResponse(202);
 		stubPendingRunForUpdate();
 

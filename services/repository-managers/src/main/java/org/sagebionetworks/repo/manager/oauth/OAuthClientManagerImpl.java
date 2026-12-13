@@ -419,7 +419,25 @@ public class OAuthClientManagerImpl implements OAuthClientManager {
 		ValidateArgument.requirement(policy.getMaxDelegationLifetimeSeconds() >= policy.getAccessTokenLifetimeSeconds(),
 				"maxDelegationLifetimeSeconds must be at least accessTokenLifetimeSeconds.");
 		ValidateArgument.required(policy.getAllowExecutionConsent(), "allowExecutionConsent");
-		return exchangePolicyDao.put(userInfo.getId(), policy);
+		OAuthClientTokenExchangePolicy replaced = policy.getEtag() == null ? null : exchangePolicyDao.get(policy.getClientId()).orElse(null);
+		OAuthClientTokenExchangePolicy stored = exchangePolicyDao.put(userInfo.getId(), policy);
+		// A put succeeds only with the etag of the policy read above, so that is the policy it replaced. Revoking after
+		// the put's row lock also catches the refresh token of an exchange that held the policy's shared lock, as a
+		// delete does.
+		if (replaced != null && withdrawsPower(replaced, stored)) {
+			oauthRefreshTokenDao.deleteAllTokensForClient(policy.getClientId());
+		}
+		return stored;
+	}
+
+	/**
+	 * @return true if the replacement takes away execution consent, refresh or any of the replaced policy's maxScopes,
+	 *         which the tokens issued under the replaced policy would otherwise keep
+	 */
+	static boolean withdrawsPower(OAuthClientTokenExchangePolicy replaced, OAuthClientTokenExchangePolicy replacement) {
+		return (replaced.getAllowExecutionConsent() && !replacement.getAllowExecutionConsent())
+				|| (replaced.getAllowRefresh() && !replacement.getAllowRefresh())
+				|| !replacement.getMaxScopes().containsAll(replaced.getMaxScopes());
 	}
 
 	@WriteTransaction

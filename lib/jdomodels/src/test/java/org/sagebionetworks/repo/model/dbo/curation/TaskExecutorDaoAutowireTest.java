@@ -26,7 +26,6 @@ import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskPr
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
 import org.sagebionetworks.repo.model.curation.execution.UploadTaskProperties;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
-import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
@@ -100,7 +99,6 @@ class TaskExecutorDaoAutowireTest {
 				.setExecutorId("executor-" + UUID.randomUUID())
 				.setOauthClientId(clientId)
 				.setEndpointUrl("https://abc123.execute-api.us-east-1.amazonaws.com/invoke")
-				.setScopes(List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify))
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()))
 				.setDescription("Registers a contributor's batch");
 	}
@@ -166,7 +164,7 @@ class TaskExecutorDaoAutowireTest {
 		TaskExecutorRegistration third = dao.create(userId, newRegistration(clientTwo).setExecutorId(prefix + "-c")
 				.setDescription("Runs a pipeline on Cirro"));
 		TaskExecutorRegistration first = dao.create(userId, newRegistration(createClient()).setExecutorId(prefix + "-a")
-				.setScopes(List.of(OAuthScope.view)));
+				.setDescription("Validates a batch's sidecar"));
 		long offset = dao.list(1000, 0).indexOf(first);
 
 		// call under test
@@ -220,7 +218,6 @@ class TaskExecutorDaoAutowireTest {
 				.setExecutorId(created.getExecutorId())
 				.setOauthClientId(clientTwo)
 				.setLaunch(launch)
-				.setScopes(List.of(OAuthScope.view))
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), ExternalExecutionTaskProperties.class.getName()))
 				.setDescription("Runs a pipeline on Cirro")
 				.setCreatedBy("123")
@@ -234,7 +231,6 @@ class TaskExecutorDaoAutowireTest {
 				.setExecutorId(created.getExecutorId())
 				.setOauthClientId(clientOne)
 				.setLaunch(launch)
-				.setScopes(List.of(OAuthScope.view))
 				.setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName(), ExternalExecutionTaskProperties.class.getName()))
 				.setDescription("Runs a pipeline on Cirro")
 				.setCreatedBy(userId.toString())

@@ -259,9 +259,14 @@ public class OpenIDConnectController {
 	 * Create or replace the
 	 * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
 	 * of an OAuth client: what the client may receive when it exchanges a curation task run's subject token at
-	 * <a href="${POST.oauth2.token}">POST /oauth2/token</a>. A policy with no etag creates the client's policy. A
+	 * <a href="${POST.oauth2.token}">POST /oauth2/token</a>. A client with no policy takes part in no run: Synapse
+	 * does not invoke its runs and refuses its token exchanges and refreshes. The policy's maxScopes are the scopes of
+	 * the client's run tokens, so a change to them needs each run-as user to save their tasks again before the
+	 * executor is invoked for them. A policy with no etag creates the client's policy. A
 	 * replacement must carry the etag of the client's current policy; a stale etag, or a create for a client that
-	 * already has a policy, gets a 409 Conflict status.
+	 * already has a policy, gets a 409 Conflict status. A replacement that turns off allowExecutionConsent or
+	 * allowRefresh, or drops any of the maxScopes, also deletes every refresh token of the client and the access tokens
+	 * they issued, as a delete does.
 	 * <br>
 	 * Note: Only an administrator or a member of the Access and Compliance Team may invoke this service.
 	 *
@@ -309,8 +314,8 @@ public class OpenIDConnectController {
 	/**
 	 * Delete the
 	 * <a href="${org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy}">OAuthClientTokenExchangePolicy</a>
-	 * of an OAuth client, with every refresh token of the client and the access tokens they issued. A client with no
-	 * policy also gets a 204 No Content status, and keeps its tokens.
+	 * of an OAuth client, with every refresh token of the client and the access tokens they issued, after which the
+	 * client takes part in no run. A client with no policy also gets a 204 No Content status, and keeps its tokens.
 	 * <br>
 	 * Note: Only an administrator or a member of the Access and Compliance Team may invoke this service.
 	 *

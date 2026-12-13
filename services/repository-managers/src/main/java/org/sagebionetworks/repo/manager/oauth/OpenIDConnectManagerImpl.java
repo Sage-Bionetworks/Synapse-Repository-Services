@@ -36,11 +36,13 @@ import org.sagebionetworks.repo.model.auth.OAuthDao;
 import org.sagebionetworks.repo.model.auth.TokenType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.oauth.OAuthAuthorizationResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
 import org.sagebionetworks.repo.model.oauth.OAuthResponseType;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -128,6 +130,8 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 	private TaskExecutorDao taskExecutorDao;
 
+	private OAuthClientTokenExchangePolicyDao exchangePolicyDao;
+
 	private StackConfiguration stackConfiguration;
 	
 	@Autowired
@@ -135,7 +139,7 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 			PersonalAccessTokenManager personalAccessTokenManager, AuthenticationDAO authDao, OAuthDao oauthDao,
 			OIDCTokenManager oidcTokenManager, NotificationManager notificationManager, UserManager userManager, Clock clock,
 			Map<OIDCClaimName, OIDCClaimProvider> claimProviders, TaskRunDao taskRunDao, UserStatusDao userStatusDao,
-			TaskExecutorDao taskExecutorDao, StackConfiguration stackConfiguration) {
+			TaskExecutorDao taskExecutorDao, OAuthClientTokenExchangePolicyDao exchangePolicyDao, StackConfiguration stackConfiguration) {
 		this.oauthClientDao = oauthClientDao;
 		this.oauthRefreshTokenManager = oauthRefreshTokenManager;
 		this.personalAccessTokenManager = personalAccessTokenManager;
@@ -149,6 +153,7 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		this.taskRunDao = taskRunDao;
 		this.userStatusDao = userStatusDao;
 		this.taskExecutorDao = taskExecutorDao;
+		this.exchangePolicyDao = exchangePolicyDao;
 		this.stackConfiguration = stackConfiguration;
 	}
 	
@@ -280,14 +285,26 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 	@Override
 	@WriteTransaction
-	public void grantExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes) {
-		oauthDao.saveAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(scopes), clock.now());
+	public void grantExecutorConsent(Long userId, String clientId) {
+		OAuthClientTokenExchangePolicy policy = exchangePolicyDao.get(clientId).filter(p -> Boolean.TRUE.equals(p.getAllowExecutionConsent()))
+				.orElseThrow(() -> new IllegalArgumentException("The OAuth client " + clientId + " has no exchange policy that allows execution consent."));
+		oauthDao.saveAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(policy.getMaxScopes()), clock.now());
 	}
 
 	@Override
-	public boolean hasExecutorConsent(Long userId, String clientId, List<OAuthScope> scopes) {
+	public boolean hasExecutorConsent(Long userId, String clientId) {
+		return exchangePolicyDao.get(clientId).map(policy -> hasExecutorConsent(userId, clientId, policy)).orElse(false);
+	}
+
+	/*
+	 * A consent is to the policy's maxScopes, so a change to them leaves every consent unmatched
+	 */
+	private boolean hasExecutorConsent(Long userId, String clientId, OAuthClientTokenExchangePolicy policy) {
+		if (!Boolean.TRUE.equals(policy.getAllowExecutionConsent())) {
+			return false;
+		}
 		Date notBefore = new Date(clock.currentTimeMillis() - AUTHORIZATION_TIME_OUT_MILLIS);
-		return oauthDao.lookupAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(scopes), notBefore);
+		return oauthDao.lookupAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(policy.getMaxScopes()), notBefore);
 	}
 
 	static String getExecutorScopeHash(List<OAuthScope> scopes) {
@@ -581,6 +598,10 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 		// In the JWT, we will need to supply both the current time and the date/time of the initial authorization
 		long now = clock.currentTimeMillis();
+		// Rotation keeps the refresh token's authorizedOn, the time of the token exchange that started the run's delegation
+		long accessTokenLifetimeSeconds = boundRun.isPresent()
+				? authorizeRunRefresh(exchangePolicyDao.get(verifiedClientId).orElse(null), refreshTokenMetadata.getAuthorizedOn(), scopes, now)
+				: AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS;
 		Date authTime = authDao.getAuthenticatedOn(Long.parseLong(refreshTokenMetadata.getPrincipalId()));
 
 		// The following implements 'pairwise' subject_type, https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationResponse
@@ -610,12 +631,52 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 		String accessTokenId = UUID.randomUUID().toString();
 		String accessToken = oidcTokenManager.createOIDCaccessToken(Long.valueOf(refreshTokenMetadata.getPrincipalId()), issuer, ppid,
-				oauthClientId, now, AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS,  authTime, refreshTokenMetadata.getTokenId(), accessTokenId,
+				oauthClientId, now, accessTokenLifetimeSeconds,  authTime, refreshTokenMetadata.getTokenId(), accessTokenId,
 				refreshTokenMetadata.getIdentityProviderName(), scopes, userInfoClaims, additionalClaims);
 		result.setAccess_token(accessToken);
 		result.setToken_type(TOKEN_TYPE_BEARER);
-		result.setExpires_in(AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS);
+		result.setExpires_in(accessTokenLifetimeSeconds);
 		return result;
+	}
+
+	/**
+	 * Authorizes the refresh of a run's access token under its client's exchange policy.
+	 * 
+	 * @param policy      the client's exchange policy, or null if it has none
+	 * @param delegatedOn when the token exchange started the run's delegation
+	 * @param scopes      the scopes of the refreshed access token
+	 * @param now         the time of the refresh, in milliseconds
+	 * @return the lifetime of the refreshed access token, in seconds
+	 * @throws OAuthBadRequestException invalid_grant if the policy is missing, disallows refresh or execution consent, or
+	 *                                  the delegation has outlived its maxDelegationLifetimeSeconds; invalid_scope if
+	 *                                  the scopes exceed its maxScopes
+	 */
+	static long authorizeRunRefresh(OAuthClientTokenExchangePolicy policy, Date delegatedOn, List<OAuthScope> scopes, long now) {
+		if (policy == null || !Boolean.TRUE.equals(policy.getAllowRefresh())) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant, "The client's exchange policy does not allow refresh.");
+		}
+		if (!Boolean.TRUE.equals(policy.getAllowExecutionConsent())) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant, "The client's exchange policy does not allow execution consent.");
+		}
+		long lifetimeSeconds = getRunAccessTokenLifetimeSeconds(policy, delegatedOn, now);
+		if (lifetimeSeconds <= 0) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant,
+					"The delegation has outlived the client's exchange policy's maxDelegationLifetimeSeconds.");
+		}
+		if (!policy.getMaxScopes().containsAll(scopes)) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_scope);
+		}
+		return lifetimeSeconds;
+	}
+
+	/**
+	 * @return how long an access token of a run issued at now may live: the policy's accessTokenLifetimeSeconds or the
+	 *         rest of a delegation that started at delegatedOn and lasts the policy's maxDelegationLifetimeSeconds,
+	 *         whichever is shorter; not positive once the delegation is over
+	 */
+	static long getRunAccessTokenLifetimeSeconds(OAuthClientTokenExchangePolicy policy, Date delegatedOn, long now) {
+		long remainingSeconds = policy.getMaxDelegationLifetimeSeconds() - (now - delegatedOn.getTime()) / 1000L;
+		return Math.min(policy.getAccessTokenLifetimeSeconds(), remainingSeconds);
 	}
 
 	/**
@@ -950,17 +1011,18 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 		Long runId = getLongClaim(subjectTokenClaims, ClaimsJsonUtil.SYNAPSE_RUN_ID);
 		Long taskId = getLongClaim(subjectTokenClaims, ClaimsJsonUtil.SYNAPSE_TASK_ID);
-		// A delete of the registration revokes the client's refresh tokens, so it must not miss the one issued here: the
-		// shared lock makes it wait, and is taken before the run's lock, in the order the delete takes them
+		// A delete of the registration or of the policy revokes the client's refresh tokens, so it must not miss the one
+		// issued here: the shared locks make it wait, and are taken before the run's lock, in the order the deletes take them
 		String executorId = taskExecutorDao.getExecutorIdForShare(verifiedClientId).orElseThrow(OpenIDConnectManagerImpl::invalidSubjectToken);
+		OAuthClientTokenExchangePolicy policy = exchangePolicyDao.getForShare(verifiedClientId).orElseThrow(OpenIDConnectManagerImpl::invalidSubjectToken);
 		TaskRun run = taskRunDao.getForUpdate(runId)
 				.filter(r -> (r.getState() == TaskRunState.PENDING || r.getState() == TaskRunState.RUNNING) && userId.toString().equals(r.getRunAs())
 						&& r.getTaskId().equals(taskId) && executorId.equals(r.getExecutorId()))
 				.orElseThrow(OpenIDConnectManagerImpl::invalidSubjectToken);
 
 		List<OAuthScope> grantedScopes = ClaimsJsonUtil.getScopeFromClaims(subjectTokenClaims);
-		// The run-as user may have revoked the client since the subject token was minted
-		if (!hasExecutorConsent(userId, verifiedClientId, grantedScopes)) {
+		// The run-as user may have revoked the client, or the policy changed, since the subject token was minted
+		if (!hasExecutorConsent(userId, verifiedClientId, policy)) {
 			throw invalidSubjectToken();
 		}
 		List<OAuthScope> scopes = parseScopeString(scope);
@@ -969,7 +1031,13 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		} else if (!grantedScopes.containsAll(scopes)) {
 			throw new OAuthBadRequestException(OAuthErrorCode.invalid_scope);
 		}
+		// The policy's maxScopes may have shrunk since the subject token was minted
+		if (!policy.getMaxScopes().containsAll(scopes)) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_scope);
+		}
 
+		// The refresh token is created even when the policy disallows refresh, since the run's binding and revocation
+		// hang off it
 		OAuthRefreshTokenAndMetadata refreshToken = oauthRefreshTokenManager.createRefreshToken(userManager.getUserInfo(userId), verifiedClientId,
 				scopes, normalizeClaims(null), null);
 		String refreshTokenId = refreshToken.getMetadata().getTokenId();
@@ -981,15 +1049,18 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 			taskRunDao.update(run.setState(TaskRunState.RUNNING));
 		}
 
-		String accessToken = oidcTokenManager.createOIDCaccessToken(userId, stackConfiguration.getStackIssuer(), ppid, verifiedClientId, clock.currentTimeMillis(),
-				AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS, authDao.getAuthenticatedOn(userId), refreshTokenId, UUID.randomUUID().toString(),
+		// The exchange starts the run's delegation
+		long now = clock.currentTimeMillis();
+		long accessTokenLifetimeSeconds = getRunAccessTokenLifetimeSeconds(policy, new Date(now), now);
+		String accessToken = oidcTokenManager.createOIDCaccessToken(userId, stackConfiguration.getStackIssuer(), ppid, verifiedClientId, now,
+				accessTokenLifetimeSeconds, authDao.getAuthenticatedOn(userId), refreshTokenId, UUID.randomUUID().toString(),
 				null, scopes, Collections.emptyMap(), runAccessTokenClaims(verifiedClientId, run));
 
 		return new OIDCTokenResponse()
 				.setAccess_token(accessToken)
-				.setRefresh_token(refreshToken.getRefreshToken())
+				.setRefresh_token(Boolean.TRUE.equals(policy.getAllowRefresh()) ? refreshToken.getRefreshToken() : null)
 				.setToken_type(TOKEN_TYPE_BEARER)
-				.setExpires_in(AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS)
+				.setExpires_in(accessTokenLifetimeSeconds)
 				.setIssued_token_type(AuthorizationConstants.OAUTH2_ACCESS_TOKEN_TOKEN_TYPE);
 	}
 
@@ -1011,7 +1082,7 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 	@Override
 	public String createTaskRunSubjectToken(Long runAsUserId, String executorClientId, Long taskId, Long runId, List<OAuthScope> scopes,
-			String oauthEndpoint) {
+			long lifetimeSeconds, String oauthEndpoint) {
 		ValidateArgument.required(runAsUserId, "runAsUserId");
 		ValidateArgument.required(executorClientId, "executorClientId");
 		ValidateArgument.required(taskId, "taskId");
@@ -1019,7 +1090,7 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		ValidateArgument.required(scopes, "scopes");
 		ValidateArgument.required(oauthEndpoint, "oauthEndpoint");
 		return oidcTokenManager.createTaskRunSubjectToken(runAsUserId, oauthEndpoint, ppid(runAsUserId.toString(), executorClientId), executorClientId,
-				taskId, runId, scopes);
+				taskId, runId, scopes, lifetimeSeconds);
 	}
 
 }

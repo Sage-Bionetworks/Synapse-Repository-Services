@@ -10,6 +10,12 @@ public interface OAuthClientTokenExchangePolicyDao {
 	Optional<OAuthClientTokenExchangePolicy> get(String clientId);
 
 	/**
+	 * @return the OAuth client's policy, holding a shared lock on it until the transaction ends, so that a replacement or
+	 *         delete of the policy waits for the transaction to end
+	 */
+	Optional<OAuthClientTokenExchangePolicy> getForShare(String clientId);
+
+	/**
 	 * Creates the OAuth client's policy when the given policy has no etag, or replaces every field of the existing
 	 * policy when the given etag is its current one; either way the stored policy gets a new etag.
 	 * 

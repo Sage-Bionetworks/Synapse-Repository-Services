@@ -70,7 +70,6 @@ import org.sagebionetworks.repo.model.dbo.curation.CurationTaskPropertiesType;
 import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
 import org.sagebionetworks.repo.model.grid.AuthorizationMode;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
-import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.schema.adapter.JSONObjectAdapter;
 import org.sagebionetworks.schema.adapter.JSONObjectAdapterException;
@@ -1088,13 +1087,11 @@ public class CurationTaskManagerImplUnitTest {
 
     private TaskExecutorRegistration intakeExecutor() {
         return new TaskExecutorRegistration().setExecutorId("intake").setOauthClientId("555")
-                .setScopes(List.of(OAuthScope.view, OAuthScope.modify))
                 .setSupportedTaskProperties(List.of(UploadTaskProperties.class.getName()));
     }
 
     private TaskExecutorRegistration cirroExecutor() {
         return new TaskExecutorRegistration().setExecutorId("cirro").setOauthClientId("666")
-                .setScopes(List.of(OAuthScope.view, OAuthScope.download))
                 .setSupportedTaskProperties(List.of(ExternalExecutionTaskProperties.class.getName()));
     }
 
@@ -1131,7 +1128,7 @@ public class CurationTaskManagerImplUnitTest {
     }
 
     private void verifyConsentSaved(TaskExecutorRegistration executor) {
-        verify(mockOpenIDConnectManager).grantExecutorConsent(userId, executor.getOauthClientId(), executor.getScopes());
+        verify(mockOpenIDConnectManager).grantExecutorConsent(userId, executor.getOauthClientId());
     }
 
     @Test
