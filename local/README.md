@@ -7,37 +7,49 @@ It is for trying a branch end to end before it reaches a real stack: from the RE
 
 ## What you need
 
-- Docker, with at least 6 GB of memory for it.
-- About 6 GB of free disk for the images, the build and its Maven cache.
+- Linux or macOS. On Windows, run it inside WSL2, from a checkout in WSL2's own file system.
+- Docker with Compose v2 (`docker compose`), and at least 8 GB of memory for Docker, since a rebuild runs beside the running stack. Docker Desktop sets it under Settings, Resources.
+- About 10 GB of free disk for the images, the build and its Maven cache.
 - Ports 8080 and 4566 free on 127.0.0.1.
+- Internet access to Docker Hub, Maven Central and GitHub.
 
 No Java, Maven or AWS credentials are needed on the host.
 If `~/.m2/repository` exists, the build reads it, read-only, so it downloads only what that cache lacks.
+
+## First run
+
+```bash
+./local/synapse up        # about 15 minutes the first time
+./local/synapse verify
+TOKEN=$(python3 -c 'import json; print(json.load(open("local/.state/user.json"))["accessToken"])')
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1/userProfile
+```
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test users. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
+| `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test user. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
 | `./local/synapse restart` | Rebuilds the checkout and restarts the backend. The stack's data is kept |
 | `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, every queue with its dead-letter queue, and no call to real AWS or a Sage service |
 | `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off |
-| `./local/synapse seed` | Seeds the test users again, with fresh access tokens |
+| `./local/synapse seed` | Seeds the test user again, with a fresh access token |
 | `./local/synapse status` | What is running, and the addresses |
 | `./local/synapse logs` | Follows the backend's log |
 | `./local/synapse down` | Stops the stack and deletes its data. The build and the Maven cache in `local/.m2` are kept |
 
 To run another branch, check it out and run `./local/synapse restart`, or `down` then `up` for an empty stack.
+A branch that changes a table's columns needs `down` and `up`, since the stack creates a missing table but never alters one.
 
 ## What runs where
 
 | Piece | Where |
 |---|---|
 | REST API | `http://localhost:8080/services-repository-develop-SNAPSHOT/{repo,auth,file}/v1` |
-| Admin | HTTP basic `admin:<secret>` on `GET /repo/v1/admin/user/1/token`, which returns an access token. The secret is in `local/.state/admin-secret`, made for each stack, since any web page open in a browser could use a well-known one |
+| Admin | HTTP basic `admin:<secret>` on `GET /repo/v1/admin/user/1/token`, which returns an access token. The secret is in `local/.state/admin-secret`, made for each stack, since any web page open in a browser could use a well-known one; the docker-registry and CloudMailIn listeners take it too |
 | Test user | `local-user`, certified, in `local/.state/user.json` with its name, ID, password and a fresh access token. The password is fake, made on the first `up` and kept until you delete `local/.state` |
-| Python client | `SYNAPSE_CONFIG_FILE=local/.state/synapseConfig` points synapseclient at the stack, as the test user |
+| Python client | `synapseclient.Synapse(configPath="local/.state/synapseConfig")`, then `login()`, or `synapse --configPath local/.state/synapseConfig ...`, is the test user on the stack. Without `configPath`, synapseclient reads `~/.synapseConfig`, which points at synapse.org |
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 
 The context path `/services-repository-develop-SNAPSHOT` is part of the stack's own address: the stack builds its endpoints and its OAuth issuer from it.
@@ -51,11 +63,11 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 
 | Integration point | In the local stack | How |
 |---|---|---|
-| S3, SQS, SNS, Firehose, KMS, STS, SES, CloudWatch | LocalStack | `AWS_ENDPOINT_URL` in `local/compose.yml`, which the SDK v2 clients and `AwsClientFactory`'s v1 clients follow |
+| S3, SQS, SNS, Firehose, KMS, STS, SES, CloudWatch | LocalStack | `AWS_ENDPOINT_URL` in `local/compose.yml`, which the SDK v2 clients and `AwsClientFactory`'s v1 clients follow, and `AWS_ENDPOINT_URL_S3` for the SDK v2's S3 requests, since LocalStack takes their virtual-hosted addressing only under `s3.localhost.localstack.cloud` |
 | Buckets, topics, queues and Firehose streams | Created on every LocalStack start | `local/localstack-provision.py`, from Synapse-Stack-Builder's own lists (`STACK_BUILDER_DIR` or `STACK_BUILDER_REF`), and `dev.external.s3.test.sagebase.org`, which the integration tests use as a user's own bucket |
 | Access records and snapshots | Files in LocalStack's `dev.log.sagebase.org`, under each stream's name | The Firehose streams above |
 | MySQL, main and tables databases | A MySQL 8.4 container | `org.sagebionetworks.repository.database.*` and `table.cluster.*` |
-| OpenSearch (search, search indexes, semantic search) | Off | `org.sagebionetworks.opensearch.enabled=false` |
+| OpenSearch (search, search indexes, semantic search) | Off: the search index worker logs a failure for each entity and wiki change, and carries on | `org.sagebionetworks.opensearch.enabled=false` |
 | Bedrock agents and AgentCore (the AI assistant, code interpreter) | Off | `org.sagebionetworks.bedrock.enabled=false` |
 | Grid real-time sessions (API Gateway websockets) | Off | `org.sagebionetworks.grid.websocket.enabled=false` |
 | Google Cloud storage, DataCite DOIs, DocuSign | Off | Their existing `*.enabled` properties |
@@ -83,3 +95,5 @@ After a Docker restart, run `./local/synapse down` and then `up`, so that the da
 | `verify` says the backend called real AWS | A client ignored `AWS_ENDPOINT_URL`. The fake key means nothing happened there; the log lines name the client |
 | `verify` says the backend called a Sage service | A URL in `local/settings.xml` no longer covers what the backend calls; the log lines name it |
 | A request gets 401 after a restart | Restarting the backend signs everyone out. Run `./local/synapse seed` for a fresh token |
+| The backend fails with `Unknown column` or another SQL error after you switch branches | The branch changes a table the stack already has: `./local/synapse down`, then `up` |
+| A download from a browser or the host cannot resolve `localhost.localstack.cloud` | Your DNS drops answers of 127.0.0.1, as some routers and VPNs do: add `127.0.0.1 localhost.localstack.cloud` to `/etc/hosts` |

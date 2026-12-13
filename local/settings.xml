@@ -31,8 +31,8 @@
 				<org.sagebionetworks.docusign.enabled>false</org.sagebionetworks.docusign.enabled>
 				<org.sagebionetworks.search.enabled>false</org.sagebionetworks.search.enabled>
 
-				<!-- Every URL the stack calls, advertises or writes into a message, pointed at this machine: the markdown service
-					that renders notifications, and the "am I production?" check that gates them -->
+				<!-- The Sage services the stack calls, pointed at this machine: the markdown service that renders notifications,
+					and the "am I production?" check that gates them -->
 				<org.sagebionetworks.markdown.service.endpoint.template>http://localhost:8089/md2html</org.sagebionetworks.markdown.service.endpoint.template>
 				<org.sagebionetworks.repositoryservice.endpoint.prod>http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1</org.sagebionetworks.repositoryservice.endpoint.prod>
 			</properties>

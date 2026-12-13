@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
 #
-#   ./local/synapse up        build the checkout, start the stack, seed the test users (first run about 15 minutes)
+#   ./local/synapse up        build the checkout, start the stack, seed the test user (first run about 15 minutes)
 #   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
 #   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
 #   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
-#   ./local/synapse seed      seed the test users again, with fresh access tokens
+#   ./local/synapse seed      seed the test user again, with a fresh access token
 #   ./local/synapse status    what is running, and where
 #   ./local/synapse logs      follow the backend's log
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
 #
-# Needs Docker with 6 GB of memory. The host's ~/.m2/repository is read, never written.
+# Needs Docker with 8 GB of memory. The host's ~/.m2/repository is read, never written.
 set -euo pipefail
 cd "$(dirname "$0")"
 DC=(docker compose -f compose.yml)
@@ -30,13 +30,16 @@ die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
 require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
 
-# The stack's settings, .state/settings.xml: settings.xml plus the admin's basic-auth secret, made once per stack (until
-# down), so that no web page can mint an admin token with the public default
+# The stack's settings, .state/settings.xml: settings.xml plus a basic-auth secret, made once per stack (until down), for
+# the admin and the docker-registry and CloudMailIn listeners, so that no web page can use their public defaults
 stack_settings() {
 	[ -s .state/admin-secret ] || (umask 077 && head -c 18 /dev/urandom | base64 | tr '+/' '-_' > .state/admin-secret)
-	local property
-	property="<org.sagebionetworks.admin.auth.secret>$(cat .state/admin-secret)</org.sagebionetworks.admin.auth.secret>"
-	(umask 077 && sed "s#</properties>#$property</properties>#" settings.xml > .state/settings.xml)
+	local secret properties="" name
+	secret=$(cat .state/admin-secret)
+	for name in admin docker.registry cloudmailin; do
+		properties+="<org.sagebionetworks.$name.auth.secret>$secret</org.sagebionetworks.$name.auth.secret>"
+	done
+	(umask 077 && sed "s#</properties>#$properties</properties>#" settings.xml > .state/settings.xml)
 }
 # Every later command sees an edit of settings.xml
 [ ! -f .state/admin-secret ] || stack_settings
@@ -53,7 +56,9 @@ port_holder() {
 preflight() {
 	docker info >/dev/null 2>&1 || die "Docker is not running."
 	local memory; memory=$(docker info --format '{{.MemTotal}}')
-	[ "$memory" -ge 5500000000 ] || die "Docker has $((memory / 1000000000)) GB of memory; the stack needs 6 GB."
+	# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
+	[ "$memory" -ge 7500000000 ] \
+		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs 8 GB (Docker Desktop: Settings, Resources)."
 	# Every port the compose files publish, except those this stack already holds
 	local ours port
 	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)
@@ -106,11 +111,15 @@ wait_backend() {
 		fi
 		sleep 5
 	done
+	# Tomcat opens its port once every WAR has deployed or failed, so the repo WAR answering says nothing of the workers'
+	backend_log
+	! grep -q 'startup failed due to previous errors' .state/backend.log \
+		|| die "A web application failed to start; see ./local/synapse logs."
 	echo "    up: $(curl -sf "$API/repo/v1/version")"
 }
 
 seed() {
-	say "Seeding the test users"
+	say "Seeding the test user"
 	"${DC[@]}" run --rm --no-deps tools python -u seed.py
 }
 
@@ -120,7 +129,7 @@ addresses() {
   REST API    $API/{repo,auth,file}/v1
   Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
   Test user   local/.state/user.json (local-user)
-  Python      SYNAPSE_CONFIG_FILE=local/.state/synapseConfig (synapseclient, pointed at this stack)
+  Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
 }
@@ -142,6 +151,7 @@ case "${1:-}" in
 		seed
 		addresses ;;
 	restart)
+		require_running
 		build
 		"${DC[@]}" restart backend
 		# markdown shares the backend's network, so it restarts with it

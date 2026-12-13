@@ -19,10 +19,8 @@ USER_STATE, ADMIN_SECRET = "/state/user.json", "/state/admin-secret"
 
 
 def admin_basic():
-    secret = "admin"
-    if os.path.exists(ADMIN_SECRET):
-        with open(ADMIN_SECRET) as f:
-            secret = f.read().strip()
+    with open(ADMIN_SECRET) as f:
+        secret = f.read().strip()
     return "Basic " + base64.b64encode(f"admin:{secret}".encode()).decode()
 
 
