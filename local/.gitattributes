@@ -1,0 +1,3 @@
+# Bash reads a CRLF shebang line as a missing interpreter
+synapse text eol=lf
+*.sh text eol=lf

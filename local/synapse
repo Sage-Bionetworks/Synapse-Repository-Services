@@ -15,7 +15,7 @@
 # page on 127.0.0.1:3010, built from it.
 # SYNAPSE_LOCAL_LAMBDA=1 lets LocalStack run Lambda functions on this stack's network.
 #
-# Needs Docker with 6 GB of memory (8 GB with the web client). The host's ~/.m2/repository is read, never written.
+# Needs Docker with 8 GB of memory (10 GB with the web client). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
 # The opt-in parts that name a checkout, each as its variable and the file of .state in which up records the checkout,
 # so that every later command keeps it until down
@@ -55,13 +55,16 @@ die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
 require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
 
-# The stack's settings, .state/settings.xml: settings.xml plus the admin's basic-auth secret, made once per stack (until
-# down), so that no web page can mint an admin token with the public default
+# The stack's settings, .state/settings.xml: settings.xml plus a basic-auth secret, made once per stack (until down), for
+# the admin and the docker-registry and CloudMailIn listeners, so that no web page can use their public defaults
 stack_settings() {
 	[ -s .state/admin-secret ] || (umask 077 && head -c 18 /dev/urandom | base64 | tr '+/' '-_' > .state/admin-secret)
-	local property
-	property="<org.sagebionetworks.admin.auth.secret>$(cat .state/admin-secret)</org.sagebionetworks.admin.auth.secret>"
-	(umask 077 && sed "s#</properties>#$property</properties>#" settings.xml > .state/settings.xml)
+	local secret properties="" name
+	secret=$(cat .state/admin-secret)
+	for name in admin docker.registry cloudmailin; do
+		properties+="<org.sagebionetworks.$name.auth.secret>$secret</org.sagebionetworks.$name.auth.secret>"
+	done
+	(umask 077 && sed "s#</properties>#$properties</properties>#" settings.xml > .state/settings.xml)
 }
 # Every later command sees an edit of settings.xml
 [ ! -f .state/admin-secret ] || stack_settings
@@ -77,12 +80,12 @@ port_holder() {
 
 preflight() {
 	docker info >/dev/null 2>&1 || die "Docker is not running."
-	local memory need=6
-	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || need=8
+	local memory need=8
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || need=10
 	memory=$(docker info --format '{{.MemTotal}}')
-	# Docker reports a little less than the memory it is given
+	# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
 	[ "$memory" -ge $((need * 1000000000 - 500000000)) ] \
-		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs $need GB."
+		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs $need GB (Docker Desktop: Settings, Resources)."
 	# Every port the compose files publish, except those this stack already holds
 	local ours port
 	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)
@@ -146,6 +149,10 @@ wait_backend() {
 		fi
 		sleep 5
 	done
+	# Tomcat opens its port once every WAR has deployed or failed, so the repo WAR answering says nothing of the workers'
+	backend_log
+	! grep -q 'startup failed due to previous errors' .state/backend.log \
+		|| die "A web application failed to start; see ./local/synapse logs."
 	echo "    up: $(curl -sf "$API/repo/v1/version")"
 }
 
@@ -160,7 +167,7 @@ addresses() {
   REST API    $API/{repo,auth,file}/v1
   Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
   Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
-  Python      SYNAPSE_CONFIG_FILE=local/.state/synapseConfig (synapseclient, pointed at this stack)
+  Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
 	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (sign in with the test user's token cookie; see local/README.md)"
@@ -201,6 +208,7 @@ case "${1:-}" in
 		seed
 		addresses ;;
 	restart)
+		require_running
 		build
 		"${DC[@]}" restart backend
 		# The companions share the backend's network, so they restart with it

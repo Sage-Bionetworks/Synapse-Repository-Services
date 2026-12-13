@@ -1024,8 +1024,8 @@ public interface StackConfiguration {
 	boolean getGridWebsocketEnabled();
 
 	/**
-	 * @return false, only when the property is "false", to turn off the per-user request throttles, for a stack with a
-	 *         single developer.
+	 * @return false, only on a stack other than production whose property is "false" (trimmed, in any case), to turn
+	 *         off the per-user request throttles, for a stack with a single developer.
 	 */
 	boolean getRequestThrottleEnabled();
 }
