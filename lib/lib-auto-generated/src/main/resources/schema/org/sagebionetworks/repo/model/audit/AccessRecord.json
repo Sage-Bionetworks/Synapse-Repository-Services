@@ -96,6 +96,10 @@
 		"impersonatingUserId": {
 			"type": "integer",
 			"description": "When the request was made with a read-only impersonation token, the ID of the user who is acting as the user in 'userId'. Absent otherwise."
+		},
+		"actorClientId": {
+			"type": "string",
+			"description": "When the request was made with a delegated access token, the ID of the OAuth client acting for the user in 'userId', named by the token's 'act' claim. Absent otherwise."
 		}
 	}
 }

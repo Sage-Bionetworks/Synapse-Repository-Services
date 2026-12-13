@@ -2,7 +2,10 @@ package org.sagebionetworks.repo.manager.file;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.ObjectType;
+import org.sagebionetworks.repo.model.UserInfo;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.file.FileEventType;
 import org.sagebionetworks.repo.model.file.FileHandleAssociateType;
 import org.sagebionetworks.repo.model.file.FileHandleAssociation;
@@ -55,6 +58,51 @@ public class FileEventUtilsTest {
         assertNotNull(result.getTimestamp());
         expectedEvent.setTimestamp(result.getTimestamp());
         assertEquals(expectedEvent, result);
+    }
+
+    @Test
+    public void testBuildFileEventWithUserActedForByClient() {
+        UserInfo user = new UserInfo(false, 123L, AuthorizationConstants.DEFAULT_REALM_ID);
+        user.setContext(new CallersContext().setSessionId("session").setActorClientId("1001"));
+        FileEvent expectedEvent = new FileEvent().setFileEventType(FileEventType.FILE_DOWNLOAD)
+                .setObjectType(ObjectType.FILE_EVENT).setObjectId("345")
+                .setUserId(123L).setFileHandleId("345").setDownloadedFileHandleId("901").setAssociateId("678")
+                .setAssociateType(FileHandleAssociateType.FileEntity).setStack(STACK).setInstance(INSTANCE)
+                .setSessionId("session").setActorClientId("1001");
+
+        // Call under test
+        FileEvent result = FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, user, "345", "901", "678",
+                FileHandleAssociateType.FileEntity, STACK, INSTANCE);
+        assertNotNull(result.getTimestamp());
+        expectedEvent.setTimestamp(result.getTimestamp());
+        assertEquals(expectedEvent, result);
+    }
+
+    @Test
+    public void testBuildFileEventWithUserAndNoContext() {
+        UserInfo user = new UserInfo(false, 123L, AuthorizationConstants.DEFAULT_REALM_ID);
+        user.setContext(null);
+        FileEvent expectedEvent = new FileEvent().setFileEventType(FileEventType.FILE_UPLOAD)
+                .setObjectType(ObjectType.FILE_EVENT).setObjectId("345")
+                .setUserId(123L).setFileHandleId("345").setAssociateId("678")
+                .setAssociateType(FileHandleAssociateType.TableEntity).setStack(STACK).setInstance(INSTANCE);
+
+        // Call under test
+        FileEvent result = FileEventUtils.buildFileEvent(FileEventType.FILE_UPLOAD, user, "345", null, "678",
+                FileHandleAssociateType.TableEntity, STACK, INSTANCE);
+        expectedEvent.setTimestamp(result.getTimestamp());
+        assertEquals(expectedEvent, result);
+    }
+
+    @Test
+    public void testBuildFileEventWithNullUser() {
+        UserInfo user = null;
+        String message = Assertions.assertThrows(IllegalArgumentException.class, () -> {
+            // Call under test
+            FileEventUtils.buildFileEvent(FileEventType.FILE_UPLOAD, user, "345", null, "678",
+                    FileHandleAssociateType.TableEntity, STACK, INSTANCE);
+        }).getMessage();
+        assertEquals("user is required.", message);
     }
 
     @Test

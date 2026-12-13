@@ -371,8 +371,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		
 		String url = getURLForFileHandle(userInfo, fileHandle);
 
-		FileEvent fileEvent = FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo.getId(), fileHandleAssociation,
-				config.getStack(), config.getStackInstance()).setSessionId(userInfo.getContext().getSessionId());
+		FileEvent fileEvent = FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo, fileHandleAssociation.getFileHandleId(),
+				null, fileHandleAssociation.getAssociateObjectId(), fileHandleAssociation.getAssociateObjectType(), config.getStack(),
+				config.getStackInstance());
 		messenger.publishMessageAfterCommit(fileEvent);
 		return url;
 	}
@@ -1431,8 +1432,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 							fr.setPreSignedURL(url);
 							FileHandleAssociation association = idToFileHandleAssociation.get(fr.getFileHandleId());
 
-							fileEvents.add(FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo.getId(),
-									association, config.getStack(), config.getStackInstance()).setSessionId(userInfo.getContext().getSessionId()));
+							fileEvents.add(FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo, association.getFileHandleId(),
+									null, association.getAssociateObjectId(), association.getAssociateObjectType(), config.getStack(),
+									config.getStackInstance()));
 						}
 						if (request.getIncludePreviewPreSignedURLs()) {
 							if (handle instanceof CloudProviderFileHandleInterface) {

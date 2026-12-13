@@ -289,10 +289,9 @@ public class FileHandlePackageManagerImpl implements FileHandlePackageManager {
 				// Only collects stats for successful summaries
 				.filter(summary -> FileDownloadStatus.SUCCESS.equals(summary.getStatus()))
 				.map(summary -> FileEventUtils
-						.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo.getId(), summary.getFileHandleId(),
+						.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo, summary.getFileHandleId(),
 								resultFileHandleId, summary.getAssociateObjectId(), summary.getAssociateObjectType(),
-								configuration.getStack(), configuration.getStackInstance())
-						.setSessionId(userInfo.getContext().getSessionId()))
+								configuration.getStack(), configuration.getStackInstance()))
 				.collect(Collectors.toList());
 
 		downloadFileEvents.forEach(messenger::publishMessageAfterCommit);

@@ -119,6 +119,23 @@ public class FileEventRecordWorkerTest {
     }
 
     @Test
+    public void testRunForDownloadWithActorClientId() throws RecoverableMessageException, Exception {
+        FileEventRecord expectedRecord = new FileEventRecord().setUserId(1L).setAssociateId("1").setFileHandleId("123").setProjectId(23L)
+                .setAssociateType(FileHandleAssociateType.FileEntity).setSessionId(sessionId).setActorClientId("1001");
+
+        FileEvent event = FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, 1L, "123",
+                "1", FileHandleAssociateType.FileEntity, STACK, INSTANCE).setSessionId(sessionId).setActorClientId("1001");
+
+        when(projectResolver.resolveProject(FileHandleAssociateType.FileEntity, "1")).thenReturn(Optional.of(23L));
+        // Call under test
+        worker.run(progressCallback, message, event);
+
+        verify(firehoseLogger, times(2)).logBatch(streamNameCaptor.capture(), fileRecordCaptor.capture());
+        KinesisJsonEntityRecord kinesisJsonEntityRecord = (KinesisJsonEntityRecord) fileRecordCaptor.getAllValues().get(0).get(0);
+        assertEquals(expectedRecord, kinesisJsonEntityRecord.getPayload());
+    }
+
+    @Test
     public void testRunWithWrongObjectType() throws RecoverableMessageException, Exception {
         FileEvent event = new FileEvent().setObjectType(ObjectType.TABLE_STATUS_EVENT)
                 .setObjectId("123").setTimestamp(Date.from(Instant.now()))
