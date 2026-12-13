@@ -48,6 +48,8 @@ import org.sagebionetworks.repo.model.file.FileHandleResults;
 import org.sagebionetworks.repo.model.file.FileHandleStatus;
 import org.sagebionetworks.repo.model.message.ChangeType;
 import org.sagebionetworks.repo.model.message.TransactionalMessenger;
+import org.sagebionetworks.repo.model.project.ExternalGoogleCloudStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 import org.sagebionetworks.repo.model.query.jdo.SqlConstants;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.FileHandleLinkedException;
@@ -79,7 +81,18 @@ public class DBOFileHandleDaoImpl implements FileHandleDao {
 
 	private static final String IDS_PARAM = ":ids";
 
-	private static final String SQL_SELECT_FILES_CREATED_BY_USER = "SELECT "+COL_FILES_ID+" FROM "+TABLE_FILES+" WHERE "+COL_FILES_ID+" IN ( " + IDS_PARAM + " ) AND "+COL_FILES_CREATED_BY+" = :createdById";
+	/**
+	 * Whether the file handle F requires entity authorization: its own storage location sets it, or F lies under the
+	 * bucket and base key of an external S3 or Google Cloud location that sets it. Only those location types verify
+	 * that their creator owns the bucket and base key, so only they protect the files of other locations. Flagged
+	 * locations are few, and the REQUIRE_ENTITY_AUTHORIZATION index finds them.
+	 */
+	private static final String SQL_REQUIRES_ENTITY_AUTHORIZATION = """
+			EXISTS (SELECT 1 FROM STORAGE_LOCATION S WHERE S.REQUIRE_ENTITY_AUTHORIZATION = TRUE AND (S.ID = F.STORAGE_LOCATION_ID
+			 OR (F.METADATA_TYPE = CASE S.JSON->>'$.concreteType' WHEN :externalS3 THEN 'S3' WHEN :externalGoogleCloud THEN 'GOOGLE_CLOUD' END
+			 AND F.BUCKET_NAME = S.JSON->>'$.bucket'
+			 AND (S.JSON->>'$.baseKey' IS NULL OR LEFT(F.`KEY`, CHAR_LENGTH(S.JSON->>'$.baseKey') + 1) = CONCAT(S.JSON->>'$.baseKey', '/')))))
+			""";
 	private static final String SQL_SELECT_FILE_PREVIEWS = "SELECT "+COL_FILES_PREVIEW_ID+", "+COL_FILES_ID+" FROM "+TABLE_FILES+" WHERE "+COL_FILES_PREVIEW_ID+" IN ( " + IDS_PARAM + " )";
 	private static final String SQL_COUNT_ALL_FILES = "SELECT COUNT(*) FROM "+TABLE_FILES;
 	private static final String SQL_MAX_FILE_ID = "SELECT MAX(ID) FROM " + TABLE_FILES;
@@ -240,19 +253,40 @@ public class DBOFileHandleDaoImpl implements FileHandleDao {
 	}
 	
 	@Override
-	public Set<String> getFileHandleIdsCreatedByUser(final Long createdById,
-			List<String> fileHandleIds) throws NotFoundException {
-		final Set<String> results = new HashSet<String>();
+	public Set<String> getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(Long createdById, List<String> fileHandleIds) {
+		ValidateArgument.required(createdById, "createdById");
+		return queryFileHandleIds("SELECT F.ID FROM FILES F WHERE F.ID IN (:ids) AND F.CREATED_BY = :createdById AND NOT "
+				+ SQL_REQUIRES_ENTITY_AUTHORIZATION, fileHandleIds, createdById);
+	}
+
+	@Override
+	public Set<String> getFileHandleIdsRequiringEntityAuthorization(List<String> fileHandleIds) {
+		return queryFileHandleIds("SELECT F.ID FROM FILES F WHERE F.ID IN (:ids) AND " + SQL_REQUIRES_ENTITY_AUTHORIZATION,
+				fileHandleIds, null);
+	}
+
+	private Set<String> queryFileHandleIds(String sql, List<String> fileHandleIds, Long createdById) {
+		ValidateArgument.required(fileHandleIds, "fileHandleIds");
+		Set<String> results = new HashSet<>();
 		for (List<String> fileHandleIdsBatch : Lists.partition(fileHandleIds, SqlConstants.MAX_LONGS_PER_IN_CLAUSE / 2)) {
-			MapSqlParameterSource parameters = new MapSqlParameterSource();
-			parameters.addValue("ids", fileHandleIdsBatch);
-			parameters.addValue("createdById", createdById);
-			namedJdbcTemplate.query(SQL_SELECT_FILES_CREATED_BY_USER, parameters, rs -> {
-				String fileHandleId = rs.getString(COL_FILES_ID);
-				results.add(fileHandleId);
+			MapSqlParameterSource parameters = new MapSqlParameterSource("ids", fileHandleIdsBatch)
+					.addValue("createdById", createdById)
+					.addValue("externalS3", ExternalS3StorageLocationSetting.class.getName())
+					.addValue("externalGoogleCloud", ExternalGoogleCloudStorageLocationSetting.class.getName());
+			namedJdbcTemplate.query(sql, parameters, (ResultSet rs) -> {
+				results.add(rs.getString("ID"));
 			});
 		}
 		return results;
+	}
+
+	@Override
+	public boolean isDataFileOfAnotherEntity(String fileHandleId, Long entityId) {
+		ValidateArgument.required(fileHandleId, "fileHandleId");
+		return jdbcTemplate.queryForObject("""
+				SELECT EXISTS (SELECT 1 FROM FILES F JOIN FILES O ON (O.`KEY` = F.`KEY` AND O.BUCKET_NAME <=> F.BUCKET_NAME)
+				 JOIN NODE_REVISION R ON (R.FILE_HANDLE_ID = O.ID) WHERE F.ID = ? AND NOT (R.OWNER_NODE_ID <=> ?))
+				""", Boolean.class, fileHandleId, entityId);
 	}
 
 	@Override

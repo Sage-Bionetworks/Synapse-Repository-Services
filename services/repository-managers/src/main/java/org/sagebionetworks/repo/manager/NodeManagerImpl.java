@@ -164,7 +164,7 @@ public class NodeManagerImpl implements NodeManager {
 		// Handle permission around file handles.
 		if(newNode.getFileHandleId() != null){
 			// To set the file handle on a create the caller must have permission 
-			filehandleAuthorizationManager.canAccessRawFileHandleById(userInfo, newNode.getFileHandleId()).checkAuthorizationOrElseThrow();
+			canAccessDataFile(userInfo, type, newNode.getFileHandleId(), null).checkAuthorizationOrElseThrow();
 		}
 
 		// check whether the user is allowed to connect to the specified activity
@@ -365,7 +365,7 @@ public class NodeManagerImpl implements NodeManager {
 			String currentHandleId = nodeDao.getFileHandleIdForVersion(updatedNode.getId(), null);
 			if(!updatedNode.getFileHandleId().equals(currentHandleId)) {
 				// This is a change so the user must be the creator of the new file handle
-				filehandleAuthorizationManager.canAccessRawFileHandleById(userInfo, updatedNode.getFileHandleId()).checkAuthorizationOrElseThrow();			
+				canAccessDataFile(userInfo, oldNode.getNodeType(), updatedNode.getFileHandleId(), updatedNode.getId()).checkAuthorizationOrElseThrow();
 			}
 		}
 		
@@ -436,6 +436,15 @@ public class NodeManagerImpl implements NodeManager {
 		}
 	}
 	
+	/**
+	 * Only a FileEntity can have as its data file a file handle that requires entity authorization.
+	 */
+	private AuthorizationStatus canAccessDataFile(UserInfo userInfo, EntityType type, String fileHandleId, String nodeId) {
+		return EntityType.file == type
+				? filehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(userInfo, fileHandleId, nodeId)
+				: filehandleAuthorizationManager.canAccessRawFileHandleById(userInfo, fileHandleId);
+	}
+
 	@Override
 	@WriteTransaction
 	public void updateNodeFileHandle(UserInfo userInfo, String nodeId, Long versionNumber,
@@ -463,7 +472,7 @@ public class NodeManagerImpl implements NodeManager {
 
 		final String newFileHandleId = updateRequest.getNewFileHandleId();
 		
-		filehandleAuthorizationManager.canAccessRawFileHandleById(userInfo, newFileHandleId).checkAuthorizationOrElseThrow();
+		canAccessDataFile(userInfo, type, newFileHandleId, nodeId).checkAuthorizationOrElseThrow();
 		
 		if (!currentFileHandleId.equals(updateRequest.getOldFileHandleId())) {
 			throw new ConflictingUpdateException("The id of the provided file handle id (request.oldFileHandleId: " + updateRequest.getOldFileHandleId() + ") does not match the current file handle id.");

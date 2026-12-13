@@ -14,6 +14,7 @@ public interface CsvFileHandleProvider {
 	
 	/**
 	 * @return A CSV reader that streams from the file handle with the given id. Only supports file handles that implement {@link CloudProviderFileHandleInterface}.
+	 * @see FileHandleManager#getRawFileHandleForContentRead(UserInfo, String)
 	 */
 	CSVReader getCsvReader(UserInfo user, String fileHandleId, CsvTableDescriptor csvDescriptor);
 

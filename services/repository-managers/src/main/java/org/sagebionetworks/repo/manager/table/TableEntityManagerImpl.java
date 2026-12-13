@@ -524,16 +524,15 @@ public class TableEntityManagerImpl implements TableEntityManager {
 
 
 	/**
-	 * Validate the caller has access to the fileHandles referenced in the given changeset.
+	 * Validate the caller has access to the fileHandles referenced in the given changeset: each was created by the
+	 * caller, or the caller is an admin, and its storage does not require entity authorization; or it is already in the
+	 * table.
 	 * @param user
 	 * @param tableId
 	 * @param rowSet
 	 */
 	void validateFileHandles(UserInfo user, String tableId,
 			SparseChangeSet rowSet) {
-		if(user.isAdmin()){
-			return;
-		}
 		IdAndVersion idAndVersion = IdAndVersion.parse(tableId);
 		// Extract the files handles from the change set.
 		Set<Long> filesHandleIds = rowSet.getFileHandleIdsInSparseChangeSet();
@@ -541,24 +540,29 @@ public class TableEntityManagerImpl implements TableEntityManager {
 			// convert the longs to strings.
 			List<String> fileHandesToCheck = new LinkedList<String>();
 			CollectionUtils.convertLongToString(filesHandleIds, fileHandesToCheck);
-			// Which files were created by the user?
-			Set<String> filesCreatedByUser = fileHandleDao.getFileHandleIdsCreatedByUser(user.getId(), fileHandesToCheck);
-			// build up the set of files not created by the user.
+			// build up the set of files the user may not add as their creator, or as an admin.
 			Set<Long> remainingFilesToCheck = new HashSet<Long>();
-			for(String fileString: fileHandesToCheck){
-				if(!filesCreatedByUser.contains(fileString)){
-					remainingFilesToCheck.add(Long.parseLong(fileString));
+			if (user.isAdmin()) {
+				CollectionUtils.convertStringToLong(fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(fileHandesToCheck),
+						remainingFilesToCheck);
+			} else {
+				Set<String> filesCreatedByUser = fileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(user.getId(),
+						fileHandesToCheck);
+				for (String fileString : fileHandesToCheck) {
+					if (!filesCreatedByUser.contains(fileString)) {
+						remainingFilesToCheck.add(Long.parseLong(fileString));
+					}
 				}
 			}
 			// are there any more files to check?
 			if(!remainingFilesToCheck.isEmpty()){
-				// The remaining files were not created by the user so they must already be associated with the table.
+				// The remaining files the user may not add, so they must already be associated with the table.
 				TableIndexDAO indexDao = tableConnectionFactory.getConnection(idAndVersion);
 				// Get the sub-set of files associated with the table.
 				Set<Long> filesAssociatedWithTable = indexDao.getFileHandleIdsAssociatedWithTable(new HashSet<Long>(remainingFilesToCheck), idAndVersion);
 				// remove all files associated with the table
 				remainingFilesToCheck.removeAll(filesAssociatedWithTable);
-				// Any files remaining in the set are not created by the user and are not associated with the table.
+				// Any files remaining in the set the user may not add and are not associated with the table.
 				if(!remainingFilesToCheck.isEmpty()){
 					throw new UnauthorizedException("Cannot access files: "+remainingFilesToCheck.toString());
 				}

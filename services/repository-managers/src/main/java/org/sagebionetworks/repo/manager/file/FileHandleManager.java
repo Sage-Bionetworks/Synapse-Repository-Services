@@ -55,6 +55,15 @@ public interface FileHandleManager {
 	FileHandle getRawFileHandle(UserInfo userInfo, String handleId) throws DatastoreException, NotFoundException;
 
 	/**
+	 * Get a file handle whose content the server will read for the user, as a CSV upload to a table does. Only the
+	 * creator of the FileHandle, or an admin, can access it, and only when its storage does not require entity
+	 * authorization, since the content then reaches the caller through no entity.
+	 * 
+	 * @throws UnauthorizedException if the user may not access the file handle
+	 */
+	FileHandle getRawFileHandleForContentRead(UserInfo userInfo, String handleId);
+
+	/**
 	 * Gets the raw file handle. Note that this method does not check authorization, and should only be used for
 	 * administrative purposes or validation purposes. The file handle should not be returned to non-administrative
 	 * callers.

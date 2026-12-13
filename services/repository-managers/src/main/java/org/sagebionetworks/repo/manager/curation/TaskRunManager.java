@@ -164,8 +164,9 @@ public class TaskRunManager {
 	 * the traceparent of the caller's context, or starts a new trace when the context has none.
 	 *
 	 * @param request the submission, which names its Upload Task
-	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, or calls
-	 *                                  with a run's access token
+	 * @throws UnauthorizedException    if the caller is not the task's assignee, did not upload the sidecar, uploaded
+	 *                                  it to storage that requires entity authorization, or calls with a run's access
+	 *                                  token
 	 * @throws IllegalArgumentException if the attestation is not accepted, the sidecar's file handle records no size or
 	 *                                  one over 1 GiB, the sidecar fails {@link SidecarValidator#validate}, or its
 	 *                                  batchId makes the next task's dataType too long, or one that differs only by
@@ -193,7 +194,7 @@ public class TaskRunManager {
 		if (task.getAssigneePrincipalId() == null || !user.getGroups().contains(Long.valueOf(task.getAssigneePrincipalId()))) {
 			throw new UnauthorizedException("Only the task's assignee may submit to it.");
 		}
-		FileHandle sidecar = fileHandleManager.getRawFileHandle(user, request.getSidecarFileHandleId());
+		FileHandle sidecar = fileHandleManager.getRawFileHandleForContentRead(user, request.getSidecarFileHandleId());
 		// Refuses a sidecar before reading it; the validator also counts its decoded bytes, which the recorded size does not bound
 		ValidateArgument.requirement(sidecar.getContentSize() != null && sidecar.getContentSize() <= SidecarValidator.MAX_SIDECAR_BYTES,
 				"The sidecar must be at most " + SidecarValidator.MAX_SIDECAR_BYTES + " bytes.");

@@ -284,7 +284,7 @@ public class TaskRunManagerTest {
 
 	private void stubSidecar(String batchId) {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
+		when(mockFileHandleManager.getRawFileHandleForContentRead(contributor, "fh-1")).thenReturn(sidecar);
 		when(mockSidecarValidator.validate("org.sage-sidecar-1.0.0", "fh-1", SidecarValidator.MAX_SIDECAR_BYTES)).thenReturn(batchId);
 	}
 
@@ -457,7 +457,7 @@ public class TaskRunManagerTest {
 	@Test
 	public void testSubmitWithSidecarUploadedByAnotherUser() {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenThrow(new UnauthorizedException("not the creator"));
+		when(mockFileHandleManager.getRawFileHandleForContentRead(contributor, "fh-1")).thenThrow(new UnauthorizedException("not the creator"));
 
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.submit(contributor, submission()));
@@ -468,7 +468,7 @@ public class TaskRunManagerTest {
 	@Test
 	public void testSubmitWithInvalidSidecar() {
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
+		when(mockFileHandleManager.getRawFileHandleForContentRead(contributor, "fh-1")).thenReturn(sidecar);
 		when(mockSidecarValidator.validate("org.sage-sidecar-1.0.0", "fh-1", SidecarValidator.MAX_SIDECAR_BYTES))
 				.thenThrow(new IllegalArgumentException("The sidecar does not match org.sage-sidecar-1.0.0: #/distribution/1: required key [fileName] not found"));
 
@@ -485,7 +485,7 @@ public class TaskRunManagerTest {
 	public void testSubmitWithSidecarSizeUnknownOrTooLarge(Long contentSize) {
 		sidecar.setContentSize(contentSize);
 		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
-		when(mockFileHandleManager.getRawFileHandle(contributor, "fh-1")).thenReturn(sidecar);
+		when(mockFileHandleManager.getRawFileHandleForContentRead(contributor, "fh-1")).thenReturn(sidecar);
 
 		// call under test
 		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();

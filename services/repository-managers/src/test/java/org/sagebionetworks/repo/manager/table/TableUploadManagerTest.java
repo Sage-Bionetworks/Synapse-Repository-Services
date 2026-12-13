@@ -118,7 +118,7 @@ public class TableUploadManagerTest {
 		when(mockFileProvider.createTempFile(anyString(), anyString())).thenReturn(mockFile);
 		when(mockFileProvider.createFileInputStream(any(File.class))).thenReturn(csvStream);
 
-		when(mockFileHandleManger.getRawFileHandle(user, uploadRequest.getUploadFileHandleId())).thenReturn(fileHandle);
+		when(mockFileHandleManger.getRawFileHandleForContentRead(user, uploadRequest.getUploadFileHandleId())).thenReturn(fileHandle);
 		when(mockTableManagerSupport.getTableSchema(idAndVersion)).thenReturn(tableSchema);
 		rowsRead = new LinkedList<SparseRowDto>();
 		doAnswer(new Answer<TableUpdateResponse>(){
@@ -219,7 +219,7 @@ public class TableUploadManagerTest {
 		uploadRequest.setCsvTableDescriptor(descriptor);
 		uploadRequest.setLinesToSkip(1L);
 		
-		when(mockFileHandleManger.getRawFileHandle(user, uploadRequest.getUploadFileHandleId())).thenReturn(fileHandle);
+		when(mockFileHandleManger.getRawFileHandleForContentRead(user, uploadRequest.getUploadFileHandleId())).thenReturn(fileHandle);
 		when(mockTableManagerSupport.getTableSchema(idAndVersion)).thenReturn(tableSchema);
 		
 		// call under test;

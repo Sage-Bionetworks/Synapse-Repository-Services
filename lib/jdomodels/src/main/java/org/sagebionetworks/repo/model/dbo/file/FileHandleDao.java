@@ -101,14 +101,26 @@ public interface FileHandleDao {
 	
 
 	/**
-	 * Given a list of FileHandleIds, get the sub-set of FileHandleIds of the FileHandles that 
-	 * were created by the passed userId.
-	 * @param createdById
-	 * @param fileHandleIds
-	 * @return
-	 * @throws NotFoundException
+	 * Given a list of FileHandleIds, get the sub-set of FileHandleIds of the FileHandles that were created by the passed
+	 * userId and do not require entity authorization ({@link #getFileHandleIdsRequiringEntityAuthorization(List)}), so
+	 * their creator may access them by their IDs.
 	 */
-	Set<String> getFileHandleIdsCreatedByUser(Long createdById, List<String> fileHandleIds) throws NotFoundException;
+	Set<String> getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(Long createdById, List<String> fileHandleIds);
+
+	/**
+	 * Given a list of FileHandleIds, get the sub-set of FileHandleIds of the FileHandles that require entity
+	 * authorization: the storage location of the FileHandle sets requireEntityAuthorization, or its bucket and key fall
+	 * under the bucket and base key of an external S3 or Google Cloud storage location that sets it. Such a file is
+	 * served only through the FileEntity whose data file it is, never to its creator or an administrator by its ID alone.
+	 */
+	Set<String> getFileHandleIdsRequiringEntityAuthorization(List<String> fileHandleIds);
+
+	/**
+	 * @param entityId the entity to disregard, or null to disregard none
+	 * @return whether a version of an entity other than the given one has as its data file the given FileHandle or
+	 *         another FileHandle on the same bucket and key
+	 */
+	boolean isDataFileOfAnotherEntity(String fileHandleId, Long entityId);
 	
 	/**
 	 * Given a list of {@link FileHandle} ids, gets the sub-set of ids that are previews mapped to the originating file handle id.

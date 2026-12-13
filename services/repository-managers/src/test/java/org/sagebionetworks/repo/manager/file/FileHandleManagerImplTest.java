@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -440,6 +441,51 @@ public class FileHandleManagerImplTest {
 		when(mockAuthorizationManager.canAccessRawFileHandleByCreator(mockUser, handleId, validResults.getCreatedBy())).thenReturn(AuthorizationStatus.authorized());
 		FileHandle handle = manager.getRawFileHandle(mockUser, handleId);
 		assertEquals(validResults, handle, "failed to get the handle");
+	}
+
+	@Test
+	public void testGetRawFileHandleForContentReadWithUnprotectedFile() {
+		String handleId = "123";
+		when(mockFileHandleDao.get(handleId)).thenReturn(validResults);
+		when(mockAuthorizationManager.canAccessRawFileHandleByCreator(mockUser, handleId, validResults.getCreatedBy()))
+				.thenReturn(AuthorizationStatus.authorized());
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(handleId))).thenReturn(Set.of());
+
+		// call under test
+		FileHandle handle = manager.getRawFileHandleForContentRead(mockUser, handleId);
+
+		assertEquals(validResults, handle);
+	}
+
+	@Test
+	public void testGetRawFileHandleForContentReadWithStorageRequiringEntityAuthorization() {
+		String handleId = "123";
+		when(mockFileHandleDao.get(handleId)).thenReturn(validResults);
+		when(mockAuthorizationManager.canAccessRawFileHandleByCreator(mockUser, handleId, validResults.getCreatedBy()))
+				.thenReturn(AuthorizationStatus.authorized());
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(handleId))).thenReturn(Set.of(handleId));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.getRawFileHandleForContentRead(mockUser, handleId);
+		}).getMessage();
+
+		assertEquals("Synapse does not read the content of a file whose storage requires entity authorization.", message);
+	}
+
+	@Test
+	public void testGetRawFileHandleForContentReadWithNonCreator() {
+		String handleId = "123";
+		when(mockFileHandleDao.get(handleId)).thenReturn(validResults);
+		when(mockAuthorizationManager.canAccessRawFileHandleByCreator(mockUser, handleId, validResults.getCreatedBy()))
+				.thenReturn(AuthorizationStatus.accessDenied("not the creator"));
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.getRawFileHandleForContentRead(mockUser, handleId);
+		});
+
+		verify(mockFileHandleDao, never()).getFileHandleIdsRequiringEntityAuthorization(any(List.class));
 	}
 
 	@Test
@@ -1209,6 +1255,54 @@ public class FileHandleManagerImplTest {
 		assertEquals(expectedURL, redirectURL);
 	}
 	
+	@Test
+	public void testGetRedirectURLForFileHandleWithStorageRequiringEntityAuthorization() throws Exception {
+		S3FileHandle s3FileHandle = new S3FileHandle();
+		s3FileHandle.setId("123");
+		s3FileHandle.setCreatedBy(mockUser.getId().toString());
+		s3FileHandle.setBucketName("bucket");
+		s3FileHandle.setKey("key");
+		s3FileHandle.setStatus(FileHandleStatus.AVAILABLE);
+		when(mockFileHandleDao.get(s3FileHandle.getId())).thenReturn(s3FileHandle);
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(s3FileHandle.getId())))
+				.thenReturn(Set.of(s3FileHandle.getId()));
+
+		FileHandleUrlRequest request = new FileHandleUrlRequest(mockUser, s3FileHandle.getId());
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.getRedirectURLForFileHandle(request);
+		}).getMessage();
+
+		assertEquals("The storage location of this FileHandle requires its URL to be requested through the FileEntity whose data file it is.", message);
+		verify(mockS3Client, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
+		verifyNoMoreInteractions(messenger);
+	}
+
+	@Test
+	public void testGetRedirectURLForFileHandleWithStorageRequiringEntityAuthorizationAsAdmin() throws Exception {
+		UserInfo admin = new UserInfo(true, 111L, DEFAULT_REALM_ID);
+		S3FileHandle s3FileHandle = new S3FileHandle();
+		s3FileHandle.setId("123");
+		s3FileHandle.setCreatedBy(mockUser.getId().toString());
+		s3FileHandle.setBucketName("bucket");
+		s3FileHandle.setKey("key");
+		s3FileHandle.setStatus(FileHandleStatus.AVAILABLE);
+		when(mockFileHandleDao.get(s3FileHandle.getId())).thenReturn(s3FileHandle);
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(s3FileHandle.getId())))
+				.thenReturn(Set.of(s3FileHandle.getId()));
+
+		FileHandleUrlRequest request = new FileHandleUrlRequest(admin, s3FileHandle.getId());
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.getRedirectURLForFileHandle(request);
+		});
+
+		verify(mockS3Client, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
+		verifyNoMoreInteractions(messenger);
+	}
+
 	@Test
 	public void testGetRedirectURLForFileHandleWithUserContextNull() throws Exception {		
 		mockUser.setContext(null);
@@ -2137,6 +2231,22 @@ public class FileHandleManagerImplTest {
 
 		assertThrows(UnauthorizedException.class, () -> manager.createS3FileHandleCopy(mockUser, "123", null, "image"));
 	}
+
+	@Test
+	public void testCreateS3FileHandleCopyWithStorageRequiringEntityAuthorization() {
+		when(mockFileHandleDao.get("123")).thenReturn(createS3FileHandle());
+		when(mockAuthorizationManager.canAccessRawFileHandleByCreator(mockUser, "123", "987"))
+				.thenReturn(AuthorizationStatus.authorized());
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of("123"))).thenReturn(Set.of("123"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createS3FileHandleCopy(mockUser, "123", "newname.png", "image");
+		}).getMessage();
+
+		assertEquals("A file whose storage requires entity authorization cannot be copied.", message);
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
 	
 	@Test
 	public void testgetFileHandleAndUrlBatchWithUserNull() {
@@ -2804,6 +2914,37 @@ public class FileHandleManagerImplTest {
 
 		assertEquals(newFileHandle, second.getNewFileHandle());
 
+	}
+
+	@Test
+	public void testCopyFileHandlesWithStorageRequiringEntityAuthorization() {
+		FileHandleAssociation protectedFile = new FileHandleAssociation().setAssociateObjectId("syn1")
+				.setAssociateObjectType(FileHandleAssociateType.FileEntity).setFileHandleId("1");
+		FileHandleAssociation unprotectedFile = new FileHandleAssociation().setAssociateObjectId("syn2")
+				.setAssociateObjectType(FileHandleAssociateType.FileEntity).setFileHandleId("2");
+		BatchFileHandleCopyRequest batch = new BatchFileHandleCopyRequest().setCopyRequests(List.of(
+				new FileHandleCopyRequest().setOriginalFile(protectedFile), new FileHandleCopyRequest().setOriginalFile(unprotectedFile)));
+		// The caller may download both through their entities
+		when(mockAuthorizationManager.canDownLoadFile(mockUser, List.of(protectedFile, unprotectedFile))).thenReturn(List.of(
+				new FileHandleAssociationAuthorizationStatus(protectedFile, AuthorizationStatus.authorized()),
+				new FileHandleAssociationAuthorizationStatus(unprotectedFile, AuthorizationStatus.authorized())));
+		S3FileHandle one = new S3FileHandle().setId("1").setCreatedBy("999").setFileName("one.csv").setBucketName("bucket").setKey("data/one.csv");
+		S3FileHandle two = new S3FileHandle().setId("2").setCreatedBy("999").setFileName("two.csv").setBucketName("bucket").setKey("other/two.csv");
+		when(mockFileHandleDao.getAllFileHandlesBatch(Set.of("1", "2"))).thenReturn(Map.of("1", one, "2", two));
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(argThat(ids -> Set.copyOf(ids).equals(Set.of("1", "2")))))
+				.thenReturn(Set.of("1"));
+		when(mockIdGenerator.generateNewId(IdType.FILE_IDS)).thenReturn(789L);
+
+		// call under test
+		BatchFileHandleCopyResult result = manager.copyFileHandles(mockUser, batch);
+
+		List<FileHandleCopyResult> copyResults = result.getCopyResults();
+		assertEquals(new FileHandleCopyResult().setOriginalFileHandleId("1").setFailureCode(FileResultFailureCode.UNAUTHORIZED),
+				copyResults.get(0));
+		assertEquals("2", copyResults.get(1).getOriginalFileHandleId());
+		assertNull(copyResults.get(1).getFailureCode());
+		assertEquals("789", copyResults.get(1).getNewFileHandle().getId());
+		verify(mockFileHandleDao).createBatch(List.of(copyResults.get(1).getNewFileHandle()));
 	}
 
 	@Test

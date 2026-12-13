@@ -67,7 +67,7 @@ public class TableCSVAppenderPreviewWorkerTest {
 		fileHandle = new S3FileHandle();
 		fileHandle.setBucketName("bucketName");
 		fileHandle.setKey("key");
-		when(mockFileHandleManager.getRawFileHandle(any(UserInfo.class), anyString())).thenReturn(fileHandle);
+		when(mockFileHandleManager.getRawFileHandleForContentRead(any(UserInfo.class), anyString())).thenReturn(fileHandle);
 		
 		fileMetadata = new ObjectMetadata();
 		when(mockS3Client.getObjectMetadata(anyString(), anyString())).thenReturn(fileMetadata);

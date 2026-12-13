@@ -355,21 +355,20 @@ public class AuthorizationManagerImpl implements AuthorizationManager {
 		// object.
 		Set<String> associatedFileHandleIds = fileHandleAssociationSwitch.getFileHandleIdsAssociatedWithObject(fileHandleIds,
 						associatedObjectId, associationType);
-		// Which file handles did the user create.
-		Set<String> fileHandlesCreatedByUser = fileHandleDao.getFileHandleIdsCreatedByUser(user.getId(), fileHandleIds);
+		// The creator of a file, or an admin, can download it unless its storage requires entity authorization
+		Set<String> fileHandlesWithCreatorOrAdminShortcut = user.isAdmin()
+				? withoutFileHandlesRequiringEntityAuthorization(fileHandleIds)
+				: fileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(user.getId(), fileHandleIds);
 		for (String fileHandleId : fileHandleIds) {
-			
-			if (fileHandlesCreatedByUser.contains(fileHandleId) || user.isAdmin()) {
-				// The user is the creator of the file or and admin so they can
-				// download it.
+			if (fileHandlesWithCreatorOrAdminShortcut.contains(fileHandleId)) {
 				results.add(new FileHandleAuthorizationStatus(fileHandleId,
 						AuthorizationStatus.authorized()));
 			} else {
 				/*
-				 * The user is not an admin and they are not the creator of the
-				 * file. Therefore they can only download the file if they have
-				 * the download permission on the associated object and the
-				 * fileHandle is actually associated with the object.
+				 * The user takes no creator or admin shortcut. Therefore they
+				 * can only download the file if they have the download
+				 * permission on the associated object and the fileHandle is
+				 * actually associated with the object.
 				 */
 				if (associatedFileHandleIds.contains(fileHandleId)) {
 					results.add(new FileHandleAuthorizationStatus(fileHandleId,
@@ -386,6 +385,12 @@ public class AuthorizationManagerImpl implements AuthorizationManager {
 		return results;
 	}
 	
+	private Set<String> withoutFileHandlesRequiringEntityAuthorization(List<String> fileHandleIds) {
+		Set<String> result = new HashSet<>(fileHandleIds);
+		result.removeAll(fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(fileHandleIds));
+		return result;
+	}
+
 	/**
 	 * Create an access denied status for a file handle not associated with the requested object.
 	 * @param fileHandleId

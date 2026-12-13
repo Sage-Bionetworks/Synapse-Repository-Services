@@ -11,6 +11,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -733,6 +734,35 @@ public class ProjectSettingsManagerImplUnitTest {
 		verify(mockStorageLocationSetting).setCreatedOn(any());
 	}
 	
+	@Test
+	public void testCreateStorageLocationWithEntityAuthorizationAndSts() {
+		ExternalS3StorageLocationSetting storageLocation = new ExternalS3StorageLocationSetting().setBucket("bucket")
+				.setStsEnabled(true).setRequireEntityAuthorization(true);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// Call under test
+			projectSettingsManagerImpl.createStorageLocationSetting(userInfo, storageLocation);
+		}).getMessage();
+
+		assertEquals("A storage location cannot both require entity authorization and enable STS.", message);
+		verify(projectSettingsManagerImpl, never()).processStorageLocation(any(), any());
+		verifyNoInteractions(mockStorageLocationDAO);
+	}
+
+	@Test
+	public void testCreateStorageLocationWithEntityAuthorizationAndNoSts() {
+		ExternalS3StorageLocationSetting storageLocation = new ExternalS3StorageLocationSetting().setBucket("bucket")
+				.setStsEnabled(false).setRequireEntityAuthorization(true).setUploadType(UploadType.S3);
+		doNothing().when(projectSettingsManagerImpl).processStorageLocation(userInfo, storageLocation);
+		when(mockStorageLocationDAO.create(storageLocation)).thenReturn(STORAGE_LOCATION_ID);
+		when(mockStorageLocationDAO.get(STORAGE_LOCATION_ID)).thenReturn(storageLocation);
+
+		// Call under test
+		ExternalS3StorageLocationSetting created = projectSettingsManagerImpl.createStorageLocationSetting(userInfo, storageLocation);
+
+		assertEquals(storageLocation, created);
+	}
+
 	@Test
 	public void testCreateStorageLocationWithNullUser() {
 		UserInfo userInfo = null;

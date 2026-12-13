@@ -245,6 +245,10 @@ public class ProjectSettingsManagerImpl implements ProjectSettingsManager {
 			throws DatastoreException, NotFoundException {
 		ValidateArgument.required(userInfo, "The user");
 		ValidateArgument.required(storageLocationSetting, "The storage location");
+		// STS credentials read every file under the base key, through no entity
+		ValidateArgument.requirement(
+				!(Boolean.TRUE.equals(storageLocationSetting.getRequireEntityAuthorization()) && isStsStorageLocationSetting(storageLocationSetting)),
+				"A storage location cannot both require entity authorization and enable STS.");
 
 		this.processStorageLocation(userInfo, storageLocationSetting);
 

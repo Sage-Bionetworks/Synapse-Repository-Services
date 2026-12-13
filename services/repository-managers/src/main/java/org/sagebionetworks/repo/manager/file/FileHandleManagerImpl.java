@@ -253,6 +253,19 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	}
 
 	@Override
+	public FileHandle getRawFileHandleForContentRead(UserInfo userInfo, String handleId) {
+		FileHandle handle = getRawFileHandle(userInfo, handleId);
+		throwIfRequiringEntityAuthorization(handleId, "Synapse does not read the content of a file whose storage requires entity authorization.");
+		return handle;
+	}
+
+	private void throwIfRequiringEntityAuthorization(String fileHandleId, String message) {
+		if (!fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(fileHandleId)).isEmpty()) {
+			throw new UnauthorizedException(message);
+		}
+	}
+
+	@Override
 	public FileHandle getRawFileHandleUnchecked(String handleId) {
 		ValidateArgument.required(handleId, "Handle ID");
 		return fileHandleDao.get(handleId);
@@ -332,6 +345,8 @@ public class FileHandleManagerImpl implements FileHandleManager {
 			throw new UnauthorizedException(
 					"Only the user that created the FileHandle can get the URL of the file.");
 		}
+		throwIfRequiringEntityAuthorization(fileHandleId,
+				"The storage location of this FileHandle requires its URL to be requested through the FileEntity whose data file it is.");
 		return getURLForFileHandle(userInfo, handle);
 	}
 	
@@ -1309,6 +1324,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 			throw new UnauthorizedException("Only the creator of a file handle can create a copy. File handle id=" + handleIdToCopyFrom
 					+ " is not owned by you");
 		}
+		throwIfRequiringEntityAuthorization(handleIdToCopyFrom, "A file whose storage requires entity authorization cannot be copied.");
 
 		newS3FileHandle.setId(null);
 		newS3FileHandle.setCreatedBy(getUserId(userInfo));
@@ -1478,12 +1494,16 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		List<FileHandle> toCreate = new ArrayList<FileHandle>();
 		// lookup the file handles.
 		Map<String, FileHandle> fileHandles = fileHandleDao.getAllFileHandlesBatch(fileHandleIdsToFetch);
+		// A copy would be a second file handle on the object, outside the one entity that serves it
+		Set<String> requiringEntityAuthorization = fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(new ArrayList<>(fileHandleIdsToFetch));
 
 		for(FileHandleCopyResult fhcr: copyResults){
 			if(fhcr.getFailureCode() == null){
 				FileHandle original = fileHandles.get(fhcr.getOriginalFileHandleId());
 				if(original == null){
 					fhcr.setFailureCode(FileResultFailureCode.NOT_FOUND);
+				}else if(requiringEntityAuthorization.contains(fhcr.getOriginalFileHandleId())){
+					fhcr.setFailureCode(FileResultFailureCode.UNAUTHORIZED);
 				}else{
 					FileHandle newFileHandle = FileHandleCopyUtils.createCopy(userId, original, map.get(fhcr.getOriginalFileHandleId()), idGenerator.generateNewId(IdType.FILE_IDS).toString());
 					toCreate.add(newFileHandle);

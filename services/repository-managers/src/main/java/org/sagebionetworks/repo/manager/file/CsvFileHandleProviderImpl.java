@@ -29,7 +29,7 @@ public class CsvFileHandleProviderImpl implements CsvFileHandleProvider {
 	public CSVReader getCsvReader(UserInfo user, String fileHandleId, CsvTableDescriptor csvDescriptor) {
 		ValidateArgument.required(user, "The user");
 		ValidateArgument.required(fileHandleId, "The fileHandleId");
-		return getCsvReader(fileHandleManager.getRawFileHandle(user, fileHandleId), csvDescriptor);
+		return getCsvReader(fileHandleManager.getRawFileHandleForContentRead(user, fileHandleId), csvDescriptor);
 	}
 	
 	@Override
