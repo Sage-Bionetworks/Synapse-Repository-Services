@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The backend container's entry point:
-#   build   install the checkout's modules (no tests) into local/.m2; extra arguments go to Maven
+#   build   install the checkout's modules (no tests), and the Mockito agent the unit tests load, into local/.m2; extra
+#           arguments go to Maven
 #   run     serve the repo and workers WARs with cargo's Tomcat, as the integration tests do
 #   it      run the integration tests against the running stack; extra arguments go to Maven (-Dit.test=...)
 set -euo pipefail
@@ -9,7 +10,14 @@ cd /synapse
 MVN=(mvn -B -ntp -Dmaven.repo.local=/synapse/local/.m2 -Dmaven.repo.local.tail=/host-m2
 	-Dmaven.repo.local.tail.ignoreAvailability=true)
 case "${1:-}" in
-	build) shift; exec "${MVN[@]}" -q install -Dmaven.test.skip=true "$@" ;;
+	build)
+		shift
+		"${MVN[@]}" -q install -Dmaven.test.skip=true "$@"
+		# surefire's argLine (the root pom) loads Mockito's agent from local/.m2 by its path, so it must be there and not
+		# only in the tail: resolved without the tail, Maven downloads it there. From /, Maven reads no project.
+		mockito=$(sed -n 's:.*<mockito.version>\(.*\)</mockito.version>.*:\1:p' pom.xml)
+		cd / && exec mvn -B -ntp -q -Dmaven.repo.local=/synapse/local/.m2 dependency:get -Dtransitive=false \
+			-Dartifact="org.mockito:mockito-core:$mockito" ;;
 	run) cd integration-test && exec "${MVN[@]}" cargo:run ;;
 	# failsafe's goals alone, so the tests use the running stack in place of a Tomcat of their own
 	it) shift; cd integration-test && exec "${MVN[@]}" test-compile failsafe:integration-test failsafe:verify "$@" ;;
