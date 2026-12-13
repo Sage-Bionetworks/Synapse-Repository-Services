@@ -75,6 +75,11 @@ def main():
     admin = call("GET", "/admin/user/1/token", basic=True)["accessToken"]
     call("POST", "/admin/feature/DATA_DOWNLOAD_THROUGH_CLOUDFRONT/status",
          {"feature": "DATA_DOWNLOAD_THROUGH_CLOUDFRONT", "enabled": False}, admin)
+    # The web client's first page asks for each view type's default columns at once, and on an empty
+    # database those requests race to create the same column models; creating them here first avoids it
+    for query in ("viewEntityType=entityview&viewTypeMask=1", "viewEntityType=submissionview",
+                  "viewEntityType=dataset", "viewEntityType=datasetcollection"):
+        call("GET", f"/column/tableview/defaults?{query}", token=admin)
 
     user = certified_user(admin, USER_NAME, read_json(USER_STATE).get("password"))
     write_private(USER_STATE, json.dumps({**user, "userId": int(user["userId"])}, indent=2))
@@ -85,6 +90,7 @@ authtoken = {user["accessToken"]}
 repoEndpoint = {BASE}/repo/v1
 authEndpoint = {BASE}/auth/v1
 fileHandleEndpoint = {BASE}/file/v1
+portalEndpoint = http://127.0.0.1:8888/
 """)
 
     print(f"seeded: {USER_NAME} ({user['userId']}) in local/.state/user.json")

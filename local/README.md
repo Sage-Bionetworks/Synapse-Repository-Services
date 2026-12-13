@@ -93,6 +93,7 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | OpenSearch (search, search indexes, semantic search) | Off: the search index worker logs a failure for each entity and wiki change, and carries on | `org.sagebionetworks.opensearch.enabled=false` |
 | Bedrock agents and AgentCore (the AI assistant, code interpreter) | Off | `org.sagebionetworks.bedrock.enabled=false` |
 | Grid real-time sessions (API Gateway websockets) | Off | `org.sagebionetworks.grid.websocket.enabled=false` |
+| Per-user request throttles | Off | `org.sagebionetworks.request.throttle.enabled=false` |
 | Google Cloud storage, DataCite DOIs, DocuSign | Off | Their existing `*.enabled` properties |
 | Athena and Glue (the monthly statistics) | Not emulated: the statistics workers log a failure each cycle and carry on | None needed |
 | Notification markdown | A local copy of Synapse's markdown service | `org.sagebionetworks.markdown.service.endpoint.template` |
@@ -101,6 +102,7 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | Sign-in through Google, ORCID and the other identity providers | Their public discovery documents are read, but sign-in through them is not set up | None |
 | The lists of buckets, topics and queues | Read from GitHub's Synapse-Stack-Builder by every `up`, unless `STACK_BUILDER_DIR` names a checkout | `STACK_BUILDER_REF` |
 | Downloads through CloudFront | Off, so downloads are presigned LocalStack URLs | The `DATA_DOWNLOAD_THROUGH_CLOUDFRONT` feature, turned off by `local/seed.py` |
+| `//` in request paths | Merged by an nginx front door, as production's proxy does | `local/nginx.conf` |
 
 Every property defaults to what a real stack uses, so none of this changes a stack that does not set it.
 A feature that is off fails when it is called, and the rest of the stack works without it.

@@ -81,10 +81,19 @@ services:
       # Packaging the workers WAR needs more than 2 GB
       MAVEN_OPTS: -Xms256m -Xmx3g
     ports:
-      - "127.0.0.1:8080:8080"
+      # The host's :8080 is the nginx front door (proxy, :8082 inside); Tomcat itself is :8080 inside this network
+      - "127.0.0.1:8080:8082"
     depends_on:
       mysql: {condition: service_healthy}
       localstack: {condition: service_healthy}
+
+  proxy:
+    # Merges // in request paths, as production's proxy does
+    image: nginx:1.29-alpine
+    network_mode: service:backend
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on: [backend]
 
   markdown:
     # Synapse's markdown-to-HTML service, which renders every notification, on :8089 in the backend's network
