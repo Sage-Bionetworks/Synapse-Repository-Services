@@ -15,11 +15,6 @@ import boto3
 # The stack and instance that local/settings.xml gives the backend
 PROPERTIES = {element.tag.rpartition("}")[2]: element.text for element in ElementTree.parse("/settings.xml").iter()}
 STACK, INSTANCE = PROPERTIES["org.sagebionetworks.stack"], PROPERTIES["org.sagebionetworks.stack.instance"]
-# Pages on this machine, such as the web client and synapse-web-monorepo's apps, upload to the buckets directly; a page
-# on any other origin may not read or write them
-CORS = {"CORSRules": [{"AllowedOrigins": ["http://localhost:*", "http://127.0.0.1:*"],
-                       "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
-                       "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3000}]}
 
 aws = {"endpoint_url": "http://localhost:4566", "region_name": "us-east-1",
        "aws_access_key_id": "test", "aws_secret_access_key": "test"}
@@ -39,7 +34,6 @@ with open("/stack-builder/kinesis-log-streams.json") as f:
 
 def bucket(name):
     s3.create_bucket(Bucket=name)
-    s3.put_bucket_cors(Bucket=name, CORSConfiguration=CORS)
 
 
 def topic(name):

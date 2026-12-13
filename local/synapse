@@ -136,16 +136,16 @@ case "${1:-}" in
 			! running backend || "${DC[@]}" restart backend
 		fi
 		"${DC[@]}" up -d backend
-		# proxy and markdown share the backend's network: recreate them with it, or they keep the old one
-		"${DC[@]}" up -d --build --force-recreate --no-deps proxy markdown
+		# markdown shares the backend's network: recreate it with it, or it keeps the old one
+		"${DC[@]}" up -d --build --force-recreate --no-deps markdown
 		wait_backend
 		seed
 		addresses ;;
 	restart)
 		build
 		"${DC[@]}" restart backend
-		# proxy and markdown share the backend's network, so they restart with it
-		"${DC[@]}" up -d --force-recreate --no-deps proxy markdown
+		# markdown shares the backend's network, so it restarts with it
+		"${DC[@]}" up -d --force-recreate --no-deps markdown
 		wait_backend ;;
 	verify)
 		require_running
