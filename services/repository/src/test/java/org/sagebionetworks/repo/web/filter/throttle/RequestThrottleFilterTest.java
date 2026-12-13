@@ -17,7 +17,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
-import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.cloudwatch.Consumer;
 import org.sagebionetworks.cloudwatch.ProfileData;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
@@ -36,8 +35,6 @@ public class RequestThrottleFilterTest {
 	private RequestThrottlerCleanup mockRequestThrottlerCleanup;
 	@Mock
 	private Consumer mockConsumer;
-	@Mock
-	private StackConfiguration mockStackConfiguration;
 
 	private MockHttpServletRequest mockRequest;
 	private MockHttpServletResponse mockResponse;
@@ -52,7 +49,7 @@ public class RequestThrottleFilterTest {
 
 	@Before
 	public void setUp() throws Exception{
-		filter = new RequestThrottleFilter(mockRequestThrottler, mockStackConfiguration);
+		filter = new RequestThrottleFilter(mockRequestThrottler);
 
 		mockRequest = new MockHttpServletRequest();
 		mockResponse = new MockHttpServletResponse();
@@ -64,21 +61,6 @@ public class RequestThrottleFilterTest {
 		mockRequest.setCookies(new Cookie(SESSION_ID_COOKIE_NAME, sessionId));
 
 		ReflectionTestUtils.setField(filter, "consumer", mockConsumer);
-		when(mockStackConfiguration.getRequestThrottleEnabled()).thenReturn(true);
-	}
-
-	@Test
-	public void testDoFilterWithThrottleDisabled() throws Exception {
-		when(mockStackConfiguration.getRequestThrottleEnabled()).thenReturn(false);
-		// a signed-in user's request, which the throttler would otherwise see
-		mockRequest.setParameter(AuthorizationConstants.ANONYMOUS_PARAM, "false");
-
-		//method under test
-		filter.doFilter(mockRequest, mockResponse, mockFilterChain);
-
-		verify(mockFilterChain).doFilter(mockRequest, mockResponse);
-		verifyNoMoreInteractions(mockRequestThrottler);
-		verifyNoMoreInteractions(mockFilterChain);
 	}
 
 	@Test
