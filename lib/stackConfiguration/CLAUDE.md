@@ -23,6 +23,8 @@ Two factories coexist while the codebase migrates from AWS SDK v1 to v2:
 
 **New AWS clients should use `AwsClientFactoryV2` (v2).** When a subsystem still needs a v1 client, reuse the adapter rather than constructing a parallel credential chain.
 
+Build v1 clients only through `AwsClientFactory`: it sends them to `AWS_ENDPOINT_URL` when that is set (LocalStack, in `./local/synapse`), as the v2 SDK does on its own. A v1 client built anywhere else calls real AWS from a local stack.
+
 ## Constraints
 
 - **No secrets in code or config committed here** — property *names* only; values come from the deployed stack.
