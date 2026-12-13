@@ -447,6 +447,78 @@ public class DBOAccessRequirementDAOImplTest {
 		assertEquals(updated, accessRequirementDAO.get(created.getId().toString()));
 	}
 
+	@Test
+	public void testCRUDWithManagedACTAccessRequirementDelegatedClientIds() {
+		ManagedACTAccessRequirement ar = new ManagedACTAccessRequirement();
+		ar.setCreatedBy(individualGroup.getId());
+		ar.setCreatedOn(new Date());
+		ar.setModifiedBy(individualGroup.getId());
+		ar.setModifiedOn(new Date());
+		ar.setEtag("etag");
+		ar.setAccessType(ACCESS_TYPE.DOWNLOAD);
+		ar.setVersionNumber(1L);
+		ar.setSubjectIds(Arrays.asList(AccessRequirementUtilsTest.createRestrictableObjectDescriptor(node.getId())));
+		ar.setIsTwoFaRequired(false);
+		ar.setDelegatedClientIds(new ArrayList<>(List.of("1001", "1002")));
+
+		// call under test
+		ManagedACTAccessRequirement created = (ManagedACTAccessRequirement) accessRequirementDAO.create(ar);
+
+		ManagedACTAccessRequirement fetched = (ManagedACTAccessRequirement) accessRequirementDAO.get(created.getId().toString());
+		assertEquals(created, fetched);
+		assertEquals(List.of("1001", "1002"), fetched.getDelegatedClientIds());
+
+		fetched.setDelegatedClientIds(new ArrayList<>(List.of("1003")));
+		fetched.setVersionNumber(fetched.getVersionNumber() + 1);
+
+		// call under test
+		ManagedACTAccessRequirement updated = (ManagedACTAccessRequirement) accessRequirementDAO.update(fetched);
+
+		assertEquals(List.of("1003"), updated.getDelegatedClientIds());
+		assertEquals(updated, accessRequirementDAO.get(created.getId().toString()));
+
+		updated.setDelegatedClientIds(null);
+		updated.setVersionNumber(updated.getVersionNumber() + 1);
+
+		// call under test
+		ManagedACTAccessRequirement cleared = (ManagedACTAccessRequirement) accessRequirementDAO.update(updated);
+
+		assertNull(cleared.getDelegatedClientIds());
+		assertEquals(cleared, accessRequirementDAO.get(created.getId().toString()));
+	}
+
+	@Test
+	public void testCRUDWithJsonSchemaAccessRequirementDelegatedClientIds() {
+		JsonSchemaAccessRequirement ar = new JsonSchemaAccessRequirement();
+		ar.setCreatedBy(individualGroup.getId());
+		ar.setCreatedOn(new Date());
+		ar.setModifiedBy(individualGroup.getId());
+		ar.setModifiedOn(new Date());
+		ar.setEtag("etag");
+		ar.setAccessType(ACCESS_TYPE.DOWNLOAD);
+		ar.setVersionNumber(1L);
+		ar.setSubjectIds(Arrays.asList(AccessRequirementUtilsTest.createRestrictableObjectDescriptor(node.getId())));
+		ar.setIsTwoFaRequired(false);
+		ar.setFormTemplateRef(new FormTemplateReference().setTemplateId("123").setTemplateVersionNumber(1L));
+		ar.setDelegatedClientIds(new ArrayList<>(List.of("1001")));
+
+		// call under test
+		JsonSchemaAccessRequirement created = (JsonSchemaAccessRequirement) accessRequirementDAO.create(ar);
+
+		JsonSchemaAccessRequirement fetched = (JsonSchemaAccessRequirement) accessRequirementDAO.get(created.getId().toString());
+		assertEquals(created, fetched);
+		assertEquals(List.of("1001"), fetched.getDelegatedClientIds());
+
+		fetched.setDelegatedClientIds(new ArrayList<>(List.of("1002", "1003")));
+		fetched.setVersionNumber(fetched.getVersionNumber() + 1);
+
+		// call under test
+		JsonSchemaAccessRequirement updated = (JsonSchemaAccessRequirement) accessRequirementDAO.update(fetched);
+
+		assertEquals(List.of("1002", "1003"), updated.getDelegatedClientIds());
+		assertEquals(updated, accessRequirementDAO.get(created.getId().toString()));
+	}
+
 	/*
 	 * PLFM-3300
 	 */

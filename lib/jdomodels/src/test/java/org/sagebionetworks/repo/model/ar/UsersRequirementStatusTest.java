@@ -45,4 +45,49 @@ public class UsersRequirementStatusTest {
 		// call under test
 		assertFalse(status.isIdentityProviderRequirementMet(null));
 	}
+
+	@Test
+	public void testIsDelegatedClientRequirementMetWithNoRestriction() {
+		UsersRequirementStatus status = new UsersRequirementStatus().withDelegatedClientIds(null);
+
+		assertFalse(status.hasDelegatedClientRequirement());
+		// call under test
+		assertTrue(status.isDelegatedClientRequirementMet(null));
+		assertTrue(status.isDelegatedClientRequirementMet("1001"));
+	}
+
+	@Test
+	public void testIsDelegatedClientRequirementMetWithEmptyList() {
+		UsersRequirementStatus status = new UsersRequirementStatus().withDelegatedClientIds(List.of());
+
+		assertFalse(status.hasDelegatedClientRequirement());
+		// call under test
+		assertTrue(status.isDelegatedClientRequirementMet(null));
+	}
+
+	@Test
+	public void testIsDelegatedClientRequirementMetWithListedClient() {
+		UsersRequirementStatus status = new UsersRequirementStatus().withDelegatedClientIds(List.of("1001", "1002"));
+
+		assertTrue(status.hasDelegatedClientRequirement());
+		// call under test
+		assertTrue(status.isDelegatedClientRequirementMet("1002"));
+	}
+
+	@Test
+	public void testIsDelegatedClientRequirementMetWithOtherClient() {
+		UsersRequirementStatus status = new UsersRequirementStatus().withDelegatedClientIds(List.of("1001"));
+
+		// call under test
+		assertFalse(status.isDelegatedClientRequirementMet("1003"));
+	}
+
+	@Test
+	public void testIsDelegatedClientRequirementMetWithNoActor() {
+		// An immutable list throws when asked whether it contains null
+		UsersRequirementStatus status = new UsersRequirementStatus().withDelegatedClientIds(List.of("1001"));
+
+		// call under test
+		assertFalse(status.isDelegatedClientRequirementMet(null));
+	}
 }

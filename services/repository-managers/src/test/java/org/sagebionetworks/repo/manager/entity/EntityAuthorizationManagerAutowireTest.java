@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ANONYMOUS_USERS_HAVE_ONLY_READ_ACCESS_PERMISSION;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_CANNOT_REMOVE_ACL_OF_PROJECT;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_CERTIFIED_USER_CONTENT;
+import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ENTITY_IN_TRASH_TEMPLATE;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_YOU_LACK_ACCESS_TO_REQUESTED_ENTITY_TEMPLATE;
@@ -48,6 +49,7 @@ import org.sagebionetworks.repo.model.UserGroup;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.AuthenticationDAO;
 import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.NewUser;
 import org.sagebionetworks.repo.model.dbo.dao.DataTypeDao;
 import org.sagebionetworks.repo.model.helper.AccessControlListObjectHelper;
@@ -2351,5 +2353,203 @@ public class EntityAuthorizationManagerAutowireTest {
 		AuthorizationStatus newStatus = entityAuthManager.canCreateWiki(entityId, user);
 		assertNotNull(newStatus);
 		assertTrue(newStatus.isAuthorized());
+	}
+
+	private static final String DELEGATED_CLIENT_ID = "1001";
+
+	private Node delegatedClientFile;
+	private Long delegatedClientRequirementId;
+
+	/**
+	 * Creates a file created by userOne in a project whose access requirement lists a delegated client, and gives userTwo
+	 * the given access and userOne DOWNLOAD on the project.
+	 */
+	private void setupFileUnderDelegatedClientRequirement(Set<ACCESS_TYPE> userTwoAccess) {
+		Node project = nodeDaoHelper.create(n -> {
+			n.setName("aProject");
+			n.setCreatedByPrincipalId(userOne.getId());
+		});
+		delegatedClientFile = nodeDaoHelper.create(n -> {
+			n.setName("aFile");
+			n.setCreatedByPrincipalId(userOne.getId());
+			n.setParentId(project.getId());
+			n.setNodeType(EntityType.file);
+		});
+		aclHelper.create((a) -> {
+			a.setId(project.getId());
+			a.setResourceAccess(Set.of(new ResourceAccess().setPrincipalId(userTwo.getId()).setAccessType(userTwoAccess),
+					createResourceAccess(userOne.getId(), ACCESS_TYPE.DOWNLOAD)));
+		});
+		delegatedClientRequirementId = managedHelper.create(a -> {
+			a.setCreatedBy(userOne.getId().toString());
+			a.getSubjectIds().get(0).setId(project.getId());
+			a.setDelegatedClientIds(List.of(DELEGATED_CLIENT_ID));
+		}).getId();
+	}
+
+	private void approveForDelegatedClientRequirement(UserInfo accessor) {
+		ManagedACTAccessRequirement requirement = (ManagedACTAccessRequirement) accessRequirementDAO
+				.get(delegatedClientRequirementId.toString());
+		accessApprovalHelper.create(a -> {
+			a.setCreatedBy(userOne.getId().toString());
+			a.setSubmitterId(accessor.getId().toString());
+			a.setRequirementId(requirement.getId());
+			a.setRequirementVersion(requirement.getVersionNumber());
+			a.setState(ApprovalState.APPROVED);
+			a.setAccessorId(accessor.getId().toString());
+		});
+	}
+
+	private String downloadDeniedMessage(UserInfo user) {
+		return assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			entityAuthManager.hasAccess(user, delegatedClientFile.getId(), ACCESS_TYPE.DOWNLOAD).checkAuthorizationOrElseThrow();
+		}).getMessage();
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementApprovedAndSession() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		approveForDelegatedClientRequirement(userTwo);
+		userTwo.setContext(new CallersContext().setSessionId("session"));
+
+		assertEquals(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED, downloadDeniedMessage(userTwo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementApprovedAndRunTokenWithoutActor() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		approveForDelegatedClientRequirement(userTwo);
+		userTwo.setContext(new CallersContext().setSessionId("session").setTaskId(11L).setTaskRunId(22L));
+
+		assertEquals(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED, downloadDeniedMessage(userTwo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementApprovedAndListedActor() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		approveForDelegatedClientRequirement(userTwo);
+		userTwo.setContext(new CallersContext().setSessionId("session").setActorClientId(DELEGATED_CLIENT_ID));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userTwo, delegatedClientFile.getId(), ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementExemptAndListedActor() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.UPDATE, ACCESS_TYPE.DELETE, ACCESS_TYPE.DOWNLOAD));
+		aclHelper.create((a) -> {
+			a.setId(delegatedClientRequirementId.toString());
+			a.setResourceAccess(Set.of(createResourceAccess(userTwo.getId(), ACCESS_TYPE.EXEMPTION_ELIGIBLE)));
+		}, ObjectType.ACCESS_REQUIREMENT);
+		userTwo.setContext(new CallersContext().setSessionId("session").setActorClientId(DELEGATED_CLIENT_ID));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userTwo, delegatedClientFile.getId(), ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementExemptAndSession() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.UPDATE, ACCESS_TYPE.DELETE, ACCESS_TYPE.DOWNLOAD));
+		aclHelper.create((a) -> {
+			a.setId(delegatedClientRequirementId.toString());
+			a.setResourceAccess(Set.of(createResourceAccess(userTwo.getId(), ACCESS_TYPE.EXEMPTION_ELIGIBLE)));
+		}, ObjectType.ACCESS_REQUIREMENT);
+		userTwo.setContext(new CallersContext().setSessionId("session"));
+
+		assertEquals(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED, downloadDeniedMessage(userTwo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementNotApprovedAndListedActor() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		userTwo.setContext(new CallersContext().setSessionId("session").setActorClientId(DELEGATED_CLIENT_ID));
+
+		assertEquals(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS, downloadDeniedMessage(userTwo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementApprovedAndUnlistedActor() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		approveForDelegatedClientRequirement(userTwo);
+		userTwo.setContext(new CallersContext().setSessionId("session").setActorClientId("1002"));
+
+		assertEquals(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED, downloadDeniedMessage(userTwo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementAsAdminAndSession() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		approveForDelegatedClientRequirement(adminUserInfo);
+		adminUserInfo.setContext(new CallersContext().setSessionId("session"));
+
+		assertEquals(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED, downloadDeniedMessage(adminUserInfo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementAsAdminApprovedAndListedActor() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		approveForDelegatedClientRequirement(adminUserInfo);
+		adminUserInfo.setContext(new CallersContext().setSessionId("session").setActorClientId(DELEGATED_CLIENT_ID));
+
+		// The run's access token carries none of its user's administrator powers, so it needs DOWNLOAD
+		assertEquals(String.format(ERR_MSG_YOU_LACK_ACCESS_TO_REQUESTED_ENTITY_TEMPLATE, ACCESS_TYPE.DOWNLOAD), downloadDeniedMessage(adminUserInfo));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientRequirementAsFileCreatorAndSession() {
+		setupFileUnderDelegatedClientRequirement(Set.of(ACCESS_TYPE.DOWNLOAD));
+		userOne.setContext(new CallersContext().setSessionId("session"));
+
+		// The creator of the file is not approved for the requirement by creating it
+		assertEquals(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS, downloadDeniedMessage(userOne));
+	}
+
+	@Test
+	public void testHasAccessDownloadWithUnmetOrdinaryRequirementAsAdmin() {
+		Node project = nodeDaoHelper.create(n -> {
+			n.setName("aProject");
+			n.setCreatedByPrincipalId(userOne.getId());
+		});
+		managedHelper.create(a -> {
+			a.setCreatedBy(userOne.getId().toString());
+			a.getSubjectIds().get(0).setId(project.getId());
+		});
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(adminUserInfo, project.getId(), ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithOrdinaryRequirementAsFileCreator() {
+		Node project = nodeDaoHelper.create(n -> {
+			n.setName("aProject");
+			n.setCreatedByPrincipalId(userOne.getId());
+		});
+		Node file = nodeDaoHelper.create(n -> {
+			n.setName("aFile");
+			n.setCreatedByPrincipalId(userOne.getId());
+			n.setParentId(project.getId());
+			n.setNodeType(EntityType.file);
+		});
+		aclHelper.create((a) -> {
+			a.setId(project.getId());
+			a.getResourceAccess().add(createResourceAccess(userOne.getId(), ACCESS_TYPE.DOWNLOAD));
+		});
+		managedHelper.create(a -> {
+			a.setCreatedBy(userTwo.getId().toString());
+			a.getSubjectIds().get(0).setId(project.getId());
+		});
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userOne, file.getId(), ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
 	}
 }

@@ -27,14 +27,20 @@ public class UserAccessRestrictionUtils {
 		return isUserDataContributor && userRequirementStatus.isExemptionEligible();
 	}
 
+	/**
+	 * @return True if the user has not met the given requirement and is not exempt from it
+	 */
+	public static boolean isUnmetAndNotExempt(UsersRequirementStatus userRequirementStatus, boolean isUserDataContributor) {
+		return userRequirementStatus.isUnmet() && !isUserExempt(userRequirementStatus, isUserDataContributor);
+	}
+
     public static List<Long> getUsersUnmetAccessRestrictionsForEntity(UserEntityPermissionsState userEntityPermissionsState, UsersRestrictionStatus usersRestrictionStatus) {
     	ValidateArgument.required(userEntityPermissionsState, "userEntityPermissionsState");
         ValidateArgument.required(usersRestrictionStatus, "usersRestrictionStatus");
         List<Long> unmetAccessRequirements = new ArrayList<>();
         boolean isUserDataContributor = isUserDataContributor(userEntityPermissionsState);
         for (UsersRequirementStatus requirementStatus : usersRestrictionStatus.getAccessRestrictions()) {
-            boolean isUserExempted = isUserExempt(requirementStatus, isUserDataContributor);
-            if (!isUserExempted && requirementStatus.isUnmet()) {
+            if (isUnmetAndNotExempt(requirementStatus, isUserDataContributor)) {
                 unmetAccessRequirements.add(requirementStatus.getRequirementId());
             }
         }

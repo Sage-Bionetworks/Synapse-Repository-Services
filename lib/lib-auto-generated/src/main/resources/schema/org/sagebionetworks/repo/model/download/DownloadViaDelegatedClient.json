@@ -1,0 +1,21 @@
+{
+	"description": "In order to download a file the request must be made by one of the OAuth clients that an access requirement accepts, acting for the user with a delegated access token. The accepted clients are listed in the access requirement's delegatedClientIds.",
+	"implements": [
+		{
+			"$ref": "org.sagebionetworks.repo.model.download.Action"
+		}
+	],
+	"properties": {
+		"accessRequirementId": {
+			"description": "The ID of the first access requirement that does not accept the client acting for the user.",
+			"type": "integer"
+		},
+		"delegatedClientIds": {
+			"description": "The IDs of the OAuth clients that the access requirement accepts. The download must be made by one of them, acting for the user.",
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

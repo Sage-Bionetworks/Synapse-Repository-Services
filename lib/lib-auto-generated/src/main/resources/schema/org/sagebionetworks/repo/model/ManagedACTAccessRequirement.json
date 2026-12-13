@@ -19,6 +19,9 @@
 		},
 		{
 			"$ref": "org.sagebionetworks.repo.model.HasIdentityProviderRequirement"
+		},
+		{
+			"$ref": "org.sagebionetworks.repo.model.HasDelegatedClientRequirement"
 		}
 	],
 	"properties": {

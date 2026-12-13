@@ -1,0 +1,14 @@
+{
+	"title": "Has Delegated Client Requirement",
+	"type": "interface",
+	"description": "Describes an Access Requirement that may restrict access to requests made by particular OAuth clients acting for the accessor.",
+	"properties": {
+		"delegatedClientIds": {
+			"type": "array",
+			"description": "If not empty, then downloading the entity needs a delegated access token whose actor is one of the listed OAuth clients, acting for an accessor who is approved for, or exempt from, this requirement. This binds administrators and the creator of the file too only when the file's storage requires entity authorization (see <a href=\"${org.sagebionetworks.repo.model.project.StorageLocationSetting}\">StorageLocationSetting</a>.requireEntityAuthorization); elsewhere the creator of a file handle, and an administrator, can still get its URL without the entity. If null or empty, then there is no requirement on the client acting for the accessor.",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

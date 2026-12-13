@@ -11,6 +11,7 @@ import org.sagebionetworks.repo.model.dbo.DDLUtilsImpl;
 import org.sagebionetworks.repo.model.download.Action;
 import org.sagebionetworks.repo.model.download.ActionRequiredCount;
 import org.sagebionetworks.repo.model.download.AuthenticateWithIdentityProvider;
+import org.sagebionetworks.repo.model.download.DownloadViaDelegatedClient;
 import org.sagebionetworks.repo.model.download.EnableTwoFa;
 import org.sagebionetworks.repo.model.download.MeetAccessRequirement;
 import org.sagebionetworks.repo.model.download.RequestDownload;
@@ -41,6 +42,10 @@ public class ActionsRequiredDao {
 		case AUTHENTICATE_WITH_IDENTITY_PROVIDER:
 			action = new AuthenticateWithIdentityProvider().setAccessRequirementId(actionId).setIdentityProviders(
 					JDOSecondaryPropertyUtils.readJsonToEnumList(rs.getString("IDENTITY_PROVIDERS"), IdentityProviderName.class));
+			break;
+		case DOWNLOAD_VIA_DELEGATED_CLIENT:
+			action = new DownloadViaDelegatedClient().setAccessRequirementId(actionId).setDelegatedClientIds(
+					JDOSecondaryPropertyUtils.readJsonToStringList(rs.getString("DELEGATED_CLIENT_IDS")));
 			break;
 		default:
 			throw new IllegalStateException("Unknown type: " + type.name());
@@ -85,9 +90,12 @@ public class ActionsRequiredDao {
 	
 	public List<ActionRequiredCount> getActionsRequiredCount(long userId, long limit) {
 		String tableName = getTempTableName(userId);
-		// Every row for one action carries the same identity providers, so any one of them stands for the group
+		// Every row for one action carries the same identity providers and delegated clients, so any one of them
+		// stands for the group
 		// The table name is an identifier, so it cannot be bound, and is built only from the numeric user id
-		String sql = String.format("SELECT ACTION_TYPE, ACTION_ID, ANY_VALUE(IDENTITY_PROVIDERS) AS IDENTITY_PROVIDERS, COUNT(*) AS COUNT FROM %s GROUP BY ACTION_TYPE, ACTION_ID ORDER BY COUNT DESC LIMIT ?", tableName);
+		String sql = String.format("SELECT ACTION_TYPE, ACTION_ID, ANY_VALUE(IDENTITY_PROVIDERS) AS IDENTITY_PROVIDERS,"
+				+ " ANY_VALUE(DELEGATED_CLIENT_IDS) AS DELEGATED_CLIENT_IDS, COUNT(*) AS COUNT FROM %s"
+				+ " GROUP BY ACTION_TYPE, ACTION_ID ORDER BY COUNT DESC LIMIT ?", tableName);
 		return jdbcTemplate.query(sql, ACTION_MAPPER, limit);
 	}
 	
@@ -99,7 +107,7 @@ public class ActionsRequiredDao {
 		if (actions.length < 1) {
 			return;
 		}
-		String sql = String.format("INSERT IGNORE INTO %S (FILE_ID, ACTION_TYPE, ACTION_ID, IDENTITY_PROVIDERS) VALUES (?,?,?,?)", tableName);
+		String sql = String.format("INSERT IGNORE INTO %S (FILE_ID, ACTION_TYPE, ACTION_ID, IDENTITY_PROVIDERS, DELEGATED_CLIENT_IDS) VALUES (?,?,?,?,?)", tableName);
 		jdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
 			@Override
 			public void setValues(PreparedStatement ps, int i) throws SQLException {
@@ -108,6 +116,7 @@ public class ActionsRequiredDao {
 				ps.setLong(++index, required.getFileId());
 				Action action = required.getAction();
 				String identityProviders = null;
+				String delegatedClientIds = null;
 				if (action instanceof MeetAccessRequirement) {
 					ps.setString(++index, ActionType.ACCESS_REQUIREMENT.name());
 					ps.setLong(++index, ((MeetAccessRequirement) action).getAccessRequirementId());
@@ -122,14 +131,16 @@ public class ActionsRequiredDao {
 					ps.setLong(++index, ((AuthenticateWithIdentityProvider) action).getAccessRequirementId());
 					identityProviders = JDOSecondaryPropertyUtils
 							.writeEnumListToJson(((AuthenticateWithIdentityProvider) action).getIdentityProviders());
+				} else if (action instanceof DownloadViaDelegatedClient) {
+					ps.setString(++index, ActionType.DOWNLOAD_VIA_DELEGATED_CLIENT.name());
+					ps.setLong(++index, ((DownloadViaDelegatedClient) action).getAccessRequirementId());
+					delegatedClientIds = JDOSecondaryPropertyUtils
+							.writeStringListToJson(((DownloadViaDelegatedClient) action).getDelegatedClientIds());
 				} else {
 					throw new IllegalStateException("Unknown action type: " + action.getClass().getName());
 				}
-				if (identityProviders == null) {
-					ps.setNull(++index, Types.VARCHAR);
-				} else {
-					ps.setString(++index, identityProviders);
-				}
+				setNullableString(ps, ++index, identityProviders);
+				setNullableString(ps, ++index, delegatedClientIds);
 			}
 
 			@Override
@@ -137,5 +148,13 @@ public class ActionsRequiredDao {
 				return actions.length;
 			}
 		});
+	}
+
+	private static void setNullableString(PreparedStatement ps, int index, String value) throws SQLException {
+		if (value == null) {
+			ps.setNull(index, Types.VARCHAR);
+		} else {
+			ps.setString(index, value);
+		}
 	}
 }

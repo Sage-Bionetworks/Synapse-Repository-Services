@@ -226,6 +226,7 @@ public class SqlConstants {
 	public static final String COL_ACCESS_REQUIREMENT_ACCESS_TYPE				= "ACCESS_TYPE";
 	public static final String COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED		= "IS_TWO_FA_REQUIRED";
 	public static final String COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS		= "IDENTITY_PROVIDERS";
+	public static final String COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS		= "DELEGATED_CLIENT_IDS";
 	public static final String COL_ACCESS_REQUIREMENT_CONCRETE_TYPE				= "CONCRETE_TYPE";
 	public static final String DDL_FILE_ACCESS_REQUIREMENT						= "schema/AccessRequirement-ddl.sql";
 	

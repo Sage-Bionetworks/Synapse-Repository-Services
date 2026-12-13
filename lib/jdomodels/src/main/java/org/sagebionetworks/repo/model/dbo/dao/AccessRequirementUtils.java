@@ -16,6 +16,7 @@ import org.sagebionetworks.repo.model.AccessControlList;
 import org.sagebionetworks.repo.model.AccessRequirement;
 import org.sagebionetworks.repo.model.DatastoreException;
 import org.sagebionetworks.repo.model.HasDataUseCertificate;
+import org.sagebionetworks.repo.model.HasDelegatedClientRequirement;
 import org.sagebionetworks.repo.model.HasExpiration;
 import org.sagebionetworks.repo.model.HasIdentityProviderRequirement;
 import org.sagebionetworks.repo.model.HasTwoFactorAuthRequirement;
@@ -82,6 +83,9 @@ public class AccessRequirementUtils {
 		if (dto instanceof HasIdentityProviderRequirement identityProviderRequirement) {
 			dboRequirement.setIdentityProviders(JDOSecondaryPropertyUtils.writeEnumListToJson(identityProviderRequirement.getIdentityProviders()));
 		}
+		if (dto instanceof HasDelegatedClientRequirement delegatedClientRequirement) {
+			dboRequirement.setDelegatedClientIds(JDOSecondaryPropertyUtils.writeStringListToJson(delegatedClientRequirement.getDelegatedClientIds()));
+		}
 		// revision
 		dboRevision.setOwnerId(dto.getId());
 		dboRevision.setModifiedBy(Long.parseLong(dto.getModifiedBy()));
@@ -124,6 +128,9 @@ public class AccessRequirementUtils {
 		if (dto instanceof HasIdentityProviderRequirement identityProviderRequirement) {
 			identityProviderRequirement.setIdentityProviders(
 					JDOSecondaryPropertyUtils.readJsonToEnumList(dbo.getIdentityProviders(), IdentityProviderName.class));
+		}
+		if (dto instanceof HasDelegatedClientRequirement delegatedClientRequirement) {
+			delegatedClientRequirement.setDelegatedClientIds(JDOSecondaryPropertyUtils.readJsonToStringList(dbo.getDelegatedClientIds()));
 		}
 		return dto;
 	}

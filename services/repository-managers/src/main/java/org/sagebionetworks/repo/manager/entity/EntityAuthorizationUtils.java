@@ -3,6 +3,8 @@ package org.sagebionetworks.repo.manager.entity;
 import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY;
 import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_ANONYMOUS;
 import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_CREATE_TYPE_IS_NOT_PROJECT_AND_NOT_CERTIFIED;
+import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT;
+import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET;
 import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_DOES_NOT_EXIST;
 import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_IDENTITY_PROVIDER_REQUIREMENT_NOT_MET;
 import static org.sagebionetworks.repo.manager.entity.decider.EntityDeciderFunctions.DENY_IF_IN_TRASH;
@@ -142,6 +144,8 @@ public class EntityAuthorizationUtils {
                 .withRestrictionStatus(restrictionStatus).withAccessType(DOWNLOAD),
             DENY_IF_DOES_NOT_EXIST,
             DENY_IF_IN_TRASH,
+            DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT,
+            DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET,
             GRANT_IF_ADMIN,
             DENY_IF_NOT_EXEMPT_AND_HAS_UNMET_ACCESS_RESTRICTIONS,
             DENY_IF_TWO_FA_REQUIREMENT_NOT_MET,

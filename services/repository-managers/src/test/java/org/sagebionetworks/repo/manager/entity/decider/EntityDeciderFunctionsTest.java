@@ -7,6 +7,7 @@ import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ACCE
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ANONYMOUS_USERS_HAVE_ONLY_READ_ACCESS_PERMISSION;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_CANNOT_REMOVE_ACL_OF_PROJECT;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_CERTIFIED_USER_CONTENT;
+import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ENTITY_IN_TRASH_TEMPLATE;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_IDENTITY_PROVIDER_NOT_ACCEPTED;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS;
@@ -1002,5 +1003,199 @@ public class EntityDeciderFunctionsTest {
 		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
 				AuthorizationStatus.accessDenied(ERR_MSG_IDENTITY_PROVIDER_NOT_ACCEPTED));
 		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientArNotApprovedOrExemptWithUnmet() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false),
+				new UsersRequirementStatus().withRequirementId(2L).withIsUnmet(true).withDelegatedClientIds(List.of("1001"))));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientArNotApprovedOrExemptWithUnmetAndAdmin() {
+		context.withUser(adminUser);
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true).withDelegatedClientIds(List.of("1001"))));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientArNotApprovedOrExemptWithApproved() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false).withDelegatedClientIds(List.of("1001"))));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT
+				.determineAccess(context);
+
+		assertTrue(resultOptional.isEmpty());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientArNotApprovedOrExemptWithExempt() {
+		permissionState.withHasUpdate(true).withHasDelete(true);
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true).withIsExemptionEligible(true)
+						.withDelegatedClientIds(List.of("1001"))));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT
+				.determineAccess(context);
+
+		assertTrue(resultOptional.isEmpty());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientArNotApprovedOrExemptWithExemptionEligibleButNotDataContributor() {
+		permissionState.withHasUpdate(true).withHasDelete(false);
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true).withIsExemptionEligible(true)
+						.withDelegatedClientIds(List.of("1001"))));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientArNotApprovedOrExemptWithUnmetOrdinaryAr() {
+		// An ordinary requirement is left to the deciders that follow the administrator grant
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true),
+				new UsersRequirementStatus().withRequirementId(2L).withIsUnmet(true).withDelegatedClientIds(List.of())));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT
+				.determineAccess(context);
+
+		assertTrue(resultOptional.isEmpty());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithListedActor() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L),
+				new UsersRequirementStatus().withRequirementId(2L).withDelegatedClientIds(List.of("1001", "1002"))));
+		nonAdminUser.setContext(new CallersContext().setActorClientId("1002"));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		assertTrue(resultOptional.isEmpty());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithOtherActor() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withDelegatedClientIds(List.of("1001"))));
+		nonAdminUser.setContext(new CallersContext().setActorClientId("1003"));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithNoActor() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false).withDelegatedClientIds(List.of("1001"))));
+		nonAdminUser.setContext(new CallersContext().setSessionId("session"));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithNoCallersContext() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withDelegatedClientIds(List.of("1001"))));
+		nonAdminUser.setContext(null);
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithExemptAndNoActor() {
+		// An exemption waives the approval, never the client
+		permissionState.withHasUpdate(true).withHasDelete(true);
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true).withIsExemptionEligible(true)
+						.withDelegatedClientIds(List.of("1001"))));
+		nonAdminUser.setContext(new CallersContext());
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithActorListedBySomeRequirements() {
+		// Every requirement on the entity must accept the actor
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withDelegatedClientIds(List.of("1001")),
+				new UsersRequirementStatus().withRequirementId(2L).withDelegatedClientIds(List.of("1002"))));
+		nonAdminUser.setContext(new CallersContext().setActorClientId("1001"));
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		UsersEntityAccessInfo expected = new UsersEntityAccessInfo(context,
+				AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED));
+		assertEquals(expected, resultOptional.get());
+	}
+
+	@Test
+	public void testDenyIfDelegatedClientRequirementNotMetWithNoClientListed() {
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withRequirementId(1L).withDelegatedClientIds(null),
+				new UsersRequirementStatus().withRequirementId(2L).withDelegatedClientIds(List.of())));
+		nonAdminUser.setContext(null);
+
+		// call under test
+		Optional<UsersEntityAccessInfo> resultOptional = EntityDeciderFunctions.DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET
+				.determineAccess(context);
+
+		assertTrue(resultOptional.isEmpty());
 	}
 }
