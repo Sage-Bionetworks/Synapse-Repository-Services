@@ -216,10 +216,13 @@ case "${1:-}" in
 		if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
 			# A localhost-mode build names the local API in its page's policy
 			page_has http://127.0.0.1:3000/ http://localhost:8080 || die "The sign-in app does not answer on http://127.0.0.1:3000 as a build for this stack."
+			# Only a build that enforces two-factor enrollment, which a test user cannot complete, has the redirect to its page
+			! grep -rqF /authenticated/2faRequired "$SYNAPSE_LOCAL_MONOREPO/apps/SageAccountWeb/build/assets" \
+				|| die "The sign-in app makes users enroll in two-factor authentication: it was not built in its localhost mode."
 			page_has http://127.0.0.1:3010/ http://localhost:8080 || die "The OAuth consent page does not answer on http://127.0.0.1:3010 as a build for this stack."
 			page_has "$API/auth/v1/.well-known/openid-configuration" '"authorization_endpoint":"http://127.0.0.1:3010/"' \
 				|| die "The stack's OIDC discovery document does not name the consent page."
-			echo "  OK    the sign-in app and the OAuth consent page answer, and the stack sends OAuth sign-ins to that page"
+			echo "  OK    the sign-in app and the OAuth consent page answer, the stack sends OAuth sign-ins to that page, and the sign-in app does not make test users enroll in two-factor authentication"
 		fi ;;
 	it)
 		require_running
