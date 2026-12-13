@@ -119,7 +119,7 @@ addresses() {
 
   REST API    $API/{repo,auth,file}/v1
   Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
-  Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
+  Test user   local/.state/user.json (local-user)
   Python      SYNAPSE_CONFIG_FILE=local/.state/synapseConfig (synapseclient, pointed at this stack)
   LocalStack  http://localhost.localstack.cloud:4566
 EOF

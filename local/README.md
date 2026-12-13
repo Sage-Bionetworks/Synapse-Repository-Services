@@ -36,7 +36,7 @@ To run another branch, check it out and run `./local/synapse restart`, or `down`
 |---|---|
 | REST API | `http://localhost:8080/services-repository-develop-SNAPSHOT/{repo,auth,file}/v1` |
 | Admin | HTTP basic `admin:<secret>` on `GET /repo/v1/admin/user/1/token`, which returns an access token. The secret is in `local/.state/admin-secret`, made for each stack, since any web page open in a browser could use a well-known one |
-| Test users | `local/.state/users.json`, and `local/.state/user.json` for `local-user`; see below |
+| Test user | `local-user`, certified, in `local/.state/user.json` with its name, ID, password and a fresh access token. The password is fake, made on the first `up` and kept until you delete `local/.state` |
 | Python client | `SYNAPSE_CONFIG_FILE=local/.state/synapseConfig` points synapseclient at the stack, as the test user |
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 
@@ -44,22 +44,6 @@ The context path `/services-repository-develop-SNAPSHOT` is part of the stack's 
 
 The stack is `dev`, instance `local`.
 Its queues and topics are `dev-local-*`, and its buckets are the dev stack's names, such as `devdata.sagebase.org`, in LocalStack.
-
-## Test users
-
-`up` and `seed` write each user's name, ID, password and a fresh access token to `local/.state/users.json`, by role, as `{"<role>": {"userName", "userId", "accessToken", "password"}}`.
-Other repositories' local modes read that file, so its shape stays as it is.
-
-| Role | User | What it can do |
-|---|---|---|
-| `admin` | The bootstrap admin, user 1 | Everything; it has no password, only the admin secret above |
-| `act` | `local-act` | Certified, validated, and a member of the Access and Compliance Team (ACT), so it does what the ACT does, such as reviewing access requests |
-| `dataManager` | `local-data-manager` | Certified and validated, for the user who sets up a project and its curation |
-| `contributor` | `local-contributor` | Certified and validated, for the user who submits data to it |
-| (none) | `local-user` | Certified, in `local/.state/user.json`, with a synapseclient config in `local/.state/synapseConfig` |
-
-Every password is made on the first `up` and kept until you delete `local/.state`.
-All of them are fake and exist only in this stack.
 
 ## How each integration point is set
 
@@ -78,7 +62,6 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | Athena and Glue (the monthly statistics) | Not emulated: the statistics workers log a failure each cycle and carry on | None needed |
 | Notification markdown | A local copy of Synapse's markdown service | `org.sagebionetworks.markdown.service.endpoint.template` |
 | The "am I production?" check that gates notifications | This stack's own `/version` | `org.sagebionetworks.repositoryservice.endpoint.prod` |
-| The OAuth consent page, which the OIDC discovery document names | `http://127.0.0.1:3010/`, synapse-web-monorepo's synapse-oauth-signin, which nothing serves until you run it | `org.sagebionetworks.oauth.authorization.endpoint` |
 | The latest Terms of Service version | Read from GitHub (`Sage-Bionetworks/Sage-Governance-Documents`) | None |
 | Sign-in through Google, ORCID and the other identity providers | Their public discovery documents are read, but sign-in through them is not set up | None |
 | The lists of buckets, topics and queues | Read from GitHub's Synapse-Stack-Builder by every `up`, unless `STACK_BUILDER_DIR` names a checkout | `STACK_BUILDER_REF` |
