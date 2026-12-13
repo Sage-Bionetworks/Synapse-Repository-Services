@@ -3,6 +3,7 @@ package org.sagebionetworks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.UUID;
 
@@ -36,13 +37,17 @@ public class ITTextAnalyzerTest {
 	}
 
 	private final SynapseAdminClient adminSynapse;
+	private final StackConfiguration config;
 
-	public ITTextAnalyzerTest(SynapseAdminClient adminSynapse) {
+	public ITTextAnalyzerTest(SynapseAdminClient adminSynapse, StackConfiguration config) {
 		this.adminSynapse = adminSynapse;
+		this.config = config;
 	}
 
 	@BeforeEach
 	public void before() throws SynapseException {
+		// Creating an analyzer validates its settings with OpenSearch
+		assumeTrue(config.getOpenSearchEnabled());
 		adminSynapse.clearAllLocks();
 	}
 
