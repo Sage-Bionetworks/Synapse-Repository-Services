@@ -30,6 +30,9 @@ with open("/stack-builder/sns-and-sqs-config.json") as f:
     messaging = json.load(f)
 with open("/stack-builder/s3-buckets-config.json") as f:
     buckets = [b["name"].replace("${stack}", STACK) for b in json.load(f)["buckets"]]
+# The bucket the integration tests use as a user's own (StackConfiguration.getExternalS3TestBucketName), which a real
+# stack's account has apart from Stack-Builder
+buckets.append(f"{STACK}.external.s3.test.sagebase.org")
 with open("/stack-builder/kinesis-log-streams.json") as f:
     streams = [d["name"] for d in json.load(f)["streamDescriptors"]]
 
@@ -52,10 +55,13 @@ def queue(descriptor):
     attributes = {"VisibilityTimeout": str(descriptor.get("messageVisibilityTimeoutSec", 30))}
     if "messageRetentionPeriodSec" in descriptor:
         attributes["MessageRetentionPeriod"] = str(descriptor["messageRetentionPeriodSec"])
-    if name.endswith(".fifo"):
-        attributes["FifoQueue"] = "true"
+    fifo = {"FifoQueue": "true"} if name.endswith(".fifo") else {}
+    attributes.update(fifo)
     if "deadLetterQueueMaxFailureCount" in descriptor:
-        dead_letter = sqs.create_queue(QueueName=name + "-dead-letter")["QueueUrl"]
+        # SQS lets a FIFO queue send its dead letters only to a FIFO queue, whose name, as Stack-Builder's
+        # SqsQueueDescriptor makes it, ends in .fifo too
+        dead_letter_name = name.removesuffix(".fifo") + "-dead-letter" + (".fifo" if fifo else "")
+        dead_letter = sqs.create_queue(QueueName=dead_letter_name, Attributes=fifo)["QueueUrl"]
         attributes["RedrivePolicy"] = json.dumps({"deadLetterTargetArn": queue_arn(dead_letter),
                                                   "maxReceiveCount": str(descriptor["deadLetterQueueMaxFailureCount"])})
     arn = queue_arn(sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"])

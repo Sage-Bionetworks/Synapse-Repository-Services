@@ -21,7 +21,7 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 | `./local/synapse up` | Builds the checkout, starts the stack, and seeds the test users. The first run takes about 15 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
 | `./local/synapse restart` | Rebuilds the checkout and restarts the backend. The stack's data is kept |
-| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, and no call to real AWS or a Sage service |
+| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, every queue with its dead-letter queue, and no call to real AWS or a Sage service |
 | `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off |
 | `./local/synapse seed` | Seeds the test users again, with fresh access tokens |
 | `./local/synapse status` | What is running, and the addresses |
@@ -91,7 +91,7 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | Integration point | In the local stack | How |
 |---|---|---|
 | S3, SQS, SNS, Firehose, KMS, STS, SES, CloudWatch | LocalStack | `AWS_ENDPOINT_URL` in `local/compose.yml`, which the SDK v2 clients and `AwsClientFactory`'s v1 clients follow |
-| Buckets, topics, queues and Firehose streams | Created on every LocalStack start | `local/localstack-provision.py`, from Synapse-Stack-Builder's own lists (`STACK_BUILDER_DIR` or `STACK_BUILDER_REF`) |
+| Buckets, topics, queues and Firehose streams | Created on every LocalStack start | `local/localstack-provision.py`, from Synapse-Stack-Builder's own lists (`STACK_BUILDER_DIR` or `STACK_BUILDER_REF`), and `dev.external.s3.test.sagebase.org`, which the integration tests use as a user's own bucket |
 | Access records and snapshots | Files in LocalStack's `dev.log.sagebase.org`, under each stream's name | The Firehose streams above |
 | MySQL, main and tables databases | A MySQL 8.4 container | `org.sagebionetworks.repository.database.*` and `table.cluster.*` |
 | OpenSearch (search, search indexes, semantic search) | Off | `org.sagebionetworks.opensearch.enabled=false` |
@@ -119,7 +119,7 @@ After a Docker restart, run `./local/synapse down` and then `up`, so that the da
 
 | Symptom | Cause and fix |
 |---|---|
-| `up` says a port is in use | Another program, or another Synapse, holds 8080 or 4566. Stop it |
+| `up` says a port is in use | It names the port and the container or process that holds it. Stop that, and run `up` again |
 | `up` says LocalStack is unhealthy | Provisioning failed: `docker compose -f local/compose.yml logs localstack` names the error |
 | The backend stops during start | `./local/synapse logs`, and look for the first `Caused by:` |
 | `verify` says the backend called real AWS | A client ignored `AWS_ENDPOINT_URL`. The fake key means nothing happened there; the log lines name the client |

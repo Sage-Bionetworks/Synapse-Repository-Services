@@ -3,7 +3,8 @@
 1. the REST API answers, as the local stack;
 2. a file goes up through a presigned S3 URL (LocalStack) and comes back with the same bytes;
 3. a table's rows go through a transaction and a query, which the workers serve through SNS and SQS;
-4. the local markdown service, which renders every notification, renders markdown.
+4. the local markdown service, which renders every notification, renders markdown;
+5. LocalStack has every queue Synapse-Stack-Builder names, and each that names a failure count has its dead-letter queue.
 """
 import hashlib
 import json
@@ -65,9 +66,38 @@ def upload(project_id, content):
     return entity["id"]
 
 
+def sqs(action, body):
+    # LocalStack routes a request by its X-Amz-Target, and checks no signature
+    request = urllib.request.Request("http://localhost.localstack.cloud:4566/", data=json.dumps(body).encode(),
+                                     method="POST", headers={"Content-Type": "application/x-amz-json-1.0",
+                                                             "X-Amz-Target": "AmazonSQS." + action})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.loads(response.read())
+
+
+def check_queues():
+    with open("/local/.stack-builder/sns-and-sqs-config.json") as f:
+        descriptors = json.load(f)["queueDescriptors"]
+    urls = {url.rsplit("/", 1)[1]: url for url in sqs("ListQueues", {"QueueNamePrefix": "dev-local-"})["QueueUrls"]}
+    missing = []
+    for descriptor in descriptors:
+        name = "dev-local-" + descriptor["queueName"]
+        if name not in urls:
+            missing.append(name)
+        elif "deadLetterQueueMaxFailureCount" in descriptor:
+            # SQS refuses a dead-letter queue of the other kind, FIFO or standard, so its presence settles its kind too
+            policy = sqs("GetQueueAttributes", {"QueueUrl": urls[name], "AttributeNames": ["RedrivePolicy"]})
+            target = json.loads(policy.get("Attributes", {}).get("RedrivePolicy", "{}")).get("deadLetterTargetArn", "")
+            if target.rpartition(":")[2] not in urls:
+                missing.append(f"{name}'s dead-letter queue")
+    check("LocalStack has every queue Synapse-Stack-Builder names, with its dead-letter queue", not missing,
+          ", ".join(missing))
+
+
 def main():
     status, version = call("GET", "/version")
     check("the REST API answers as the local stack", version.get("stackInstance") == "local", str(version))
+    check_queues()
 
     _, project = call("POST", "/entity", {"name": f"verify {int(time.time())}",
                                           "concreteType": "org.sagebionetworks.repo.model.Project"})
