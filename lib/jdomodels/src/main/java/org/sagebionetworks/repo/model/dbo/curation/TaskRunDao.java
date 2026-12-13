@@ -5,12 +5,19 @@ import java.util.List;
 import java.util.Optional;
 
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
 
 /**
  * Persists each TaskRun with the scheduling and token-binding state that never leaves Synapse: the number of
- * invocation attempts, when the next attempt is due, and the refresh token the run's access tokens hang off.
+ * invocation attempts, when the next attempt is due, and the refresh token the run's access tokens hang off. Each run
+ * keeps an append-only history of events, which goes with the run when it is deleted.
  */
 public interface TaskRunDao {
+
+	/**
+	 * The size of CURATION_TASK_RUN_EVENT.MESSAGE.
+	 */
+	int MAX_EVENT_MESSAGE_LENGTH = 1024;
 
 	/**
 	 * Creates a PENDING run that is due at once, with no attempts and no refresh token.
@@ -66,5 +73,18 @@ public interface TaskRunDao {
 	 * @return the ID of the refresh token bound to the run
 	 */
 	Optional<Long> getRefreshTokenId(Long runId);
+
+	/**
+	 * Appends an event to its run's history, and gives the run a new etag. A message longer than
+	 * {@link #MAX_EVENT_MESSAGE_LENGTH} characters is cut to that length.
+	 * 
+	 * @return the event with its eventId and occurredOn set
+	 */
+	TaskRunEvent addEvent(TaskRunEvent event);
+
+	/**
+	 * @return a page of the run's events, oldest first
+	 */
+	List<TaskRunEvent> listEvents(Long runId, long limit, long offset);
 
 }

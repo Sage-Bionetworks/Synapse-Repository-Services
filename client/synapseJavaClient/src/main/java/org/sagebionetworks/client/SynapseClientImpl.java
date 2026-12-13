@@ -154,6 +154,8 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -7011,6 +7013,12 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     @Override
     public TaskRun completeTaskRun(Long taskId, Long runId, TaskRunCompleteRequest request) throws SynapseException {
         return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/complete", request, TaskRun.class);
+    }
+
+    @Override
+    public ListTaskRunEventResponse listTaskRunEvents(Long taskId, Long runId, ListTaskRunEventRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/event/list", request,
+                ListTaskRunEventResponse.class);
     }
 
 	@Override

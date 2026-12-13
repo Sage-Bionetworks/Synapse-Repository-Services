@@ -125,6 +125,8 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -5060,6 +5062,12 @@ public interface SynapseClient extends BaseClient {
      * Must be authorized with the run's own access token, which completion revokes.
      */
     TaskRun completeTaskRun(Long taskId, Long runId, TaskRunCompleteRequest request) throws SynapseException;
+
+    /**
+     * Get a page of a run's events, oldest first. The caller needs READ on the task's project, or to be in the Access
+     * and Compliance Team; a run's own access token may not call this.
+     */
+    ListTaskRunEventResponse listTaskRunEvents(Long taskId, Long runId, ListTaskRunEventRequest request) throws SynapseException;
 
     RealmIdList listRealmIds() throws SynapseException ;
     

@@ -47,6 +47,7 @@ import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
@@ -54,6 +55,8 @@ import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistratio
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
@@ -416,6 +419,8 @@ public class ITCurationTaskRunTest {
 		executor.removeAuthorizationHeader();
 		executor.setBearerAuthorizationToken(refreshedTokens.getAccess_token());
 		assertEquals(75L, executor.updateTaskRunStatus(taskId, runId, new TaskRunStatusRequest().setProgress(75L)).getProgress());
+		// a status that changes nothing is a heartbeat only, and adds no event
+		assertEquals(75L, executor.updateTaskRunStatus(taskId, runId, new TaskRunStatusRequest().setProgress(75L)).getProgress());
 
 		// the run's access token acts as the run-as user
 		assertEquals(dataManagerId.toString(), executor.getMyProfile().getOwnerId());
@@ -512,6 +517,29 @@ public class ITCurationTaskRunTest {
 		// call under test - a limit of 1 gets only the newest run
 		assertEquals(new ListTaskRunResponse().setPage(List.of(runs.getPage().get(0))).setNextPageToken("1a1"),
 				dataManager.listTaskRuns(taskId, new ListTaskRunRequest().setLimit(1L)));
+
+		// call under test - the first run's history, oldest first
+		List<TaskRunEvent> events = dataManager.listTaskRunEvents(taskId, runId, new ListTaskRunEventRequest()).getPage();
+		// The executor exchanged the subject token before its answer reached Synapse, so the attempt can come either side
+		// of the exchange
+		List<TaskRunEvent> attempts = events.stream().filter(event -> TaskRunEventType.INVOCATION_ATTEMPTED == event.getType()).toList();
+		assertEquals(1, attempts.size());
+		assertEquals(1L, attempts.get(0).getAttempt());
+		assertEquals(202L, attempts.get(0).getHttpStatus());
+		List<TaskRunEvent> others = events.stream().filter(event -> TaskRunEventType.INVOCATION_ATTEMPTED != event.getType()).toList();
+		assertEquals(List.of(TaskRunEventType.SUBMITTED, TaskRunEventType.TOKEN_EXCHANGED, TaskRunEventType.STATUS_REPORTED,
+				TaskRunEventType.STATUS_REPORTED, TaskRunEventType.COMPLETED, TaskRunEventType.TOKENS_REVOKED),
+				others.stream().map(TaskRunEvent::getType).toList());
+		assertEquals(contributorId.toString(), others.get(0).getPrincipalId());
+		assertEquals(dataManagerId.toString(), others.get(1).getPrincipalId());
+		assertEquals("Registering files", others.get(2).getMessage());
+		assertNull(others.get(3).getMessage());
+		assertEquals("SUCCEEDED", others.get(4).getMessage());
+		executor.removeAuthorizationHeader();
+		executor.setBearerAuthorizationToken(orphanedTokens.getAccess_token());
+		String eventsMessage = assertThrows(SynapseForbiddenException.class,
+				() -> executor.listTaskRunEvents(taskId, resubmitted.getRunId(), new ListTaskRunEventRequest())).getMessage();
+		assertEquals("A run's access token cannot list a run's events.", eventsMessage);
 
 		dataManager.deleteMetadataTask(taskId);
 		assertThrows(SynapseNotFoundException.class, () -> dataManager.listTaskRuns(taskId, new ListTaskRunRequest()));

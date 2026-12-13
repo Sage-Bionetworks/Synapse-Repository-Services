@@ -11,6 +11,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
@@ -36,6 +37,8 @@ import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
@@ -43,6 +46,8 @@ import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistratio
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
@@ -194,7 +199,7 @@ public class TaskRunManager {
 
 		return readCommitedTransactionTemplate.execute(status -> {
 			FileEntity stored = storeSidecar(user, upload.getSubmissionsFolderId(), sidecar);
-			return taskRunDao.create(new TaskRun()
+			return createRun(new TaskRun()
 					.setTaskId(taskId)
 					.setTrigger(TaskRunTrigger.SUBMISSION)
 					.setSubmittedBy(user.getId().toString())
@@ -203,7 +208,7 @@ public class TaskRunManager {
 					.setSubmissionEntityId(stored.getId())
 					.setSubmissionVersionNumber(stored.getVersionNumber())
 					.setBatchId(batchId)
-					.setAttestationTextVersion(attestation.getTextVersion()));
+					.setAttestationTextVersion(attestation.getTextVersion()), TaskRunEventType.SUBMITTED);
 		});
 	}
 
@@ -227,12 +232,12 @@ public class TaskRunManager {
 		if (isActingForClient(user)) {
 			throw new UnauthorizedException("A run's access token cannot start a run.");
 		}
-		return taskRunDao.create(new TaskRun()
+		return createRun(new TaskRun()
 				.setTaskId(taskId)
 				.setTrigger(TaskRunTrigger.MANUAL)
 				.setSubmittedBy(user.getId().toString())
 				.setRunAs(user.getId().toString())
-				.setExecutorId(external.getExecutorId()));
+				.setExecutorId(external.getExecutorId()), TaskRunEventType.STARTED);
 	}
 
 	/**
@@ -268,11 +273,7 @@ public class TaskRunManager {
 			return new TaskRunContext().setRun(getRun(runId)).setTask(getTask(taskId));
 		}
 		CurationTask task = curationTaskManager.getCurationTask(user, taskId);
-		TaskRun run = getRun(runId);
-		if (!taskId.equals(run.getTaskId())) {
-			throw new NotFoundException("Run " + runId + " is not a run of task " + taskId);
-		}
-		return new TaskRunContext().setRun(run).setTask(task);
+		return new TaskRunContext().setRun(getRunOfTask(taskRunDao.get(runId).orElse(null), taskId, runId)).setTask(task);
 	}
 
 	/**
@@ -300,7 +301,30 @@ public class TaskRunManager {
 	}
 
 	/**
-	 * The executor's heartbeat for a RUNNING run, authorized by the run's access token alone.
+	 * A page of a run's events, oldest first. The caller needs READ on the task's project, or to be in the Access and
+	 * Compliance Team.
+	 *
+	 * @throws UnauthorizedException if the caller lacks both, or calls with a run's access token
+	 * @throws NotFoundException     if the task does not exist, or the run is not one of its runs
+	 */
+	public ListTaskRunEventResponse listEvents(UserInfo user, Long taskId, Long runId, ListTaskRunEventRequest request) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(taskId, "taskId");
+		ValidateArgument.required(runId, "runId");
+		ValidateArgument.required(request, "request");
+		if (isActingForClient(user)) {
+			throw new UnauthorizedException("A run's access token cannot list a run's events.");
+		}
+		getTaskForReaderOrACT(user, taskId);
+		getRunOfTask(taskRunDao.get(runId).orElse(null), taskId, runId);
+		NextPageToken token = new NextPageToken(request.getNextPageToken());
+		List<TaskRunEvent> page = taskRunDao.listEvents(runId, token.getLimitForQuery(), token.getOffset());
+		return new ListTaskRunEventResponse().setPage(page).setNextPageToken(token.getNextPageTokenForCurrentResults(page));
+	}
+
+	/**
+	 * The executor's heartbeat for a RUNNING run, authorized by the run's access token alone. A status that changes the
+	 * run's progress or message is recorded as a STATUS_REPORTED event.
 	 *
 	 * @throws NameConflictException if the run is not RUNNING
 	 */
@@ -310,7 +334,14 @@ public class TaskRunManager {
 		Long progress = request.getProgress();
 		ValidateArgument.requirement(progress == null || (progress >= 0 && progress <= 100), "progress must be from 0 to 100.");
 		TaskRun run = getRunningRunForUpdate(user, taskId, runId);
-		return taskRunDao.update(run.setProgress(progress).setMessage(request.getMessage()));
+		// An executor reports far more often than its progress changes, and the history keeps only the changes
+		boolean changed = !Objects.equals(progress, run.getProgress()) || !Objects.equals(request.getMessage(), run.getMessage());
+		TaskRun reported = taskRunDao.update(run.setProgress(progress).setMessage(request.getMessage()));
+		if (changed) {
+			taskRunDao.addEvent(event(runId, TaskRunEventType.STATUS_REPORTED).setPrincipalId(user.getId().toString())
+					.setMessage(request.getMessage()));
+		}
+		return reported;
 	}
 
 	/**
@@ -347,7 +378,12 @@ public class TaskRunManager {
 		}
 		TaskRun completed = taskRunDao.update(run.setState(TaskRunState.COMPLETED).setOutcome(request.getOutcome())
 				.setResultFileHandleId(request.getResultFileHandleId()));
-		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> oauthRefreshTokenManager.revokeRefreshToken(user, tokenId.toString()));
+		taskRunDao.addEvent(event(runId, TaskRunEventType.COMPLETED).setPrincipalId(user.getId().toString())
+				.setMessage(request.getOutcome().name()));
+		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> {
+			oauthRefreshTokenManager.revokeRefreshToken(user, tokenId.toString());
+			taskRunDao.addEvent(event(runId, TaskRunEventType.TOKENS_REVOKED).setPrincipalId(user.getId().toString()));
+		});
 		return completed;
 	}
 
@@ -393,6 +429,8 @@ public class TaskRunManager {
 				policy.getMaxScopes(), policy.getSubjectTokenLifetimeSeconds(), tokenIssuer);
 		int status = send(buildInvocation(executor, run, subjectToken));
 		LOG.info("Invocation attempt {} of run {} answered with status {}", attempt, runId, status);
+		taskRunDao.addEvent(event(runId, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(attempt)
+				.setHttpStatus(status == NO_ANSWER ? null : (long) status));
 		recordResponse(runId, attempt, status);
 	}
 
@@ -478,11 +516,31 @@ public class TaskRunManager {
 
 	/**
 	 * The executor's token exchange can start a run at any time, so a run leaves PENDING only if no one else moved it.
+	 * A move to NEEDS_ATTENTION is recorded as an event with its reason.
 	 */
 	private void setStateIfPending(Long runId, TaskRunState state, String message) {
 		readCommitedTransactionTemplate.execute(status -> taskRunDao.getForUpdate(runId)
 				.filter(run -> TaskRunState.PENDING == run.getState())
-				.map(run -> taskRunDao.update(run.setState(state).setMessage(message))));
+				.map(run -> {
+					TaskRun moved = taskRunDao.update(run.setState(state).setMessage(message));
+					if (TaskRunState.NEEDS_ATTENTION == state) {
+						taskRunDao.addEvent(event(runId, TaskRunEventType.NEEDS_ATTENTION).setMessage(message));
+					}
+					return moved;
+				}));
+	}
+
+	/**
+	 * Creates a run with the event that records who created it.
+	 */
+	private TaskRun createRun(TaskRun run, TaskRunEventType type) {
+		TaskRun created = taskRunDao.create(run);
+		taskRunDao.addEvent(event(created.getRunId(), type).setPrincipalId(created.getSubmittedBy()));
+		return created;
+	}
+
+	private static TaskRunEvent event(Long runId, TaskRunEventType type) {
+		return new TaskRunEvent().setRunId(runId).setType(type);
 	}
 
 	private String validateSidecar(String sidecarSchemaId, String fileHandleId) {
@@ -551,12 +609,12 @@ public class TaskRunManager {
 						.setRunAsPrincipalId(runAs.getId())
 						.setInputTaskId(task.getTaskId())
 						.setInputRunId(run.getRunId())));
-		taskRunDao.create(new TaskRun()
+		createRun(new TaskRun()
 				.setTaskId(next.getTaskId())
 				.setTrigger(TaskRunTrigger.ON_COMPLETED)
 				.setSubmittedBy(run.getRunAs())
 				.setRunAs(run.getRunAs())
-				.setExecutorId(template.getExecutorId()));
+				.setExecutorId(template.getExecutorId()), TaskRunEventType.STARTED);
 	}
 
 	private static String getNextDataType(UploadTaskProperties upload, String batchId) {
@@ -598,6 +656,26 @@ public class TaskRunManager {
 
 	private TaskRun getRun(Long runId) {
 		return taskRunDao.get(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+	}
+
+	/**
+	 * @param run the run, or null if it does not exist
+	 * @throws NotFoundException if the run does not exist or is not one of the task's runs
+	 */
+	private static TaskRun getRunOfTask(TaskRun run, Long taskId, Long runId) {
+		if (run == null || !taskId.equals(run.getTaskId())) {
+			throw new NotFoundException("Run " + runId + " is not a run of task " + taskId);
+		}
+		return run;
+	}
+
+	/**
+	 * @throws UnauthorizedException if the caller is not in the Access and Compliance Team and lacks READ on the task's
+	 *                               project
+	 * @throws NotFoundException     if the task does not exist
+	 */
+	private CurationTask getTaskForReaderOrACT(UserInfo user, Long taskId) {
+		return authorizationManager.isACTTeamMemberOrAdmin(user) ? getTask(taskId) : curationTaskManager.getCurationTask(user, taskId);
 	}
 
 	private CurationTask getTask(Long taskId) {

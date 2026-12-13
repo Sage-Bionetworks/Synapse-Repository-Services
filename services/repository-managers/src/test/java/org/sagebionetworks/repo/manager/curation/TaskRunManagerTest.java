@@ -72,6 +72,8 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.CirroLaunch;
 import org.sagebionetworks.repo.model.curation.execution.ExternalExecutionTaskProperties;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate;
@@ -79,6 +81,8 @@ import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistratio
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
@@ -247,6 +251,10 @@ public class TaskRunManagerTest {
 		return pendingRun().setState(state);
 	}
 
+	private static TaskRunEvent event(Long runId, TaskRunEventType type) {
+		return new TaskRunEvent().setRunId(runId).setType(type);
+	}
+
 	private TaskSubmissionRequest submission() {
 		return new TaskSubmissionRequest().setSidecarFileHandleId("fh-1")
 				.setAttestation(new TaskSubmissionAttestation().setAccepted(true).setTextVersion("v1"));
@@ -296,6 +304,7 @@ public class TaskRunManagerTest {
 		TaskRun result = manager.submit(contributor, TASK_ID, submission());
 
 		assertEquals(created, result);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.SUBMITTED).setPrincipalId(CONTRIBUTOR_ID.toString()));
 	}
 
 	@Test
@@ -573,6 +582,7 @@ public class TaskRunManagerTest {
 		assertEquals(Map.of("taskId", TASK_ID.intValue(), "runId", RUN_ID.intValue(), "subjectToken", SUBJECT_TOKEN),
 				new JSONObject(bodyOf(request)).toMap());
 		verify(mockTaskRunDao).update(runInState(TaskRunState.RUNNING).setMessage(null));
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(1L).setHttpStatus(202L));
 	}
 
 	@Test
@@ -641,6 +651,7 @@ public class TaskRunManagerTest {
 
 		verifyNoInteractions(mockTransactionTemplate);
 		verify(mockTaskRunDao, never()).update(any());
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(3L));
 	}
 
 	@ParameterizedTest
@@ -654,6 +665,10 @@ public class TaskRunManagerTest {
 		manager.invokeDueRuns();
 
 		verify(mockTaskRunDao).update(runInState(TaskRunState.NEEDS_ATTENTION)
+				.setMessage("The executor rejected the invocation with status " + status + "."));
+		InOrder inOrder = inOrder(mockTaskRunDao);
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(1L).setHttpStatus((long) status));
+		inOrder.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.NEEDS_ATTENTION)
 				.setMessage("The executor rejected the invocation with status " + status + "."));
 	}
 
@@ -979,6 +994,100 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
+	public void testGetRunContextWithReadAccessAndNoRun() {
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.empty());
+
+		// call under test
+		String message = assertThrows(NotFoundException.class, () -> manager.getRunContext(contributor, TASK_ID, RUN_ID)).getMessage();
+
+		assertEquals("Run 444 is not a run of task 987", message);
+	}
+
+	private List<TaskRunEvent> events() {
+		return new ArrayList<>(List.of(
+				event(RUN_ID, TaskRunEventType.SUBMITTED).setEventId(1L).setPrincipalId(CONTRIBUTOR_ID.toString()).setOccurredOn(createdOn),
+				event(RUN_ID, TaskRunEventType.INVOCATION_ATTEMPTED).setEventId(2L).setAttempt(1L).setHttpStatus(202L).setOccurredOn(createdOn)));
+	}
+
+	@Test
+	public void testListEventsWithReadAccess() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(contributor)).thenReturn(false);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+		when(mockTaskRunDao.listEvents(RUN_ID, 51L, 0L)).thenReturn(events());
+
+		// call under test
+		ListTaskRunEventResponse response = manager.listEvents(contributor, TASK_ID, RUN_ID, new ListTaskRunEventRequest());
+
+		assertEquals(new ListTaskRunEventResponse().setPage(events()), response);
+	}
+
+	@Test
+	public void testListEventsWithACTAndNoReadAccess() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(contributor)).thenReturn(true);
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+		when(mockTaskRunDao.listEvents(RUN_ID, 51L, 0L)).thenReturn(events());
+
+		// call under test
+		ListTaskRunEventResponse response = manager.listEvents(contributor, TASK_ID, RUN_ID, new ListTaskRunEventRequest());
+
+		assertEquals(new ListTaskRunEventResponse().setPage(events()), response);
+		verifyNoInteractions(mockCurationTaskManager);
+	}
+
+	@Test
+	public void testListEventsWithNextPage() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(contributor)).thenReturn(false);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun()));
+		List<TaskRunEvent> pageAndOneMore = events();
+		pageAndOneMore.add(event(RUN_ID, TaskRunEventType.TOKEN_EXCHANGED).setEventId(3L).setOccurredOn(createdOn));
+		when(mockTaskRunDao.listEvents(RUN_ID, 3L, 2L)).thenReturn(pageAndOneMore);
+
+		// call under test
+		ListTaskRunEventResponse response = manager.listEvents(contributor, TASK_ID, RUN_ID, new ListTaskRunEventRequest().setNextPageToken("2a2"));
+
+		assertEquals(new ListTaskRunEventResponse().setPage(events()).setNextPageToken("2a4"), response);
+	}
+
+	@Test
+	public void testListEventsWithRunAccessToken() {
+		// call under test
+		String message = assertThrows(UnauthorizedException.class,
+				() -> manager.listEvents(boundRunToken, TASK_ID, RUN_ID, new ListTaskRunEventRequest())).getMessage();
+
+		assertEquals("A run's access token cannot list a run's events.", message);
+		verifyNoInteractions(mockAuthorizationManager, mockCurationTaskManager, mockTaskRunDao);
+	}
+
+	@Test
+	public void testListEventsWithNoReadAccess() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(contributor)).thenReturn(false);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenThrow(new UnauthorizedException("no READ"));
+
+		// call under test
+		assertThrows(UnauthorizedException.class, () -> manager.listEvents(contributor, TASK_ID, RUN_ID, new ListTaskRunEventRequest()));
+
+		verifyNoInteractions(mockTaskRunDao);
+	}
+
+	@Test
+	public void testListEventsWithRunOfAnotherTask() {
+		when(mockAuthorizationManager.isACTTeamMemberOrAdmin(contributor)).thenReturn(false);
+		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
+		when(mockTaskRunDao.get(RUN_ID)).thenReturn(Optional.of(pendingRun().setTaskId(TASK_ID + 1)));
+
+		// call under test
+		String message = assertThrows(NotFoundException.class,
+				() -> manager.listEvents(contributor, TASK_ID, RUN_ID, new ListTaskRunEventRequest())).getMessage();
+
+		assertEquals("Run 444 is not a run of task 987", message);
+		verify(mockTaskRunDao, never()).listEvents(RUN_ID, 51L, 0L);
+	}
+
+	@Test
 	public void testListRunsWithReadAccess() {
 		TaskRun newer = runInState(TaskRunState.COMPLETED).setRunId(RUN_ID + 1).setOutcome(TaskRunOutcome.SUCCEEDED);
 		when(mockCurationTaskManager.getCurationTask(contributor, TASK_ID)).thenReturn(uploadTask);
@@ -1076,6 +1185,38 @@ public class TaskRunManagerTest {
 				new TaskRunStatusRequest().setProgress(40L).setMessage("Registering file 4 of 10"));
 
 		assertEquals(expected, result);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.STATUS_REPORTED).setPrincipalId(RUN_AS_ID.toString())
+				.setMessage("Registering file 4 of 10"));
+	}
+
+	@ParameterizedTest
+	@CsvSource(value = { "40, Registering file 4 of 10, 40, Registering file 5 of 10", "40, Registering files, 50, Registering files",
+			"NULL, Registering files, 0, Registering files", "40, NULL, 40, Registering files" }, nullValues = "NULL")
+	public void testUpdateStatusWithChangedProgressOrMessage(Long progress, String message, Long newProgress, String newMessage) {
+		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING).setProgress(progress).setMessage(message)));
+		TaskRun expected = runInState(TaskRunState.RUNNING).setProgress(newProgress).setMessage(newMessage);
+		when(mockTaskRunDao.update(expected)).thenReturn(expected);
+
+		// call under test
+		manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID, new TaskRunStatusRequest().setProgress(newProgress).setMessage(newMessage));
+
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.STATUS_REPORTED).setPrincipalId(RUN_AS_ID.toString()).setMessage(newMessage));
+	}
+
+	@Test
+	public void testUpdateStatusWithUnchangedProgressAndMessage() {
+		when(mockTaskRunDao.getForUpdate(RUN_ID))
+				.thenReturn(Optional.of(runInState(TaskRunState.RUNNING).setProgress(40L).setMessage("Registering file 4 of 10")));
+		TaskRun expected = runInState(TaskRunState.RUNNING).setProgress(40L).setMessage("Registering file 4 of 10");
+		when(mockTaskRunDao.update(expected)).thenReturn(expected);
+
+		// call under test
+		TaskRun result = manager.updateStatus(runToken(TASK_ID, RUN_ID), TASK_ID, RUN_ID,
+				new TaskRunStatusRequest().setProgress(40L).setMessage("Registering file 4 of 10"));
+
+		// The update alone is the heartbeat
+		assertEquals(expected, result);
+		verify(mockTaskRunDao, never()).addEvent(any());
 	}
 
 	@Test
@@ -1176,6 +1317,7 @@ public class TaskRunManagerTest {
 				.thenReturn(AuthorizationStatus.authorized());
 		when(mockCurationTaskDao.createCurationTask(RUN_AS_ID, nextTask()))
 				.thenReturn(new CurationTask().setTaskId(988L));
+		when(mockTaskRunDao.create(nextRun())).thenReturn(nextRun().setRunId(RUN_ID + 1));
 
 		// call under test
 		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID,
@@ -1183,12 +1325,10 @@ public class TaskRunManagerTest {
 
 		assertEquals(completed, result);
 		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
-		verify(mockTaskRunDao).create(new TaskRun()
-				.setTaskId(988L)
-				.setTrigger(TaskRunTrigger.ON_COMPLETED)
-				.setSubmittedBy(RUN_AS_ID.toString())
-				.setRunAs(RUN_AS_ID.toString())
-				.setExecutorId("cirro"));
+		InOrder events = inOrder(mockTaskRunDao);
+		events.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.COMPLETED).setPrincipalId(RUN_AS_ID.toString()).setMessage("SUCCEEDED"));
+		events.verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.TOKENS_REVOKED).setPrincipalId(RUN_AS_ID.toString()));
+		events.verify(mockTaskRunDao).addEvent(event(RUN_ID + 1, TaskRunEventType.STARTED).setPrincipalId(RUN_AS_ID.toString()));
 		// The completion commits before the next task is created in a transaction of its own
 		verify(mockTransactionTemplate, times(2)).execute(any(TransactionCallback.class));
 		// The run's access token completes the run, so it records no consent
@@ -1196,6 +1336,15 @@ public class TaskRunManagerTest {
 		InOrder inOrder = inOrder(mockCurationTaskDao);
 		inOrder.verify(mockCurationTaskDao).getEtagForCurationTaskForUpdate(TASK_ID);
 		inOrder.verify(mockCurationTaskDao).doesDataTypeExist(123L, "qc:source-1:batch-1");
+	}
+
+	private static TaskRun nextRun() {
+		return new TaskRun()
+				.setTaskId(988L)
+				.setTrigger(TaskRunTrigger.ON_COMPLETED)
+				.setSubmittedBy(RUN_AS_ID.toString())
+				.setRunAs(RUN_AS_ID.toString())
+				.setExecutorId("cirro");
 	}
 
 	private static CurationTask nextTask() {
@@ -1257,6 +1406,7 @@ public class TaskRunManagerTest {
 		TaskRun result = manager.start(runAsUser, TASK_ID);
 
 		assertEquals(created, result);
+		verify(mockTaskRunDao).addEvent(event(RUN_ID, TaskRunEventType.STARTED).setPrincipalId(RUN_AS_ID.toString()));
 	}
 
 	@Test

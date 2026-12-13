@@ -1533,6 +1533,17 @@ public class SqlConstants {
     public static final String COL_CURATION_TASK_RUN_RUN = "RUN";
     public static final String DDL_CURATION_TASK_RUN = "schema/CurationTaskRun-ddl.sql";
 
+    public static final String TABLE_CURATION_TASK_RUN_EVENT = "CURATION_TASK_RUN_EVENT";
+    public static final String COL_CURATION_TASK_RUN_EVENT_RUN_ID = "RUN_ID";
+    public static final String COL_CURATION_TASK_RUN_EVENT_ID = "ID";
+    public static final String COL_CURATION_TASK_RUN_EVENT_EVENT_TYPE = "EVENT_TYPE";
+    public static final String COL_CURATION_TASK_RUN_EVENT_CREATED_ON = "CREATED_ON";
+    public static final String COL_CURATION_TASK_RUN_EVENT_PRINCIPAL_ID = "PRINCIPAL_ID";
+    public static final String COL_CURATION_TASK_RUN_EVENT_ATTEMPT = "ATTEMPT";
+    public static final String COL_CURATION_TASK_RUN_EVENT_HTTP_STATUS = "HTTP_STATUS";
+    public static final String COL_CURATION_TASK_RUN_EVENT_MESSAGE = "MESSAGE";
+    public static final String DDL_CURATION_TASK_RUN_EVENT = "schema/CurationTaskRunEvent-ddl.sql";
+
 
     // Table to track a record set validation summary for a specific version
  	public static final String TABLE_RECORDSET_VALIDATION_STATS					= "RECORDSET_VALIDATION_STATS";

@@ -19,6 +19,8 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -484,5 +486,33 @@ public class CurationTaskController {
             @PathVariable Long runId,
             @RequestBody TaskRunCompleteRequest request) {
         return service.completeTaskRun(userId, taskId, runId, request);
+    }
+
+    /**
+     * List the <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRunEvent}">TaskRunEvents</a> of a
+     * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a>, a page at a time, oldest
+     * first: its creation, each invocation attempt with the executor's HTTP status, the token exchange, each status
+     * report that changed the run's progress or message, a move to NEEDS_ATTENTION with its reason, the completion with
+     * its outcome, and the revocation of its tokens. The history is append-only, and is deleted with the run's task.
+     * The caller needs READ on the task's project, or to be a member of the Access and Compliance Team. An access
+     * token bound to a run gets 403, as does any other caller without READ. A task that does not exist, or a run that
+     * is not one of the task's runs, gets 404.
+     *
+     * @param userId
+     * @param taskId the ID of the task
+     * @param runId the ID of the run
+     * @param request the nextPageToken of the previous page, or none for the first page
+     * @return a page of the run's events and the token for the next page, absent on the last page
+     */
+    @RequiredScope({view})
+    @ResponseStatus(HttpStatus.OK)
+    @RequestMapping(value = UrlHelpers.CURATION_TASK_RUN_EVENT_LIST, method = RequestMethod.POST)
+    public @ResponseBody
+    ListTaskRunEventResponse listTaskRunEvents(
+            @RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+            @PathVariable Long taskId,
+            @PathVariable Long runId,
+            @RequestBody ListTaskRunEventRequest request) {
+        return service.listTaskRunEvents(userId, taskId, runId, request);
     }
 }

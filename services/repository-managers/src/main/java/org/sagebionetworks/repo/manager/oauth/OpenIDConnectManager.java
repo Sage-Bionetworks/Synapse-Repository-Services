@@ -67,7 +67,7 @@ public interface OpenIDConnectManager {
 	 * to the run: revoking the run's refresh token also revokes the access token. The client's
 	 * {@link org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy} sets the access token's lifetime, the
 	 * shorter of its accessTokenLifetimeSeconds and maxDelegationLifetimeSeconds, and the response omits the refresh
-	 * token unless the policy allows refresh.
+	 * token unless the policy allows refresh. The exchange is a TOKEN_EXCHANGED event of the run.
 	 * 
 	 * @param subjectToken     a subject token from {@link #createTaskRunSubjectToken}
 	 * @param verifiedClientId Client ID verified via client authentication, which must be the subject token's audience

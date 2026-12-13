@@ -35,6 +35,8 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthDao;
 import org.sagebionetworks.repo.model.auth.TokenType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
@@ -1048,6 +1050,7 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		if (run.getState() == TaskRunState.PENDING) {
 			taskRunDao.update(run.setState(TaskRunState.RUNNING));
 		}
+		taskRunDao.addEvent(new TaskRunEvent().setRunId(runId).setType(TaskRunEventType.TOKEN_EXCHANGED).setPrincipalId(userId.toString()));
 
 		// The exchange starts the run's delegation
 		long now = clock.currentTimeMillis();

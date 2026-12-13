@@ -1,0 +1,19 @@
+# manager/curation
+
+Curation task runs.
+A run's executor is an OAuth client that acts for the run-as user with a run's access token (see `manager/oauth/CLAUDE.md`, "Run access tokens").
+The client's exchange policy gates the invocation, the token exchange, refresh and consent.
+
+## Run lifecycle
+
+- `TaskRunManager` moves a run PENDING → RUNNING → COMPLETED, or to NEEDS_ATTENTION.
+- The token exchange, the executor's status reports and other workers move runs concurrently, so every move re-reads the run under its row lock (`TaskRunDao.getForUpdate`) and moves it only if it is still in the state the mover expects.
+- No transaction is held during an executor's HTTP request.
+- A completion commits in a transaction of its own before the next task is created in another, so a failed next task never rolls back a completion.
+
+## Run events
+
+- A run's history is append-only: each change worth auditing adds a `TaskRunEvent` in the transaction that makes the change, and nothing updates or deletes one.
+  The events are deleted with the run's task.
+- A status report adds STATUS_REPORTED only when it changes the run's progress or message; executors report far more often than that.
+- Events are a secondary migration type of the run, so `TaskRunDao.addEvent` also changes the run's etag; migration would skip an event added without it.

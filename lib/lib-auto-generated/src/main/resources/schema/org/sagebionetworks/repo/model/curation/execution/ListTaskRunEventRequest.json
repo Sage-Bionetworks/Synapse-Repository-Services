@@ -1,0 +1,9 @@
+{
+  "description": "Request for a single page of a TaskRun's events, oldest first.",
+  "properties": {
+    "nextPageToken": {
+      "type": "string",
+      "description": "Optional. Forward the 'nextPageToken' of the previous response to get the next page. Omit it to get the first page."
+    }
+  }
+}

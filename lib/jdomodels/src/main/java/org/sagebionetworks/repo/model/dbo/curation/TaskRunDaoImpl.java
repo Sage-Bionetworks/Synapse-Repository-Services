@@ -10,6 +10,8 @@ import java.util.stream.Collectors;
 import org.sagebionetworks.ids.IdGenerator;
 import org.sagebionetworks.ids.IdType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.internal.TaskRunContent;
 import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
@@ -24,6 +26,7 @@ import org.springframework.stereotype.Repository;
 public class TaskRunDaoImpl implements TaskRunDao {
 
 	private static final RowMapper<DBOTaskRun> ROW_MAPPER = new DBOTaskRun().getTableMapping();
+	private static final RowMapper<DBOTaskRunEvent> EVENT_ROW_MAPPER = new DBOTaskRunEvent().getTableMapping();
 
 	private final JdbcTemplate jdbcTemplate;
 	private final IdGenerator idGenerator;
@@ -116,6 +119,49 @@ public class TaskRunDaoImpl implements TaskRunDao {
 	public Optional<Long> getRefreshTokenId(Long runId) {
 		return jdbcTemplate.queryForList("SELECT REFRESH_TOKEN_ID FROM CURATION_TASK_RUN WHERE ID = ?", Long.class, runId).stream()
 				.filter(Objects::nonNull).findFirst();
+	}
+
+	@Override
+	@WriteTransaction
+	public TaskRunEvent addEvent(TaskRunEvent event) {
+		Long eventId = idGenerator.generateNewId(IdType.CURATION_TASK_RUN_EVENT_ID);
+		jdbcTemplate.update("INSERT INTO CURATION_TASK_RUN_EVENT (RUN_ID, ID, EVENT_TYPE, CREATED_ON, PRINCIPAL_ID, ATTEMPT, HTTP_STATUS, MESSAGE)"
+				+ " VALUES (?, ?, ?, NOW(3), ?, ?, ?, ?)",
+				event.getRunId(), eventId, event.getType().name(), toLong(event.getPrincipalId()), event.getAttempt(), event.getHttpStatus(),
+				truncate(event.getMessage()));
+		// Migration finds a changed run by its etag, which is how the new event of a secondary table is copied
+		jdbcTemplate.update("UPDATE CURATION_TASK_RUN SET ETAG = UUID() WHERE ID = ?", event.getRunId());
+		return toDto(jdbcTemplate.queryForObject("SELECT * FROM CURATION_TASK_RUN_EVENT WHERE RUN_ID = ? AND ID = ?", EVENT_ROW_MAPPER,
+				event.getRunId(), eventId));
+	}
+
+	@Override
+	public List<TaskRunEvent> listEvents(Long runId, long limit, long offset) {
+		// Event IDs are issued in the order the events happen, and the (RUN_ID, ID) primary key serves the filter and the order
+		return jdbcTemplate.query("SELECT * FROM CURATION_TASK_RUN_EVENT WHERE RUN_ID = ? ORDER BY ID LIMIT ? OFFSET ?", EVENT_ROW_MAPPER,
+				runId, limit, offset).stream().map(TaskRunDaoImpl::toDto).collect(Collectors.toList());
+	}
+
+	/**
+	 * MESSAGE counts characters, so a message is cut at a code point
+	 */
+	private static String truncate(String message) {
+		if (message == null || message.codePointCount(0, message.length()) <= MAX_EVENT_MESSAGE_LENGTH) {
+			return message;
+		}
+		return message.substring(0, message.offsetByCodePoints(0, MAX_EVENT_MESSAGE_LENGTH));
+	}
+
+	private static TaskRunEvent toDto(DBOTaskRunEvent dbo) {
+		return new TaskRunEvent()
+				.setEventId(dbo.getId())
+				.setRunId(dbo.getRunId())
+				.setType(TaskRunEventType.valueOf(dbo.getEventType()))
+				.setOccurredOn(new Date(dbo.getCreatedOn().getTime()))
+				.setPrincipalId(dbo.getPrincipalId() == null ? null : dbo.getPrincipalId().toString())
+				.setAttempt(dbo.getAttempt())
+				.setHttpStatus(dbo.getHttpStatus())
+				.setMessage(dbo.getMessage());
 	}
 
 	/**

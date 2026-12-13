@@ -6,6 +6,8 @@ import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
 import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
 import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
@@ -54,4 +56,6 @@ public interface CurationTaskService {
     TaskRun updateTaskRunStatus(Long userId, Long taskId, Long runId, TaskRunStatusRequest request);
 
     TaskRun completeTaskRun(Long userId, Long taskId, Long runId, TaskRunCompleteRequest request);
+
+    ListTaskRunEventResponse listTaskRunEvents(Long userId, Long taskId, Long runId, ListTaskRunEventRequest request);
 }

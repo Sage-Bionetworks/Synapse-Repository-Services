@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.model.dbo.curation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,8 @@ import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.auth.SectorIdentifier;
 import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger;
@@ -37,6 +40,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.oauth.OIDCClaimsRequest;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -79,6 +83,9 @@ class TaskRunDaoAutowireTest {
 
 	@Autowired
 	private OAuthRefreshTokenDao oauthRefreshTokenDao;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	private Long userId;
 	private String projectId;
@@ -189,6 +196,17 @@ class TaskRunDaoAutowireTest {
 
 	private TaskRun setState(Long runId, TaskRunState state) {
 		return dao.update(dao.get(runId).get().setState(state));
+	}
+
+	/**
+	 * The TaskRun model has no etag, which migration compares.
+	 */
+	private String getEtag(Long runId) {
+		return jdbcTemplate.queryForObject("SELECT ETAG FROM CURATION_TASK_RUN WHERE ID = ?", String.class, runId);
+	}
+
+	private static TaskRunEvent attemptEvent(Long runId, long attempt, Long httpStatus) {
+		return new TaskRunEvent().setRunId(runId).setType(TaskRunEventType.INVOCATION_ATTEMPTED).setAttempt(attempt).setHttpStatus(httpStatus);
 	}
 
 	@Test
@@ -455,6 +473,111 @@ class TaskRunDaoAutowireTest {
 		assertEquals(Optional.empty(), dao.getRefreshTokenId(created.getRunId()));
 		assertEquals(Optional.empty(), dao.getRunIdForRefreshToken(tokenId));
 		assertEquals(Optional.of(created), dao.get(created.getRunId()));
+	}
+
+	@Test
+	void testAddEventWithEveryField() {
+		TaskRun run = dao.create(newRun(taskOne));
+		String etagBefore = getEtag(run.getRunId());
+		Date before = new Date(System.currentTimeMillis() - 1000L);
+		TaskRunEvent event = new TaskRunEvent()
+				.setRunId(run.getRunId())
+				.setType(TaskRunEventType.INVOCATION_ATTEMPTED)
+				.setPrincipalId(userId.toString())
+				.setAttempt(2L)
+				.setHttpStatus(503L)
+				.setMessage("The executor is unavailable");
+
+		// call under test
+		TaskRunEvent added = dao.addEvent(event);
+
+		assertNotNull(added.getEventId());
+		assertFalse(added.getOccurredOn().before(before));
+		TaskRunEvent expected = new TaskRunEvent()
+				.setEventId(added.getEventId())
+				.setRunId(run.getRunId())
+				.setType(TaskRunEventType.INVOCATION_ATTEMPTED)
+				.setOccurredOn(added.getOccurredOn())
+				.setPrincipalId(userId.toString())
+				.setAttempt(2L)
+				.setHttpStatus(503L)
+				.setMessage("The executor is unavailable");
+		assertEquals(expected, added);
+		assertEquals(List.of(expected), dao.listEvents(run.getRunId(), 10, 0));
+		// Only the etag changes, so migration copies the event while the run's last change stays put
+		assertNotEquals(etagBefore, getEtag(run.getRunId()));
+		assertEquals(Optional.of(run), dao.get(run.getRunId()));
+	}
+
+	@Test
+	void testAddEventWithOnlyRequiredFields() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+
+		// call under test
+		TaskRunEvent added = dao.addEvent(new TaskRunEvent().setRunId(runId).setType(TaskRunEventType.TOKENS_REVOKED));
+
+		assertEquals(new TaskRunEvent().setEventId(added.getEventId()).setRunId(runId).setType(TaskRunEventType.TOKENS_REVOKED)
+				.setOccurredOn(added.getOccurredOn()), added);
+		assertEquals(List.of(added), dao.listEvents(runId, 10, 0));
+	}
+
+	@Test
+	void testAddEventWithMessageOverMaxLength() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+		// Each emoji is one character of MESSAGE and two of a Java String
+		String longest = "\uD83D\uDE00".repeat(TaskRunDao.MAX_EVENT_MESSAGE_LENGTH);
+
+		// call under test
+		TaskRunEvent added = dao.addEvent(new TaskRunEvent().setRunId(runId).setType(TaskRunEventType.STATUS_REPORTED)
+				.setMessage(longest + "and more"));
+
+		assertEquals(longest, added.getMessage());
+		assertEquals(List.of(added), dao.listEvents(runId, 10, 0));
+	}
+
+	@Test
+	void testListEventsWithEventsOfSeveralRuns() {
+		Long runOne = dao.create(newRun(taskOne)).getRunId();
+		Long runTwo = dao.create(newRun(taskTwo)).getRunId();
+		TaskRunEvent oneFirst = dao.addEvent(attemptEvent(runOne, 1L, 503L));
+		dao.addEvent(attemptEvent(runTwo, 1L, 202L));
+		TaskRunEvent oneSecond = dao.addEvent(attemptEvent(runOne, 2L, null));
+		TaskRunEvent oneThird = dao.addEvent(attemptEvent(runOne, 3L, 202L));
+		dao.addEvent(new TaskRunEvent().setRunId(runTwo).setType(TaskRunEventType.TOKEN_EXCHANGED));
+		TaskRunEvent oneFourth = dao.addEvent(new TaskRunEvent().setRunId(runOne).setType(TaskRunEventType.TOKEN_EXCHANGED));
+
+		// call under test
+		List<TaskRunEvent> firstPage = dao.listEvents(runOne, 2, 0);
+		List<TaskRunEvent> secondPage = dao.listEvents(runOne, 2, 2);
+		List<TaskRunEvent> pastTheEnd = dao.listEvents(runOne, 2, 4);
+
+		assertEquals(List.of(oneFirst, oneSecond), firstPage);
+		assertEquals(List.of(oneThird, oneFourth), secondPage);
+		assertEquals(List.of(), pastTheEnd);
+	}
+
+	@Test
+	void testListEventsWithRunWithoutEvents() {
+		Long runOne = dao.create(newRun(taskOne)).getRunId();
+		Long runTwo = dao.create(newRun(taskTwo)).getRunId();
+		dao.addEvent(attemptEvent(runTwo, 1L, 202L));
+
+		// call under test
+		assertEquals(List.of(), dao.listEvents(runOne, 10, 0));
+	}
+
+	@Test
+	void testDeleteCurationTaskWithRunEvents() {
+		Long runId = dao.create(newRun(taskOne)).getRunId();
+		dao.addEvent(attemptEvent(runId, 1L, 202L));
+		Long otherRunId = dao.create(newRun(taskTwo)).getRunId();
+		TaskRunEvent otherEvent = dao.addEvent(attemptEvent(otherRunId, 1L, 202L));
+
+		// call under test
+		curationTaskDao.deleteCurationTask(taskOne);
+
+		assertEquals(List.of(), dao.listEvents(runId, 10, 0));
+		assertEquals(List.of(otherEvent), dao.listEvents(otherRunId, 10, 0));
 	}
 
 }

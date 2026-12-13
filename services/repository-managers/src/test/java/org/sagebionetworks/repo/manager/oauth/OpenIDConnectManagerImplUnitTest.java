@@ -81,6 +81,8 @@ import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthDao;
 import org.sagebionetworks.repo.model.auth.TokenType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
 import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
 import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
@@ -2378,6 +2380,7 @@ public class OpenIDConnectManagerImplUnitTest {
 				.setIssued_token_type("urn:ietf:params:oauth:token-type:access_token");
 		assertEquals(expected, response);
 		verify(mockTaskRunDao).update(taskRun(TaskRunState.RUNNING, USER_ID));
+		verify(mockTaskRunDao).addEvent(new TaskRunEvent().setRunId(RUN_ID).setType(TaskRunEventType.TOKEN_EXCHANGED).setPrincipalId(USER_ID));
 	}
 
 	@Test

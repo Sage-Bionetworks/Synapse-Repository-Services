@@ -3,7 +3,6 @@ package org.sagebionetworks.repo.model.dbo.curation;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -16,7 +15,8 @@ import org.sagebionetworks.repo.model.migration.MigrationType;
 import org.sagebionetworks.repo.model.query.jdo.SqlConstants;
 
 /**
- * A TaskRun with its scheduling and token-binding state, and the fields that have no column in its RUN document.
+ * A TaskRun with its scheduling and token-binding state, and the fields that have no column in its RUN document. Its
+ * events are its secondary type.
  */
 public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskRun> {
 
@@ -187,7 +187,7 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 
 	@Override
 	public List<MigratableDatabaseObject<?, ?>> getSecondaryTypes() {
-		return Collections.emptyList();
+		return List.of(new DBOTaskRunEvent());
 	}
 
 	@Override

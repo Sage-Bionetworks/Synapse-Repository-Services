@@ -1,0 +1,42 @@
+{
+  "description": "What happened to a TaskRun.",
+  "type": "string",
+  "enum": [
+    {
+      "name": "SUBMITTED",
+      "description": "A contributor's submission to an Upload Task created the run."
+    },
+    {
+      "name": "STARTED",
+      "description": "The run-as user, or the completion of a run of the task named by inputTaskId, created the run."
+    },
+    {
+      "name": "INVOCATION_ATTEMPTED",
+      "description": "Synapse invoked the run's executor, which answered with httpStatus, or did not answer."
+    },
+    {
+      "name": "TOKEN_EXCHANGED",
+      "description": "The executor exchanged the run's subject token for the run's access token."
+    },
+    {
+      "name": "STATUS_REPORTED",
+      "description": "The executor reported the run's progress."
+    },
+    {
+      "name": "NEEDS_ATTENTION",
+      "description": "The run went to NEEDS_ATTENTION for the reason in the message."
+    },
+    {
+      "name": "COMPLETED",
+      "description": "The executor completed the run with the outcome in the message."
+    },
+    {
+      "name": "CANCELLED",
+      "description": "The Access and Compliance Team cancelled the run."
+    },
+    {
+      "name": "TOKENS_REVOKED",
+      "description": "Synapse revoked the run's refresh token and the access tokens it issued."
+    }
+  ]
+}
