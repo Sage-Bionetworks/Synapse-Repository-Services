@@ -6,18 +6,22 @@ services:
     build: ./monorepo
     user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
     working_dir: /monorepo
-    # Nx builds the apps' workspace packages, and the apps; each app's own build then runs again in its localhost mode,
-    # since Nx puts the app's .env in the environment, where Vite never lets .env.localhost override it
+    # The install covers the apps and portals-e2e, which records the RAPID executor flow from this checkout. Nx builds
+    # the apps' workspace packages, and the apps; each app's own build then runs again in its localhost mode, since Nx
+    # puts the app's .env in the environment, where Vite never lets .env.localhost override it
     command:
       - bash
       - -c
       - >-
-        pnpm install --frozen-lockfile --filter 'SageAccountWeb...' --filter 'synapse-oauth-signin...' --filter '{.}'
+        pnpm install --frozen-lockfile --filter 'SageAccountWeb...' --filter 'synapse-oauth-signin...'
+        --filter 'portals-e2e...' --filter '{.}'
         && pnpm exec nx run-many -t build -p SageAccountWeb synapse-oauth-signin
         && pnpm --filter SageAccountWeb --filter synapse-oauth-signin run build --mode localhost
     environment:
       # pnpm, corepack's copy of it, and their stores, kept between builds
       HOME: /home/monorepo
+      # pnpm's store, which pnpm would otherwise put at the checkout's root, since it cannot hard-link across mounts
+      npm_config_store_dir: /home/monorepo/.pnpm-store
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       CI: "true"
       NX_DAEMON: "false"

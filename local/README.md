@@ -62,7 +62,8 @@ SYNAPSE_LOCAL_MONOREPO=../synapse-web-monorepo ./local/synapse up
 Sign in with a test user's name and password from `local/.state/users.json`.
 The apps keep the session in a cookie of their host name, which every port shares, so use one host name, `127.0.0.1` or `localhost`, for all of them.
 The checkout needs both apps' `localhost` mode (each app's `.env.localhost`), which synapse-web-monorepo documents in "Running against a local Synapse backend" of `packages/synapse-react-client/README.md`.
-The apps are built in a container with Node 22 and a Java runtime (about 10 minutes the first time), so the build writes only `node_modules/`, `.nx/` and each app's `build/` into that checkout.
+The apps are built in a container with Node 22 and a Java runtime (about 10 minutes the first time), so the build writes only `node_modules/`, `.nx/` and each app's `build/` into that checkout, and keeps pnpm's store in `local/.cache`.
+The checkout's `node_modules/` also has what its `apps/portals-e2e` needs, so its RAPID executor recording runs without another `pnpm install`.
 Later commands keep them until `down`.
 
 ## What runs where
