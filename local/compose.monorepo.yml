@@ -1,0 +1,37 @@
+# Opt-in: synapse-web-monorepo's sign-in app (SageAccountWeb) on 127.0.0.1:3000 and Synapse's OAuth consent page
+# (synapse-oauth-signin) on 127.0.0.1:3010, built from a synapse-web-monorepo checkout in their localhost mode.
+# ./local/synapse adds this file when SYNAPSE_LOCAL_MONOREPO names the checkout; see local/README.md.
+services:
+  monorepo-build:
+    build: ./monorepo
+    user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
+    working_dir: /monorepo
+    command:
+      - bash
+      - -c
+      - >-
+        pnpm install --frozen-lockfile --filter 'SageAccountWeb...' --filter 'synapse-oauth-signin...' --filter '{.}'
+        && pnpm exec nx run SageAccountWeb:build --mode=localhost
+        && pnpm exec nx run synapse-oauth-signin:build --mode=localhost
+    environment:
+      # pnpm, corepack's copy of it, and their stores, kept between builds
+      HOME: /home/monorepo
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      CI: "true"
+      NX_DAEMON: "false"
+      NX_NO_CLOUD: "true"
+      NODE_OPTIONS: --max-old-space-size=3072
+    volumes:
+      - ${SYNAPSE_LOCAL_MONOREPO:-/nonexistent}:/monorepo
+      - ./.cache/monorepo-home:/home/monorepo
+    profiles: [tools]
+
+  signin:
+    image: nginx:1.29-alpine
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3010:3010"
+    volumes:
+      - ./monorepo/nginx.conf:/etc/nginx/nginx.conf:ro
+      # The apps' folders, not their build folders, which every build deletes and makes again
+      - ${SYNAPSE_LOCAL_MONOREPO:-/nonexistent}/apps:/apps:ro

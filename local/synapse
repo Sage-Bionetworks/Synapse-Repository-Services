@@ -11,21 +11,29 @@
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
 #
 # SYNAPSE_LOCAL_WEB=<a SynapseWebClient checkout> adds the synapse.org web client, built from it, on 127.0.0.1:8888.
+# SYNAPSE_LOCAL_MONOREPO=<a synapse-web-monorepo checkout> adds its sign-in app on 127.0.0.1:3000 and the OAuth consent
+# page on 127.0.0.1:3010, built from it.
 #
 # Needs Docker with 6 GB of memory (8 GB with the web client). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
-if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
-	SYNAPSE_LOCAL_WEB="$(cd "$SYNAPSE_LOCAL_WEB" && pwd)" || exit 1
-	export SYNAPSE_LOCAL_WEB
-fi
+# The opt-in parts that name a checkout, each as its variable and the file of .state in which up records the checkout,
+# so that every later command keeps it until down
+CHECKOUTS=(SYNAPSE_LOCAL_WEB:web-checkout SYNAPSE_LOCAL_MONOREPO:monorepo-checkout)
+for checkout in "${CHECKOUTS[@]}"; do
+	name=${checkout%%:*}
+	if [ -n "${!name:-}" ]; then
+		dir="$(cd "${!name}" && pwd)" || exit 1
+		export "$name=$dir"
+	fi
+done
 cd "$(dirname "$0")"
-# The web client checkout that up started the stack with, so that every later command keeps it until down
-if [ -z "${SYNAPSE_LOCAL_WEB:-}" ] && [ -f .state/web-checkout ]; then
-	SYNAPSE_LOCAL_WEB="$(cat .state/web-checkout)"
-	export SYNAPSE_LOCAL_WEB
-fi
+for checkout in "${CHECKOUTS[@]}"; do
+	name=${checkout%%:*} file=.state/${checkout#*:}
+	if [ -z "${!name:-}" ] && [ -f "$file" ]; then export "$name=$(cat "$file")"; fi
+done
 DC=(docker compose -f compose.yml)
 if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
+if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 # Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
@@ -79,7 +87,7 @@ preflight() {
 			die "Port $port is in use by $(port_holder "$port"). Stop it, and run up again."
 		fi
 	done
-	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home
+	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home .cache/monorepo-home
 	stack_settings
 }
 
@@ -104,6 +112,10 @@ build() {
 	if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
 		say "Building the web client in $SYNAPSE_LOCAL_WEB (first run about 15 minutes)"
 		"${DC[@]}" run --rm --no-deps web-build
+	fi
+	if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+		say "Building the sign-in app and the OAuth consent page in $SYNAPSE_LOCAL_MONOREPO (first run about 10 minutes)"
+		"${DC[@]}" run --rm --no-deps --build monorepo-build
 	fi
 }
 
@@ -147,12 +159,19 @@ addresses() {
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
 	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (sign in with the test user's token cookie; see local/README.md)"
+	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
 }
+
+# The page at the URL answers, and has the text
+page_has() { local body; body=$(curl -sf -m 30 "$1") && grep -qF "$2" <<<"$body"; }
 
 case "${1:-}" in
 	up)
 		preflight
-		[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "$SYNAPSE_LOCAL_WEB" > .state/web-checkout
+		for checkout in "${CHECKOUTS[@]}"; do
+			name=${checkout%%:*}
+			[ -z "${!name:-}" ] || echo "${!name}" > ".state/${checkout#*:}"
+		done
 		stack_builder_config
 		"${DC[@]}" up -d mysql localstack
 		if [ "${2:-}" != --no-build ]; then
@@ -164,6 +183,7 @@ case "${1:-}" in
 		# The companions share the backend's network: recreate them with it, or they keep the old one
 		# shellcheck disable=SC2046
 		"${DC[@]}" up -d --build --force-recreate --no-deps $(companions)
+		[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || "${DC[@]}" up -d --no-deps signin
 		wait_backend
 		seed
 		addresses ;;
@@ -192,6 +212,14 @@ case "${1:-}" in
 				*"http://localhost:8080"*) echo "  OK    the web client answers, and its page may call the local API" ;;
 				*) die "The web client does not answer on http://localhost:8888, or its policy blocks the local API." ;;
 			esac
+		fi
+		if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+			# A localhost-mode build names the local API in its page's policy
+			page_has http://127.0.0.1:3000/ http://localhost:8080 || die "The sign-in app does not answer on http://127.0.0.1:3000 as a build for this stack."
+			page_has http://127.0.0.1:3010/ http://localhost:8080 || die "The OAuth consent page does not answer on http://127.0.0.1:3010 as a build for this stack."
+			page_has "$API/auth/v1/.well-known/openid-configuration" '"authorization_endpoint":"http://127.0.0.1:3010/"' \
+				|| die "The stack's OIDC discovery document does not name the consent page."
+			echo "  OK    the sign-in app and the OAuth consent page answer, and the stack sends OAuth sign-ins to that page"
 		fi ;;
 	it)
 		require_running
@@ -211,7 +239,7 @@ case "${1:-}" in
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
 		say "Stopping the stack and deleting its data"
-		docker compose -f compose.yml -f compose.web.yml --profile tools down -v --remove-orphans
-		rm -f .state/admin-secret .state/settings.xml .state/web-checkout ;;
+		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml --profile tools down -v --remove-orphans
+		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout ;;
 	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

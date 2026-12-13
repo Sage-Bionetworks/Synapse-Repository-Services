@@ -9,7 +9,7 @@ It is for trying a branch end to end before it reaches a real stack: from the RE
 
 - Docker, with at least 6 GB of memory for it, or 8 GB with the web client.
 - About 6 GB of free disk for the images, the build and its Maven cache.
-- Ports 8080 and 4566 free on 127.0.0.1.
+- Ports 8080 and 4566 free on 127.0.0.1, and 8888 for the web client, 3000 and 3010 for the sign-in apps.
 
 No Java, Maven or AWS credentials are needed on the host.
 If `~/.m2/repository` exists, the build reads it, read-only, so it downloads only what that cache lacks.
@@ -44,13 +44,26 @@ The build compiles one browser permutation, so open it in Chrome, Edge or Safari
 It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and LocalStack through `org.sagebionetworks.web.client.connect.src`.
 Later commands, such as `restart` or `verify`, keep the web client until `down`.
 
-To sign in, either run synapse-web-monorepo's sign-in app against the stack, which the web client sends a `localhost` user to:
+To sign in, either serve the sign-in app too (below), which the web client sends a user to, or set the cookie `org.sagebionetworks.security.user.login.token` on `localhost:8888` to a test user's access token.
+
+## Sign-in and the OAuth consent page
+
+Name a [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo) checkout to build its sign-in app and Synapse's OAuth consent page too, in their `localhost` mode, and serve them:
 
 ```bash
-pnpm exec nx run SageAccountWeb:start --mode localhost      # in a synapse-web-monorepo checkout: http://localhost:3000
+SYNAPSE_LOCAL_MONOREPO=../synapse-web-monorepo ./local/synapse up
 ```
 
-and sign in with the test user's name and password from `local/.state/user.json`, or set the cookie `org.sagebionetworks.security.user.login.token` on `localhost:8888` to its access token.
+| App | Address |
+|---|---|
+| SageAccountWeb, the sign-in app that the web client and the consent page send a user to | `http://127.0.0.1:3000` |
+| synapse-oauth-signin, the consent page that "Sign in with Synapse" opens: the stack's OAuth authorization endpoint | `http://127.0.0.1:3010` |
+
+Sign in with a test user's name and password from `local/.state/users.json`.
+The apps keep the session in a cookie of their host name, which every port shares, so use one host name, `127.0.0.1` or `localhost`, for all of them.
+The checkout needs both apps' `localhost` mode (each app's `.env.localhost`), which synapse-web-monorepo documents in "Running against a local Synapse backend" of `packages/synapse-react-client/README.md`.
+The apps are built in a container with Node 22 and a Java runtime (about 10 minutes the first time), so the build writes only `node_modules/`, `.nx/` and each app's `build/` into that checkout.
+Later commands keep them until `down`.
 
 ## What runs where
 
@@ -62,6 +75,7 @@ and sign in with the test user's name and password from `local/.state/user.json`
 | Python client | `SYNAPSE_CONFIG_FILE=local/.state/synapseConfig` points synapseclient at the stack, as the test user |
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 | Web client, with `SYNAPSE_LOCAL_WEB` | `http://localhost:8888` |
+| Sign-in app and OAuth consent page, with `SYNAPSE_LOCAL_MONOREPO` | `http://127.0.0.1:3000` and `http://127.0.0.1:3010` |
 
 The context path `/services-repository-develop-SNAPSHOT` is part of the stack's own address: the stack builds its endpoints and its OAuth issuer from it.
 
@@ -102,7 +116,7 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | Athena and Glue (the monthly statistics) | Not emulated: the statistics workers log a failure each cycle and carry on | None needed |
 | Notification markdown | A local copy of Synapse's markdown service | `org.sagebionetworks.markdown.service.endpoint.template` |
 | The "am I production?" check that gates notifications | This stack's own `/version` | `org.sagebionetworks.repositoryservice.endpoint.prod` |
-| The OAuth consent page, which the OIDC discovery document names | `http://127.0.0.1:3010/`, synapse-web-monorepo's synapse-oauth-signin, which nothing serves until you run it | `org.sagebionetworks.oauth.authorization.endpoint` |
+| The OAuth consent page, which the OIDC discovery document names | `http://127.0.0.1:3010/`, synapse-web-monorepo's synapse-oauth-signin, served with `SYNAPSE_LOCAL_MONOREPO` | `org.sagebionetworks.oauth.authorization.endpoint` |
 | The latest Terms of Service version | Read from GitHub (`Sage-Bionetworks/Sage-Governance-Documents`) | None |
 | Sign-in through Google, ORCID and the other identity providers | Their public discovery documents are read, but sign-in through them is not set up | None |
 | The lists of buckets, topics and queues | Read from GitHub's Synapse-Stack-Builder by every `up`, unless `STACK_BUILDER_DIR` names a checkout | `STACK_BUILDER_REF` |
