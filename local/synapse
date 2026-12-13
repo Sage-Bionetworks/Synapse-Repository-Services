@@ -64,8 +64,12 @@ port_holder() {
 
 preflight() {
 	docker info >/dev/null 2>&1 || die "Docker is not running."
-	local memory; memory=$(docker info --format '{{.MemTotal}}')
-	[ "$memory" -ge 5500000000 ] || die "Docker has $((memory / 1000000000)) GB of memory; the stack needs 6 GB."
+	local memory need=6
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || need=8
+	memory=$(docker info --format '{{.MemTotal}}')
+	# Docker reports a little less than the memory it is given
+	[ "$memory" -ge $((need * 1000000000 - 500000000)) ] \
+		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs $need GB."
 	# Every port the compose files publish, except those this stack already holds
 	local ours port
 	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)

@@ -7,7 +7,7 @@ It is for trying a branch end to end before it reaches a real stack: from the RE
 
 ## What you need
 
-- Docker, with at least 6 GB of memory for it.
+- Docker, with at least 6 GB of memory for it, or 8 GB with the web client.
 - About 6 GB of free disk for the images, the build and its Maven cache.
 - Ports 8080 and 4566 free on 127.0.0.1.
 
