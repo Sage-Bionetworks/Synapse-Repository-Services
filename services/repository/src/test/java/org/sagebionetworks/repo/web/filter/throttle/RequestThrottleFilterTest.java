@@ -52,7 +52,7 @@ public class RequestThrottleFilterTest {
 
 	@Before
 	public void setUp() throws Exception{
-		filter = new RequestThrottleFilter(mockRequestThrottler);
+		filter = new RequestThrottleFilter(mockRequestThrottler, mockStackConfiguration);
 
 		mockRequest = new MockHttpServletRequest();
 		mockResponse = new MockHttpServletResponse();
@@ -64,13 +64,14 @@ public class RequestThrottleFilterTest {
 		mockRequest.setCookies(new Cookie(SESSION_ID_COOKIE_NAME, sessionId));
 
 		ReflectionTestUtils.setField(filter, "consumer", mockConsumer);
-		ReflectionTestUtils.setField(filter, "stackConfiguration", mockStackConfiguration);
-		when(mockStackConfiguration.isRequestThrottleEnabled()).thenReturn(true);
+		when(mockStackConfiguration.getRequestThrottleEnabled()).thenReturn(true);
 	}
 
 	@Test
 	public void testDoFilterWithThrottleDisabled() throws Exception {
-		when(mockStackConfiguration.isRequestThrottleEnabled()).thenReturn(false);
+		when(mockStackConfiguration.getRequestThrottleEnabled()).thenReturn(false);
+		// a signed-in user's request, which the throttler would otherwise see
+		mockRequest.setParameter(AuthorizationConstants.ANONYMOUS_PARAM, "false");
 
 		//method under test
 		filter.doFilter(mockRequest, mockResponse, mockFilterChain);

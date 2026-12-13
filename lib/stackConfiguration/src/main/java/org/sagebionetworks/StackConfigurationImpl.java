@@ -1439,22 +1439,23 @@ public class StackConfigurationImpl implements StackConfiguration {
 	}
 
 	@Override
-	public boolean isOpenSearchEnabled() {
+	public boolean getOpenSearchEnabled() {
 		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.opensearch.enabled"));
 	}
 
 	@Override
-	public boolean isBedrockEnabled() {
+	public boolean getBedrockEnabled() {
 		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.bedrock.enabled"));
 	}
 
 	@Override
-	public boolean isGridWebsocketEnabled() {
+	public boolean getGridWebsocketEnabled() {
 		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.grid.websocket.enabled"));
 	}
 
 	@Override
-	public boolean isRequestThrottleEnabled() {
-		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.request.throttle.enabled"));
+	public boolean getRequestThrottleEnabled() {
+		// A security control: only an explicit false turns it off, so a mistyped value keeps the throttles on
+		return !"false".equalsIgnoreCase(configuration.getProperty("org.sagebionetworks.request.throttle.enabled").trim());
 	}
 }

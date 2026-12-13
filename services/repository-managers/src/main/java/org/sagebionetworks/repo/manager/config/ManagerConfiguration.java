@@ -441,17 +441,16 @@ public class ManagerConfiguration {
 	@Bean
 	public OpenSearchClient synSearchOssClient(OpenSearchServerlessClient openSearchServerlessClient,
 			AwsCredentialsProvider credentialProvider, StackConfiguration config, SdkHttpClient httpClient) {
-		if (!config.isOpenSearchEnabled()) {
-			return unreachableOpenSearchClient(httpClient, credentialProvider, "aoss");
+		if (!config.getOpenSearchEnabled()) {
+			return openSearchClient(httpClient, credentialProvider, UNREACHABLE_HOST, "aoss");
 		}
 		String collectionName = config.getStack() + "-" + config.getStackInstance() + "-synsearch";
 
 		CollectionDetail collection = openSearchServerlessClient.batchGetCollection(req -> req.names(collectionName))
 				.collectionDetails().stream().findFirst().orElseThrow();
 
-		OpenSearchClient client = new OpenSearchClient(new AwsSdk2Transport(httpClient,
-				collection.collectionEndpoint().replace("https://", ""), "aoss", Region.US_EAST_1,
-				AwsSdk2TransportOptions.builder().setCredentials(credentialProvider).build()));
+		OpenSearchClient client = openSearchClient(httpClient, credentialProvider,
+				collection.collectionEndpoint().replace("https://", ""), "aoss");
 
 		warmAnalysisDeserializers(client);
 
@@ -473,8 +472,8 @@ public class ManagerConfiguration {
 	public OpenSearchClient searchIndexManagedClient(
 			software.amazon.awssdk.services.opensearch.OpenSearchClient searchIndexManagementClient,
 			AwsCredentialsProvider credentialProvider, StackConfiguration config, SdkHttpClient httpClient) {
-		if (!config.isOpenSearchEnabled()) {
-			return unreachableOpenSearchClient(httpClient, credentialProvider, "es");
+		if (!config.getOpenSearchEnabled()) {
+			return openSearchClient(httpClient, credentialProvider, UNREACHABLE_HOST, "es");
 		}
 		String domainName = config.getStack() + "-" + config.getStackInstance() + "-synidx";
 
@@ -484,9 +483,7 @@ public class ManagerConfiguration {
 				: domainStatus.endpoint();
 		ValidateArgument.requiredNotBlank(endpoint, "Endpoint for OpenSearch domain " + domainName);
 
-		OpenSearchClient client = new OpenSearchClient(new AwsSdk2Transport(httpClient,
-				endpoint.replace("https://", ""), "es", Region.US_EAST_1,
-				AwsSdk2TransportOptions.builder().setCredentials(credentialProvider).build()));
+		OpenSearchClient client = openSearchClient(httpClient, credentialProvider, endpoint.replace("https://", ""), "es");
 
 		warmAnalysisDeserializers(client);
 
@@ -503,7 +500,7 @@ public class ManagerConfiguration {
 			@Qualifier("searchIndexManagedClient") OpenSearchClient searchIndexManagedClient,
 			software.amazon.awssdk.services.opensearch.OpenSearchClient searchIndexManagementClient,
 			StackConfiguration config) {
-		if (!config.isOpenSearchEnabled()) {
+		if (!config.getOpenSearchEnabled()) {
 			return NO_SEMANTIC_EMBEDDING;
 		}
 		String domainName = config.getStack() + "-" + config.getStackInstance() + "-synidx";
@@ -530,13 +527,19 @@ public class ManagerConfiguration {
 	};
 
 	/**
-	 * A client for a stack with search turned off: built without looking up a collection or domain, its every call
-	 * fails to connect.
+	 * The host of the search clients of a stack with search turned off, which are built without looking up a collection
+	 * or domain: no such host exists, so their every call fails to connect.
 	 */
-	static OpenSearchClient unreachableOpenSearchClient(SdkHttpClient httpClient,
-			AwsCredentialsProvider credentialProvider, String signingService) {
-		return new OpenSearchClient(new AwsSdk2Transport(httpClient, "localhost.invalid", signingService,
-				Region.US_EAST_1, AwsSdk2TransportOptions.builder().setCredentials(credentialProvider).build()));
+	static final String UNREACHABLE_HOST = "localhost.invalid";
+
+	/**
+	 * @param signingService "aoss" for an OpenSearch Serverless collection, "es" for an OpenSearch domain
+	 * @return a client of the host that signs its requests for the service
+	 */
+	static OpenSearchClient openSearchClient(SdkHttpClient httpClient, AwsCredentialsProvider credentialProvider,
+			String host, String signingService) {
+		return new OpenSearchClient(new AwsSdk2Transport(httpClient, host, signingService, Region.US_EAST_1,
+				AwsSdk2TransportOptions.builder().setCredentials(credentialProvider).build()));
 	}
 
 	/**
@@ -603,7 +606,7 @@ public class ManagerConfiguration {
 	@Bean
 	public Map<AgentSuffix, String> stackBedrockAgentIds(BedrockAgentClient bedrockAgentClient,
 			StackConfiguration stackConfig) {
-	    if (!stackConfig.isBedrockEnabled()) {
+	    if (!stackConfig.getBedrockEnabled()) {
 	        // AgentManagerImpl requires an ID for every suffix; this one names no agent
 	        return Arrays.stream(AgentSuffix.values())
 	                .collect(Collectors.toMap(suffix -> suffix, suffix -> SpringAiConfiguration.BEDROCK_DISABLED_ID));
@@ -648,7 +651,7 @@ public class ManagerConfiguration {
 	public WebsocketApi createWebsocketApi(ApiGatewayV2Client client, StackConfiguration stackConfig) {
 		String gridWebsocketApiName = String.format("%s-%s-grid-websocket", stackConfig.getStack(),
 				stackConfig.getStackInstance());
-		if (!stackConfig.isGridWebsocketEnabled()) {
+		if (!stackConfig.getGridWebsocketEnabled()) {
 			return new WebsocketApi().setApiId("disabled").setApiEndpoint("wss://localhost.invalid")
 					.setApiName(gridWebsocketApiName).setStageName("disabled");
 		}

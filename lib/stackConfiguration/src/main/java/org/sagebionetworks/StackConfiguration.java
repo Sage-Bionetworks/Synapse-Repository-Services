@@ -1009,22 +1009,23 @@ public interface StackConfiguration {
 	 * @return false when the stack has no OpenSearch Serverless collection or OpenSearch domain, so search clients are
 	 *         built without looking either up and every search call fails.
 	 */
-	boolean isOpenSearchEnabled();
+	boolean getOpenSearchEnabled();
 
 	/**
 	 * @return false when the stack has no Bedrock agents or AgentCore resources, so they are not looked up at
 	 *         startup and the AI agent features are unavailable.
 	 */
-	boolean isBedrockEnabled();
+	boolean getBedrockEnabled();
 
 	/**
 	 * @return false when the stack has no API Gateway websocket API for the grid, so it is not looked up at startup and
 	 *         real-time grid sessions are unavailable.
 	 */
-	boolean isGridWebsocketEnabled();
+	boolean getGridWebsocketEnabled();
 
 	/**
-	 * @return false to turn off the per-user request throttles, for a stack with a single developer.
+	 * @return false, only when the property is "false", to turn off the per-user request throttles, for a stack with a
+	 *         single developer.
 	 */
-	boolean isRequestThrottleEnabled();
+	boolean getRequestThrottleEnabled();
 }

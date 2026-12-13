@@ -3,13 +3,15 @@ package org.sagebionetworks.repo.manager.config;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.StackConfiguration;
 import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.util.json.JsonParser;
@@ -33,8 +35,17 @@ import software.amazon.awssdk.services.bedrockagentcore.BedrockAgentCoreClient;
  * (via {@code ModelOptionsUtils.jsonToMap}) when re-serializing a prior tool-call's arguments into the
  * next request.</li>
  * </ul>
+ * It also verifies that a stack with Bedrock turned off looks up no AgentCore resource.
  */
+@ExtendWith(MockitoExtension.class)
 public class SpringAiConfigurationTest {
+
+	@Mock
+	private StackConfiguration mockConfig;
+	@Mock
+	private AwsCredentialsProvider mockCredentialProvider;
+	@Mock
+	private BedrockAgentCoreClient mockAgentCoreClient;
 
 	// A tool-call arguments payload with a raw (unescaped) newline inside the string value,
 	// exactly as the model emits multi-line text (Python script, SQL query, etc.).
@@ -77,9 +88,7 @@ public class SpringAiConfigurationTest {
 
 	@Test
 	public void testCodeInterpreterIdentifierWithBedrockDisabled() {
-		StackConfiguration mockConfig = mock(StackConfiguration.class);
-		AwsCredentialsProvider mockCredentialProvider = mock(AwsCredentialsProvider.class);
-		when(mockConfig.isBedrockEnabled()).thenReturn(false);
+		when(mockConfig.getBedrockEnabled()).thenReturn(false);
 
 		// call under test
 		String identifier = new SpringAiConfiguration().codeInterpreterIdentifier(mockCredentialProvider, mockConfig);
@@ -90,10 +99,7 @@ public class SpringAiConfigurationTest {
 
 	@Test
 	public void testCurieChatMemoryRepositoryWithBedrockDisabled() {
-		StackConfiguration mockConfig = mock(StackConfiguration.class);
-		AwsCredentialsProvider mockCredentialProvider = mock(AwsCredentialsProvider.class);
-		BedrockAgentCoreClient mockAgentCoreClient = mock(BedrockAgentCoreClient.class);
-		when(mockConfig.isBedrockEnabled()).thenReturn(false);
+		when(mockConfig.getBedrockEnabled()).thenReturn(false);
 
 		// call under test
 		assertNotNull(new SpringAiConfiguration().curieChatMemoryRepository(mockAgentCoreClient, mockCredentialProvider,
