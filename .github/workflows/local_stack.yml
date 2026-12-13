@@ -1,24 +1,26 @@
 ---
 #
 # Builds the checkout as a local stack on MySQL and LocalStack (local/README.md), proves it works with
-# ./local/synapse verify, and tears it down. It needs no AWS account and no secret, so it runs on any pull request,
-# a fork's included.
+# ./local/synapse verify, runs up and verify again on the running stack, and tears it down. It needs no AWS account
+# and no secret, so it runs on any pull request, a fork's included. It runs on every pull request that changes more
+# than documentation, since a startup AWS lookup added anywhere in the backend breaks the local stack.
 #
 name: local-stack
 
 on:
   pull_request:
     branches: [develop]
-    paths:
-      - local/**
-      - .github/workflows/local_stack.yml
-      - lib/stackConfiguration/**
-      - services/repository-managers/src/main/java/org/sagebionetworks/repo/manager/config/**
-      - services/repository/src/main/java/org/sagebionetworks/repo/web/filter/throttle/**
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A newer push to the same pull request replaces a run in progress
+concurrency:
+  group: local-stack-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   local_stack:
@@ -34,6 +36,8 @@ jobs:
           restore-keys: local-stack-m2-
       - run: ./local/synapse up
       - run: ./local/synapse verify
+      # A second up on the running stack keeps it, and seeds it again
+      - run: ./local/synapse up --no-build && ./local/synapse verify
       - if: failure()
         run: docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend localstack
       - if: always()

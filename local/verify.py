@@ -2,7 +2,8 @@
 
 1. the REST API answers, as the local stack;
 2. a file goes up through a presigned S3 URL (LocalStack) and comes back with the same bytes;
-3. a table's rows go through a transaction and a query, which the workers serve through SNS and SQS.
+3. a table's rows go through a transaction and a query, which the workers serve through SNS and SQS;
+4. the local markdown service, which renders every notification, renders markdown.
 """
 import hashlib
 import json
@@ -21,7 +22,7 @@ def call(method, path, body=None, svc="repo", raw=False):
     headers = {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(f"{BASE}/{svc}/v1{path}", data=data, method=method, headers=headers)
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(request, timeout=60) as response:
         text = response.read()
         return response.status, (text.decode() if raw else (json.loads(text) if text else {}))
 
@@ -55,7 +56,7 @@ def upload(project_id, content):
     part = urls["partPresignedUrls"][0]
     put = urllib.request.Request(part["uploadPresignedUrl"], data=content, method="PUT",
                                  headers=part.get("signedHeaders") or {"Content-Type": "text/plain"})
-    urllib.request.urlopen(put).read()
+    urllib.request.urlopen(put, timeout=60).read()
     call("PUT", f"/file/multipart/{upload_id}/add/1?partMD5Hex={md5}", svc="file")
     _, done = call("PUT", f"/file/multipart/{upload_id}/complete", svc="file")
     _, entity = call("POST", "/entity", {"name": "hello.txt", "parentId": project_id,
@@ -75,7 +76,7 @@ def main():
         content = f"hello from the local stack, {time.time()}\n".encode()
         file_id = upload(project_id, content)
         _, url = call("GET", f"/entity/{file_id}/file?redirect=false", raw=True)
-        downloaded = urllib.request.urlopen(url).read()
+        downloaded = urllib.request.urlopen(url, timeout=60).read()
         check("a file goes up and comes back through LocalStack's S3", downloaded == content,
               f"downloaded {downloaded[:60]!r} from {url.split('?')[0]}")
 
@@ -99,6 +100,13 @@ def main():
         check("a table's rows go through the workers and come back from a query", total == "6", f"sum was {total}")
     finally:
         call("DELETE", f"/entity/{project_id}")
+
+    markdown = urllib.request.Request("http://localhost:8089/md2html", method="POST",
+                                      data=json.dumps({"markdown": "**local**", "output": "html"}).encode(),
+                                      headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(markdown, timeout=60) as response:
+        html = json.loads(response.read())["result"]
+    check("the local markdown service renders markdown", "<strong>local</strong>" in html, html[:200])
     sys.exit(1 if failures else 0)
 
 

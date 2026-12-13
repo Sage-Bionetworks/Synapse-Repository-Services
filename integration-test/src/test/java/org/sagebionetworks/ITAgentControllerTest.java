@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,6 +44,11 @@ public class ITAgentControllerTest {
 		this.adminSynapse = adminSynapse;
 		this.synapse = synapse;
 		this.config = config;
+	}
+
+	@BeforeEach
+	public void before() {
+		assumeTrue(config.getBedrockEnabled());
 	}
 
 	@Test

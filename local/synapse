@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
 #
-#   ./local/synapse up        build the checkout, start the stack, seed a test user (first run about 15 minutes)
+#   ./local/synapse up        build the checkout, start the stack, seed the test users (first run about 15 minutes)
 #   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
 #   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
 #   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
+#   ./local/synapse seed      seed the test users again, with fresh access tokens
 #   ./local/synapse status    what is running, and where
 #   ./local/synapse logs      follow the backend's log
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
@@ -24,25 +25,46 @@ if [ -z "${SYNAPSE_LOCAL_WEB:-}" ] && [ -f .state/web-checkout ]; then
 	export SYNAPSE_LOCAL_WEB
 fi
 DC=(docker compose -f compose.yml)
-[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || DC+=(-f compose.web.yml)
+PORTS=(8080 4566)
+if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); PORTS+=(8888); fi
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
+# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
+REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
+# The backend's errors when it calls a Sage service that local/settings.xml points at this machine
+SAGE_SERVICE_ERRORS='Fail to request markdown conversion|Could not fetch prod version info'
 STACK_BUILDER_REF=${STACK_BUILDER_REF:-develop}
 export SYNAPSE_LOCAL_UID="$(id -u)" SYNAPSE_LOCAL_GID="$(id -g)"
 export SYNAPSE_LOCAL_HOST_M2="${SYNAPSE_LOCAL_HOST_M2:-$HOME/.m2/repository}"
+export SYNAPSE_LOCAL_SETTINGS=./.state/settings.xml
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
+require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
+
+# The stack's settings, .state/settings.xml: settings.xml plus the admin's basic-auth secret, made once per stack (until
+# down), so that no web page can mint an admin token with the public default
+stack_settings() {
+	[ -s .state/admin-secret ] || (umask 077 && head -c 18 /dev/urandom | base64 | tr '+/' '-_' > .state/admin-secret)
+	local property
+	property="<org.sagebionetworks.admin.auth.secret>$(cat .state/admin-secret)</org.sagebionetworks.admin.auth.secret>"
+	(umask 077 && sed "s#</properties>#$property</properties>#" settings.xml > .state/settings.xml)
+}
+# Every later command sees an edit of settings.xml
+[ ! -f .state/admin-secret ] || stack_settings
 
 preflight() {
 	docker info >/dev/null 2>&1 || die "Docker is not running."
+	local memory; memory=$(docker info --format '{{.MemTotal}}')
+	[ "$memory" -ge 5500000000 ] || die "Docker has $((memory / 1000000000)) GB of memory; the stack needs 6 GB."
 	if ! running; then
-		for port in 8080 4566; do
+		for port in "${PORTS[@]}"; do
 			if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then die "Port $port is in use by another program."; fi
 		done
 	fi
 	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home
+	stack_settings
 }
 
 # Synapse-Stack-Builder names the buckets, topics and queues of a stack: from a checkout when STACK_BUILDER_DIR is
@@ -72,12 +94,21 @@ build() {
 # The services that run beside the backend, in its network
 companions() { echo proxy markdown ${SYNAPSE_LOCAL_WEB:+web}; }
 
+# The backend's log since its container last started, in .state/backend.log. grep then reads a file, which never cuts
+# docker compose logs off mid-stream as an early-exiting grep in a pipe would (pipefail reads that as no match).
+backend_log() {
+	local started; started=$(docker inspect -f '{{.State.StartedAt}}' "$("${DC[@]}" ps -q backend)")
+	"${DC[@]}" logs --since "${1:-$started}" --no-log-prefix backend > .state/backend.log 2>/dev/null \
+		|| die "Could not read the backend's log."
+}
+
 wait_backend() {
 	say "Starting the backend (about 3 minutes)"
 	until curl -sf -m 3 "$API/repo/v1/version" >/dev/null; do
 		running backend || { "${DC[@]}" logs --tail 60 backend; die "The backend stopped; see its log above."; }
-		if "${DC[@]}" logs --no-log-prefix backend 2>/dev/null | grep -q 'startup failed due to previous errors'; then
-			"${DC[@]}" logs --no-log-prefix backend | grep -m 3 'Caused by' || true
+		backend_log
+		if grep -q 'startup failed due to previous errors' .state/backend.log; then
+			grep -m 3 'Caused by' .state/backend.log || true
 			die "A web application failed to start; see ./local/synapse logs."
 		fi
 		sleep 5
@@ -86,7 +117,7 @@ wait_backend() {
 }
 
 seed() {
-	say "Seeding a certified test user"
+	say "Seeding the test users"
 	"${DC[@]}" run --rm --no-deps tools python -u seed.py
 }
 
@@ -94,8 +125,8 @@ addresses() {
 	cat <<EOF
 
   REST API    $API/{repo,auth,file}/v1
-  Admin       HTTP basic admin:admin on GET $API/repo/v1/admin/user/1/token
-  Test user   local/.state/user.json (user name, password and access token)
+  Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
+  Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
   Python      SYNAPSE_CONFIG_FILE=local/.state/synapseConfig (synapseclient, pointed at this stack)
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
@@ -108,7 +139,11 @@ case "${1:-}" in
 		[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "$SYNAPSE_LOCAL_WEB" > .state/web-checkout
 		stack_builder_config
 		"${DC[@]}" up -d mysql localstack
-		[ "${2:-}" = --no-build ] || build
+		if [ "${2:-}" != --no-build ]; then
+			build
+			# A running backend keeps serving the WARs it deployed when it started
+			! running backend || "${DC[@]}" restart backend
+		fi
 		"${DC[@]}" up -d backend
 		# The companions share the backend's network: recreate them with it, or they keep the old one
 		# shellcheck disable=SC2046
@@ -124,15 +159,17 @@ case "${1:-}" in
 		"${DC[@]}" up -d --force-recreate --no-deps $(companions)
 		wait_backend ;;
 	verify)
-		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
+		require_running
 		say "Verifying the running stack"
 		"${DC[@]}" run --rm --no-deps tools python -u verify.py
-		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
-		if "${DC[@]}" logs --no-log-prefix backend 2>/dev/null \
-			| grep -E 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' | head -5 | grep .; then
+		backend_log
+		if grep -m 5 -E "$REAL_AWS_ERRORS" .state/backend.log; then
 			die "The backend called real AWS (with the fake key, so nothing happened there); see the lines above."
 		fi
-		echo "  OK    no call reached real AWS (checked the backend's log)"
+		if grep -m 5 -E "$SAGE_SERVICE_ERRORS" .state/backend.log; then
+			die "The backend called a Sage service instead of its local copy; see the lines above."
+		fi
+		echo "  OK    no call reached real AWS or a Sage service (checked the backend's log)"
 		if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
 			policy=$(curl -sfI -m 30 http://localhost:8888/ | grep -i '^content-security-policy:' || true)
 			case "$policy" in
@@ -141,16 +178,16 @@ case "${1:-}" in
 			esac
 		fi ;;
 	it)
-		curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"
+		require_running
 		shift
 		reports=../integration-test/target/failsafe-reports
 		rm -rf "$reports"
+		since=$(docker info --format '{{.SystemTime}}')
 		rc=0
-		"${DC[@]}" run --rm --no-deps it bash local/backend.sh it "$@" || rc=$?
-		# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
-		if grep -lE 'InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid' \
-			"$reports"/*.txt 2>/dev/null; then
-			die "The test classes above reached real AWS instead of LocalStack (with the fake key, so nothing happened there)."
+		"${DC[@]}" run --rm --no-deps it bash local/backend.sh it "$@" 2>&1 | tee .state/it.log || rc=$?
+		backend_log "$since"
+		if grep -s -m 5 -E "$REAL_AWS_ERRORS" .state/it.log .state/backend.log "$reports"/*.txt; then
+			die "The tests, or the backend under them, reached real AWS instead of LocalStack (with the fake key, so nothing happened there); see the lines above."
 		fi
 		exit "$rc" ;;
 	seed) seed ;;
@@ -159,6 +196,6 @@ case "${1:-}" in
 	down)
 		say "Stopping the stack and deleting its data"
 		docker compose -f compose.yml -f compose.web.yml --profile tools down -v --remove-orphans
-		rm -f .state/web-checkout ;;
-	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+		rm -f .state/admin-secret .state/settings.xml .state/web-checkout ;;
+	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac
