@@ -14,12 +14,14 @@
 # SYNAPSE_LOCAL_MONOREPO=<a synapse-web-monorepo checkout> adds its sign-in app on 127.0.0.1:3000 and the OAuth consent
 # page on 127.0.0.1:3010, built from it.
 # SYNAPSE_LOCAL_LAMBDA=1 lets LocalStack run Lambda functions on this stack's network.
+# SYNAPSE_LOCAL_RAPID=<a rapid-infra checkout> runs that checkout's local entry point, tools/local_stack.py, after up and
+# verify and before down.
 #
 # Needs Docker with 6 GB of memory (8 GB with the web client). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
 # The opt-in parts that name a checkout, each as its variable and the file of .state in which up records the checkout,
 # so that every later command keeps it until down
-CHECKOUTS=(SYNAPSE_LOCAL_WEB:web-checkout SYNAPSE_LOCAL_MONOREPO:monorepo-checkout)
+CHECKOUTS=(SYNAPSE_LOCAL_WEB:web-checkout SYNAPSE_LOCAL_MONOREPO:monorepo-checkout SYNAPSE_LOCAL_RAPID:rapid-checkout)
 for checkout in "${CHECKOUTS[@]}"; do
 	name=${checkout%%:*}
 	if [ -n "${!name:-}" ]; then
@@ -167,6 +169,15 @@ EOF
 	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
 }
 
+# With SYNAPSE_LOCAL_RAPID, runs that checkout's tools/local_stack.py with the command (up, verify or down), which reads
+# this stack's test users from SYNAPSE_LOCAL_STATE
+rapid() {
+	[ -n "${SYNAPSE_LOCAL_RAPID:-}" ] || return 0
+	local users="$PWD/.state/users.json"
+	say "rapid-infra: tools/local_stack.py $1 in $SYNAPSE_LOCAL_RAPID"
+	(cd "$SYNAPSE_LOCAL_RAPID" && SYNAPSE_LOCAL_STATE="$users" python3 tools/local_stack.py "$1")
+}
+
 # The page at the URL answers, and has the text
 page_has() { local body; body=$(curl -sf -m 30 "$1") && grep -qF "$2" <<<"$body"; }
 
@@ -199,6 +210,7 @@ case "${1:-}" in
 		[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || "${DC[@]}" up -d --no-deps signin
 		wait_backend
 		seed
+		rapid up
 		addresses ;;
 	restart)
 		build
@@ -236,7 +248,8 @@ case "${1:-}" in
 			page_has "$API/auth/v1/.well-known/openid-configuration" '"authorization_endpoint":"http://127.0.0.1:3010/"' \
 				|| die "The stack's OIDC discovery document does not name the consent page."
 			echo "  OK    the sign-in app and the OAuth consent page answer, the stack sends OAuth sign-ins to that page, and the sign-in app does not make test users enroll in two-factor authentication"
-		fi ;;
+		fi
+		rapid verify ;;
 	it)
 		require_running
 		shift
@@ -254,9 +267,11 @@ case "${1:-}" in
 	status) "${DC[@]}" ps --format 'table {{.Service}}\t{{.Status}}'; addresses ;;
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
+		rapid down || echo "  rapid-infra's down failed; its LocalStack resources go with LocalStack's state anyway"
 		say "Stopping the stack and deleting its data"
 		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml -f compose.lambda.yml --profile tools \
 			down -v --remove-orphans
-		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout .state/lambda ;;
+		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout .state/rapid-checkout \
+			.state/lambda ;;
 	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

@@ -81,6 +81,19 @@ Anything that can reach 127.0.0.1:4566 can then start containers on this machine
 `verify` then deploys a throwaway function that calls the backend, and calls it at the backend's address of its function URL.
 The mode is kept until `down`, and `up` refuses to change it on a running stack, since that would recreate LocalStack and lose its in-memory state.
 
+## rapid-infra
+
+Name a rapid-infra checkout to run its local mode with the stack:
+
+```bash
+SYNAPSE_LOCAL_LAMBDA=1 SYNAPSE_LOCAL_RAPID=../rapid-infra ./local/synapse up
+```
+
+`up` then runs that checkout's `tools/local_stack.py up` once the stack is seeded, `verify` runs its `verify`, and `down` runs its `down` before it stops the stack.
+Each runs on the host, with `python3` from `PATH`, in the checkout, and with `SYNAPSE_LOCAL_STATE` naming this stack's `local/.state/users.json`.
+What it deploys and what it needs are rapid-infra's to document, in its `docs/develop/local.md`.
+Later commands keep the checkout until `down`.
+
 ## What runs where
 
 | Piece | Where |
