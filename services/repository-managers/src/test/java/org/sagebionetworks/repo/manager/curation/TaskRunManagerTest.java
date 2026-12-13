@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -1153,6 +1154,7 @@ public class TaskRunManagerTest {
 	}
 
 	private void stubRunningRunForCompletion() {
+		stubTransactionToRunCallback();
 		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(TaskRunState.RUNNING)));
 	}
 
@@ -1172,16 +1174,7 @@ public class TaskRunManagerTest {
 		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
 		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
 				.thenReturn(AuthorizationStatus.authorized());
-		CurationTask expectedNextTask = new CurationTask()
-				.setProjectId("syn123")
-				.setDataType("qc:source-1:batch-1")
-				.setAssigneePrincipalId("401")
-				.setTaskProperties(new ExternalExecutionTaskProperties()
-						.setExecutorId("cirro")
-						.setRunAsPrincipalId(RUN_AS_ID)
-						.setInputTaskId(TASK_ID)
-						.setInputRunId(RUN_ID));
-		when(mockCurationTaskDao.createCurationTask(RUN_AS_ID, expectedNextTask))
+		when(mockCurationTaskDao.createCurationTask(RUN_AS_ID, nextTask()))
 				.thenReturn(new CurationTask().setTaskId(988L));
 
 		// call under test
@@ -1196,11 +1189,48 @@ public class TaskRunManagerTest {
 				.setSubmittedBy(RUN_AS_ID.toString())
 				.setRunAs(RUN_AS_ID.toString())
 				.setExecutorId("cirro"));
+		// The completion commits before the next task is created in a transaction of its own
+		verify(mockTransactionTemplate, times(2)).execute(any(TransactionCallback.class));
 		// The run's access token completes the run, so it records no consent
 		verifyNoInteractions(mockCurationTaskManager, mockOpenIDConnectManager);
 		InOrder inOrder = inOrder(mockCurationTaskDao);
 		inOrder.verify(mockCurationTaskDao).getEtagForCurationTaskForUpdate(TASK_ID);
 		inOrder.verify(mockCurationTaskDao).doesDataTypeExist(123L, "qc:source-1:batch-1");
+	}
+
+	private static CurationTask nextTask() {
+		return new CurationTask()
+				.setProjectId("syn123")
+				.setDataType("qc:source-1:batch-1")
+				.setAssigneePrincipalId("401")
+				.setTaskProperties(new ExternalExecutionTaskProperties()
+						.setExecutorId("cirro")
+						.setRunAsPrincipalId(RUN_AS_ID)
+						.setInputTaskId(TASK_ID)
+						.setInputRunId(RUN_ID));
+	}
+
+	@Test
+	public void testCompleteWithNextTaskCreationFailing() {
+		stubRunningRunForCompletion();
+		TaskRun completed = completedRun(TaskRunOutcome.SUCCEEDED, null);
+		when(mockTaskRunDao.update(completedRun(TaskRunOutcome.SUCCEEDED, null))).thenReturn(completed);
+		when(mockTaskRunDao.getRefreshTokenId(RUN_ID)).thenReturn(Optional.of(777L));
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+		when(mockCurationTaskDao.doesDataTypeExist(123L, "qc:source-1:batch-1")).thenReturn(false);
+		when(mockAuthorizationManager.canAccess(boundRunToken, "syn123", ObjectType.ENTITY, ACCESS_TYPE.CREATE))
+				.thenReturn(AuthorizationStatus.authorized());
+		// e.g. the next task's assignee was deleted
+		when(mockCurationTaskDao.createCurationTask(RUN_AS_ID, nextTask()))
+				.thenThrow(new IllegalArgumentException("The assignee does not exist."));
+
+		// call under test
+		TaskRun result = manager.complete(boundRunToken, TASK_ID, RUN_ID, new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED));
+
+		assertEquals(completed, result);
+		verify(mockRefreshTokenManager).revokeRefreshToken(boundRunToken, "777");
+		verify(mockTransactionTemplate, times(2)).execute(any(TransactionCallback.class));
+		verify(mockTaskRunDao, never()).create(any());
 	}
 
 	private CurationTask externalExecutionTask() {
@@ -1355,6 +1385,7 @@ public class TaskRunManagerTest {
 	@ParameterizedTest
 	@EnumSource(value = TaskRunState.class, names = { "PENDING", "COMPLETED", "NEEDS_ATTENTION" })
 	public void testCompleteWithRunNotRunning(TaskRunState state) {
+		stubTransactionToRunCallback();
 		when(mockTaskRunDao.getForUpdate(RUN_ID)).thenReturn(Optional.of(runInState(state)));
 
 		// call under test
@@ -1367,6 +1398,8 @@ public class TaskRunManagerTest {
 
 	@Test
 	public void testCompleteWithActorAndNoRunClaims() {
+		stubTransactionToRunCallback();
+
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.complete(runToken(null, null), TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
@@ -1376,6 +1409,8 @@ public class TaskRunManagerTest {
 
 	@Test
 	public void testCompleteWithUserCredentials() {
+		stubTransactionToRunCallback();
+
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.complete(runAsUser, TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
@@ -1385,6 +1420,8 @@ public class TaskRunManagerTest {
 
 	@Test
 	public void testCompleteWithTokenBoundToAnotherRun() {
+		stubTransactionToRunCallback();
+
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.complete(runToken(TASK_ID, RUN_ID + 1), TASK_ID, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));
@@ -1394,6 +1431,8 @@ public class TaskRunManagerTest {
 
 	@Test
 	public void testCompleteWithAnotherTask() {
+		stubTransactionToRunCallback();
+
 		// call under test
 		assertThrows(UnauthorizedException.class, () -> manager.complete(boundRunToken, TASK_ID + 1, RUN_ID,
 				new TaskRunCompleteRequest().setOutcome(TaskRunOutcome.SUCCEEDED)));

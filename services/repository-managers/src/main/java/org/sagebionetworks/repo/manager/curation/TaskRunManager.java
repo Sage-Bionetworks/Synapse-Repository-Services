@@ -316,27 +316,38 @@ public class TaskRunManager {
 	/**
 	 * The executor's completion of a RUNNING run, authorized by the run's access token. The run's tokens are revoked,
 	 * so a retried completion is unauthenticated. When the outcome is SUCCEEDED, an Upload Task's next task is created
-	 * with a run of its own, once per batch, if the run-as user may still create in the task's project.
+	 * with a run of its own, once per batch, if the run-as user may still create in the task's project. The completion
+	 * commits first, so a next task that cannot be created leaves the run COMPLETED.
 	 *
 	 * @param user the run-as user, whom the run's access token authenticates
 	 * @throws NameConflictException if the run is not RUNNING
 	 */
-	@WriteTransaction
 	public TaskRun complete(UserInfo user, Long taskId, Long runId, TaskRunCompleteRequest request) {
 		ValidateArgument.required(request, "request");
 		ValidateArgument.required(request.getOutcome(), "outcome");
+		TaskRun completed = readCommitedTransactionTemplate.execute(status -> commitCompletion(user, taskId, runId, request));
+		if (TaskRunOutcome.SUCCEEDED == request.getOutcome()) {
+			try {
+				readCommitedTransactionTemplate.execute(status -> {
+					startNextTask(user, getTask(taskId), completed);
+					return null;
+				});
+			} catch (RuntimeException e) {
+				LOG.error("Run {} of task {} completed, but its next task was not created.", runId, taskId, e);
+			}
+		}
+		return completed;
+	}
+
+	private TaskRun commitCompletion(UserInfo user, Long taskId, Long runId, TaskRunCompleteRequest request) {
 		TaskRun run = getRunningRunForUpdate(user, taskId, runId);
 		if (request.getResultFileHandleId() != null
 				&& !run.getRunAs().equals(fileHandleManager.getRawFileHandleUnchecked(request.getResultFileHandleId()).getCreatedBy())) {
 			throw new UnauthorizedException("The result file must have been uploaded by the run-as user.");
 		}
-
 		TaskRun completed = taskRunDao.update(run.setState(TaskRunState.COMPLETED).setOutcome(request.getOutcome())
 				.setResultFileHandleId(request.getResultFileHandleId()));
 		taskRunDao.getRefreshTokenId(runId).ifPresent(tokenId -> oauthRefreshTokenManager.revokeRefreshToken(user, tokenId.toString()));
-		if (TaskRunOutcome.SUCCEEDED == request.getOutcome()) {
-			startNextTask(user, getTask(taskId), completed);
-		}
 		return completed;
 	}
 
@@ -525,7 +536,7 @@ public class TaskRunManager {
 			// An earlier run of the same batch already started the next task.
 			return;
 		}
-		// The run-as user may have lost CREATE since saving the task; refusing would roll back the completion
+		// The run-as user may have lost CREATE since saving the task
 		if (!authorizationManager.canAccess(runAs, task.getProjectId(), ObjectType.ENTITY, ACCESS_TYPE.CREATE).isAuthorized()) {
 			return;
 		}
