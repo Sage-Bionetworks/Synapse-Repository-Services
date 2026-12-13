@@ -142,6 +142,7 @@ public class ManagerConfigurationTest {
 
 		assertEquals(new WebsocketApi().setApiId("disabled").setApiEndpoint("wss://localhost.invalid")
 				.setApiName("dev-local-grid-websocket").setStageName("disabled"), api);
+		assertEquals("https://localhost.invalid/disabled/", api.getHttpUrl());
 		verifyNoInteractions(mockApiGatewayClient);
 	}
 }

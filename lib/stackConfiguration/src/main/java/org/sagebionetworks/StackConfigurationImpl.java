@@ -1455,7 +1455,9 @@ public class StackConfigurationImpl implements StackConfiguration {
 
 	@Override
 	public boolean getRequestThrottleEnabled() {
-		// A security control: only an explicit false turns it off, so a mistyped value keeps the throttles on
-		return !"false".equalsIgnoreCase(configuration.getProperty("org.sagebionetworks.request.throttle.enabled").trim());
+		// A security control: only an explicit false turns it off, so a mistyped value keeps the throttles on, and
+		// production keeps them whatever the property says
+		return isProductionStack()
+				|| !"false".equalsIgnoreCase(configuration.getProperty("org.sagebionetworks.request.throttle.enabled").trim());
 	}
 }

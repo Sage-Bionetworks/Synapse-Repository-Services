@@ -18,7 +18,11 @@ case "${1:-}" in
 		mockito=$(sed -n 's:.*<mockito.version>\(.*\)</mockito.version>.*:\1:p' pom.xml)
 		cd / && exec mvn -B -ntp -q -Dmaven.repo.local=/synapse/local/.m2 dependency:get -Dtransitive=false \
 			-Dartifact="org.mockito:mockito-core:$mockito" ;;
-	run) cd integration-test && exec "${MVN[@]}" cargo:run ;;
+	run)
+		# The stack's own basic-auth secrets, which ./local/synapse writes; without them it would take the public defaults
+		grep -q '<org.sagebionetworks.admin.auth.secret>' /home/synapse/.m2/settings.xml \
+			|| { echo "Start the stack with ./local/synapse up, which gives it its own secrets." >&2; exit 1; }
+		cd integration-test && exec "${MVN[@]}" cargo:run ;;
 	# failsafe's goals alone, so the tests use the running stack in place of a Tomcat of their own
 	it) shift; cd integration-test && exec "${MVN[@]}" test-compile failsafe:integration-test failsafe:verify "$@" ;;
 	*) echo "usage: backend.sh build|run|it" >&2; exit 2 ;;
