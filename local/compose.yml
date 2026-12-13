@@ -47,7 +47,6 @@ services:
     image: localstack/localstack:4.14
     environment:
       LOCALSTACK_HOST: localhost.localstack.cloud:4566
-      SQS_ENDPOINT_STRATEGY: path
       DISABLE_EVENTS: "1"
     ports:
       - "127.0.0.1:4566:4566"
@@ -58,9 +57,9 @@ services:
       - ./settings.xml:/settings.xml:ro
     networks:
       default:
-        # Presigned URLs name localhost.localstack.cloud, which public DNS resolves to 127.0.0.1: the same name then
-        # works from a browser, the host and every container.
-        aliases: [localhost.localstack.cloud]
+        # Presigned URLs name localhost.localstack.cloud, and queue URLs sqs.us-east-1.localhost.localstack.cloud,
+        # which public DNS resolves to 127.0.0.1: the same names then work from a browser, the host and every container.
+        aliases: [localhost.localstack.cloud, sqs.us-east-1.localhost.localstack.cloud]
     healthcheck:
       # Ready once provisioning has run, and never when it failed
       test: [CMD-SHELL, "r=$$(curl -sf http://localhost:4566/_localstack/init/ready) && echo \"$$r\" | grep -q '\"completed\": true' && ! echo \"$$r\" | grep -q '\"state\": \"ERROR\"'"]
