@@ -33,6 +33,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.CertifiedUsersDAO;
 import org.sagebionetworks.repo.model.GroupMembersDAO;
@@ -202,6 +203,49 @@ public class UserManagerImplUnitTest {
 		assertEquals(new CallersContext().setSessionId(sessionId).setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
 				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L), userInfo.getContext());
 		assertEquals(Optional.of(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE), userInfo.getAuthenticatingIdentityProvider());
+	}
+
+	/**
+	 * Stubs a user who is an administrator and a member of the Access and Compliance Team.
+	 */
+	private void stubAdminAndACTMember(Long principalId) {
+		UserGroup principal = new UserGroup();
+		principal.setId(principalId.toString());
+		principal.setIsIndividual(true);
+		principal.setRealmId(REALM_ID);
+		when(mockUserGroupDAO.get(principalId)).thenReturn(principal);
+		UserGroup administrators = new UserGroup();
+		administrators.setId(TeamConstants.ADMINISTRATORS_TEAM_ID.toString());
+		UserGroup act = new UserGroup();
+		act.setId(TeamConstants.ACT_TEAM_ID.toString());
+		when(mockGroupMembersDAO.getUsersGroups(principalId.toString())).thenReturn(List.of(administrators, act));
+		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
+	}
+
+	@Test
+	public void testGetUserInfoWithAdminAndACTMembersSession() {
+		Long principalId = 111L;
+		stubAdminAndACTMember(principalId);
+
+		// method under test
+		UserInfo userInfo = userManager.getUserInfo(principalId);
+
+		assertTrue(userInfo.isAdmin());
+		assertTrue(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
+	}
+
+	@Test
+	public void testGetUserInfoWithAdminAndACTMembersRunAccessToken() {
+		Long principalId = 111L;
+		stubAdminAndACTMember(principalId);
+		CallersContextThreadLocal.set(principalId, new CallersContext().setActorClientId("789").setTaskId(9L).setTaskRunId(10L));
+
+		// method under test
+		UserInfo userInfo = userManager.getUserInfo(principalId);
+
+		assertFalse(userInfo.isAdmin());
+		assertFalse(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
+		assertTrue(userInfo.getGroups().containsAll(Set.of(TeamConstants.ADMINISTRATORS_TEAM_ID, TeamConstants.ACT_TEAM_ID)));
 	}
 
 	@Test

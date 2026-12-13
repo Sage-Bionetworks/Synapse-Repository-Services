@@ -84,4 +84,39 @@ public class UserInfoTest {
 		assertEquals(Optional.empty(), userInfo.getAuthenticatingIdentityProvider());
 	}
 
+	@Test
+	public void testIsAdminWithAdminsSession() {
+		UserInfo userInfo = new UserInfo(true, 101L, "0");
+		userInfo.setContext(new CallersContext().setSessionId("abc"));
+
+		// method under test
+		assertTrue(userInfo.isAdmin());
+	}
+
+	@Test
+	public void testIsAdminWithAdminsRunAccessToken() {
+		UserInfo userInfo = new UserInfo(true, 101L, "0");
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+
+		// method under test
+		assertFalse(userInfo.isAdmin());
+	}
+
+	@Test
+	public void testGetActorClientIdWithActor() {
+		UserInfo userInfo = new UserInfo(false, 101L, "0");
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+
+		// method under test
+		assertEquals(Optional.of("789"), userInfo.getActorClientId());
+	}
+
+	@Test
+	public void testGetActorClientIdWithNoContext() {
+		UserInfo userInfo = new UserInfo(false, 101L, "0");
+
+		// method under test
+		assertEquals(Optional.empty(), userInfo.getActorClientId());
+	}
+
 }

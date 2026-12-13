@@ -18,6 +18,7 @@ import org.sagebionetworks.repo.model.SchemaCache;
 import org.sagebionetworks.repo.model.TeamConstants;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.UserProfile;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.TermsOfServiceAgreement;
 import org.sagebionetworks.repo.model.verification.AttachmentMetadata;
 import org.sagebionetworks.repo.model.verification.VerificationState;
@@ -61,6 +62,17 @@ public class UserProfileManagerUtilsTest {
 		userInfo.getGroups().add(TeamConstants.ACT_TEAM_ID);
 		assertTrue(UserProfileManagerUtils.isOwnerACTOrAdmin(userInfo, otherId));
 		
+	}
+
+	@Test
+	public void testIsOwnerACTOrAdminWithACTMembersRunAccessToken() {
+		UserInfo userInfo = new UserInfo(false, 1001L, AuthorizationConstants.DEFAULT_REALM_ID);
+		userInfo.getGroups().add(TeamConstants.ACT_TEAM_ID);
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+
+		// call under test
+		assertFalse(UserProfileManagerUtils.isOwnerACTOrAdmin(userInfo, "1002"));
+		assertTrue(UserProfileManagerUtils.isOwnerACTOrAdmin(userInfo, "1001"));
 	}
 	
 	/**

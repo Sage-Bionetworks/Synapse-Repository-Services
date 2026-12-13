@@ -3,11 +3,13 @@ package org.sagebionetworks.repo.model;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Collections;
 import java.util.HashSet;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 
 public class AuthorizationUtilsTest {
 
@@ -159,5 +161,29 @@ public class AuthorizationUtilsTest {
 		UserInfo userInfo = new UserInfo(true, 123L, AuthorizationConstants.DEFAULT_REALM_ID, new HashSet<Long>());
 		// call under test
 		assertFalse(AuthorizationUtils.isReadOnlyImpersonator(userInfo));
+	}
+
+	@Test
+	public void testIsACTTeamMemberOrAdminWithACTMembersSession() {
+		UserInfo userInfo = new UserInfo(false, 123L, AuthorizationConstants.DEFAULT_REALM_ID, new HashSet<Long>(Collections.singleton(TeamConstants.ACT_TEAM_ID)));
+		userInfo.setContext(new CallersContext().setSessionId("abc"));
+		// call under test
+		assertTrue(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
+	}
+
+	@Test
+	public void testIsACTTeamMemberOrAdminWithACTMembersRunAccessToken() {
+		UserInfo userInfo = new UserInfo(false, 123L, AuthorizationConstants.DEFAULT_REALM_ID, new HashSet<Long>(Collections.singleton(TeamConstants.ACT_TEAM_ID)));
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+		// call under test
+		assertFalse(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
+	}
+
+	@Test
+	public void testIsACTTeamMemberOrAdminWithAdminsRunAccessToken() {
+		UserInfo userInfo = new UserInfo(true, 123L, AuthorizationConstants.DEFAULT_REALM_ID, new HashSet<Long>());
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+		// call under test
+		assertFalse(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
 	}
 }
