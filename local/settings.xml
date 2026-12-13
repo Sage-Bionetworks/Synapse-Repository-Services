@@ -31,19 +31,10 @@
 				<org.sagebionetworks.docusign.enabled>false</org.sagebionetworks.docusign.enabled>
 				<org.sagebionetworks.search.enabled>false</org.sagebionetworks.search.enabled>
 
-				<!-- One developer, whose web client bursts past the per-user limits -->
-				<org.sagebionetworks.request.throttle.enabled>false</org.sagebionetworks.request.throttle.enabled>
-				<org.sagebionetworks.max.concurrent.repo.connections>100</org.sagebionetworks.max.concurrent.repo.connections>
-
-				<!-- Every URL the stack calls, advertises or writes into a message, pointed at this machine: the markdown service
-					that renders notifications, the "am I production?" check that gates them, the web client's pages, and the
-					OAuth consent page (synapse-web-monorepo's synapse-oauth-signin) that the OIDC discovery document names -->
+				<!-- The Sage services the stack calls, pointed at this machine: the markdown service that renders notifications,
+					and the "am I production?" check that gates them -->
 				<org.sagebionetworks.markdown.service.endpoint.template>http://localhost:8089/md2html</org.sagebionetworks.markdown.service.endpoint.template>
 				<org.sagebionetworks.repositoryservice.endpoint.prod>http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1</org.sagebionetworks.repositoryservice.endpoint.prod>
-				<org.sagebionetworks.synapse.base.url>http://127.0.0.1:8888/</org.sagebionetworks.synapse.base.url>
-				<org.sagebionetworks.notification.portal.endpoint>http://127.0.0.1:8888/#!SignedToken:Settings/</org.sagebionetworks.notification.portal.endpoint>
-				<org.sagebionetworks.profile.setting.portal.endpoint>http://127.0.0.1:8888/#!Profile:edit</org.sagebionetworks.profile.setting.portal.endpoint>
-				<org.sagebionetworks.oauth.authorization.endpoint>http://127.0.0.1:3010/</org.sagebionetworks.oauth.authorization.endpoint>
 			</properties>
 		</profile>
 	</profiles>

@@ -17,21 +17,18 @@
 		<constructor-arg>
 			<bean class="org.sagebionetworks.repo.web.filter.throttle.UserApiFrequencyThrottler"/>
 		</constructor-arg>
-		<constructor-arg ref="stackConfiguration"/>
 	</bean>
 	<bean id="userConcurrentConnectionThrottleFilter"
 		  class="org.sagebionetworks.repo.web.filter.throttle.RequestThrottleFilter">
 		<constructor-arg>
 			<bean class="org.sagebionetworks.repo.web.filter.throttle.UserConcurrentConnectionThrottler"/>
 		</constructor-arg>
-		<constructor-arg ref="stackConfiguration"/>
 	</bean>
 	<bean id="userRequestFrequencyThrottleFilter"
 		  class="org.sagebionetworks.repo.web.filter.throttle.RequestThrottleFilter">
 		<constructor-arg>
 			<bean class="org.sagebionetworks.repo.web.filter.throttle.UserRequestFrequencyThrottler"/>
 		</constructor-arg>
-		<constructor-arg ref="stackConfiguration"/>
 	</bean>
 	
 </beans>

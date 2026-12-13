@@ -55,4 +55,18 @@ class AwsClientFactoryEndpointTest {
 		assertTrue(builder.isPathStyleAccessEnabled());
 		assertFalse(builder.isForceGlobalBucketAccessEnabled());
 	}
+
+	@Test
+	void testEndpointOverrideWithValue() {
+		// call under test
+		assertEquals("http://localhost:4566", AwsClientFactory.endpointOverride("http://localhost:4566"));
+	}
+
+	@Test
+	void testEndpointOverrideWithUnsetOrBlankValue() {
+		// call under test
+		assertNull(AwsClientFactory.endpointOverride(null));
+		assertNull(AwsClientFactory.endpointOverride(""));
+		assertNull(AwsClientFactory.endpointOverride(" "));
+	}
 }

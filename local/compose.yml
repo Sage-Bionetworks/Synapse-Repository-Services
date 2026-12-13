@@ -23,6 +23,8 @@ x-maven-environment: &maven-environment
   # Every JVM here, Tomcat's included, reads settings.xml from HOME, even as a user whose home is another (root)
   JAVA_TOOL_OPTIONS: -Duser.home=/home/synapse
   AWS_ENDPOINT_URL: http://localhost.localstack.cloud:4566
+  # LocalStack takes a virtual-hosted S3 request, the SDK v2's addressing, only under s3.<its host>
+  AWS_ENDPOINT_URL_S3: http://s3.localhost.localstack.cloud:4566
   AWS_ACCESS_KEY_ID: test
   AWS_SECRET_ACCESS_KEY: test
   AWS_REGION: us-east-1
@@ -59,8 +61,11 @@ services:
     networks:
       default:
         # Presigned URLs name localhost.localstack.cloud, which public DNS resolves to 127.0.0.1: the same name then
-        # works from a browser, the host and every container.
-        aliases: [localhost.localstack.cloud]
+        # works from a browser, the host and every container. The SDK v2 sends S3 requests to <bucket>.s3.<that name>.
+        # ponytail: one alias per bucket the backend's SDK v2 S3Client uses; a new one needs its alias here
+        aliases: [localhost.localstack.cloud, s3.localhost.localstack.cloud,
+                  dev.grid.patch.sagebase.org.s3.localhost.localstack.cloud,
+                  dev.grid.snapshot.sagebase.org.s3.localhost.localstack.cloud]
     healthcheck:
       # Ready once provisioning has run, and never when it failed
       test: [CMD-SHELL, "r=$$(curl -sf http://localhost:4566/_localstack/init/ready) && echo \"$$r\" | grep -q '\"completed\": true' && ! echo \"$$r\" | grep -q '\"state\": \"ERROR\"'"]
@@ -76,19 +81,10 @@ services:
       # Packaging the workers WAR needs more than 2 GB
       MAVEN_OPTS: -Xms256m -Xmx3g
     ports:
-      # The host's :8080 is the nginx front door (proxy, :8082 inside); Tomcat itself is :8080 inside this network
-      - "127.0.0.1:8080:8082"
+      - "127.0.0.1:8080:8080"
     depends_on:
       mysql: {condition: service_healthy}
       localstack: {condition: service_healthy}
-
-  proxy:
-    # Merges // in request paths, as production's proxy does
-    image: nginx:1.29-alpine
-    network_mode: service:backend
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-    depends_on: [backend]
 
   markdown:
     # Synapse's markdown-to-HTML service, which renders every notification, on :8089 in the backend's network

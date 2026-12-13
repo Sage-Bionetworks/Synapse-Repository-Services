@@ -12,6 +12,11 @@ on:
     branches: [develop]
     paths-ignore:
       - '**/*.md'
+  # develop's runs save the Maven cache that every pull request's run restores
+  push:
+    branches: [develop]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +42,11 @@ jobs:
       - run: ./local/synapse up
       - run: ./local/synapse verify
       # A second up on the running stack keeps it, and seeds it again
-      - run: ./local/synapse up --no-build && ./local/synapse verify
+      - run: |
+          kept() { docker compose -f local/compose.yml ps -q mysql localstack backend | sort; }
+          before=$(kept)
+          ./local/synapse up --no-build && ./local/synapse verify
+          [ "$before" = "$(kept)" ] || { echo "up recreated the running stack"; exit 1; }
       - if: failure()
         run: docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend localstack
       - if: always()
