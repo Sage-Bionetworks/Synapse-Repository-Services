@@ -78,7 +78,7 @@ public class AwsClientFactory {
 	 * @param credentials the credentials the client signs its requests with, in place of the credential chain
 	 * @return the region's path-style S3 client
 	 */
-	public static AmazonS3 createAmazonS3Client(Regions region, AWSCredentialsProvider credentials) {
+	public static AmazonS3 createAmazonS3ClientWithCredentials(Regions region, AWSCredentialsProvider credentials) {
 		return s3ClientBuilder(region, ENDPOINT_OVERRIDE).withCredentials(credentials).build();
 	}
 
