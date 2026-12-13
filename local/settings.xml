@@ -39,13 +39,15 @@
 
 				<!-- Every URL the stack calls, advertises or writes into a message, pointed at this machine: the markdown service
 					that renders notifications, the "am I production?" check that gates them, the web client's pages, and the
-					OAuth consent page (synapse-web-monorepo's synapse-oauth-signin) that the OIDC discovery document names -->
+					OAuth consent page (synapse-web-monorepo's synapse-oauth-signin) that the OIDC discovery document names, and the
+					issuer of the stack's own tokens, which an executor checks against that document -->
 				<org.sagebionetworks.markdown.service.endpoint.template>http://localhost:8089/md2html</org.sagebionetworks.markdown.service.endpoint.template>
 				<org.sagebionetworks.repositoryservice.endpoint.prod>http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1</org.sagebionetworks.repositoryservice.endpoint.prod>
 				<org.sagebionetworks.synapse.base.url>http://127.0.0.1:8888/</org.sagebionetworks.synapse.base.url>
 				<org.sagebionetworks.notification.portal.endpoint>http://127.0.0.1:8888/#!SignedToken:Settings/</org.sagebionetworks.notification.portal.endpoint>
 				<org.sagebionetworks.profile.setting.portal.endpoint>http://127.0.0.1:8888/#!Profile:edit</org.sagebionetworks.profile.setting.portal.endpoint>
 				<org.sagebionetworks.oauth.authorization.endpoint>http://127.0.0.1:3010/</org.sagebionetworks.oauth.authorization.endpoint>
+				<org.sagebionetworks.oauth.stack.issuer>http://localhost:8080/services-repository-develop-SNAPSHOT/auth/v1</org.sagebionetworks.oauth.stack.issuer>
 			</properties>
 		</profile>
 	</profiles>
