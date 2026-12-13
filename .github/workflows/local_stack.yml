@@ -26,6 +26,9 @@ jobs:
   local_stack:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Lambda mode costs no build, and verify then proves a function reaches the backend and back
+      SYNAPSE_LOCAL_LAMBDA: 1
     steps:
       - uses: actions/checkout@v5
       # What the build downloads and installs; the stack's own artifacts are rebuilt every run

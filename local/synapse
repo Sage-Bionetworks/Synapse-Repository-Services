@@ -13,6 +13,7 @@
 # SYNAPSE_LOCAL_WEB=<a SynapseWebClient checkout> adds the synapse.org web client, built from it, on 127.0.0.1:8888.
 # SYNAPSE_LOCAL_MONOREPO=<a synapse-web-monorepo checkout> adds its sign-in app on 127.0.0.1:3000 and the OAuth consent
 # page on 127.0.0.1:3010, built from it.
+# SYNAPSE_LOCAL_LAMBDA=1 lets LocalStack run Lambda functions on this stack's network.
 #
 # Needs Docker with 6 GB of memory (8 GB with the web client). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
@@ -31,7 +32,11 @@ for checkout in "${CHECKOUTS[@]}"; do
 	name=${checkout%%:*} file=.state/${checkout#*:}
 	if [ -z "${!name:-}" ] && [ -f "$file" ]; then export "$name=$(cat "$file")"; fi
 done
+# The Lambda mode, 1 or 0: SYNAPSE_LOCAL_LAMBDA, or else the mode up started LocalStack with, kept until down
+LAMBDA=0
+if [ "${SYNAPSE_LOCAL_LAMBDA:-}" = 1 ] || { [ -z "${SYNAPSE_LOCAL_LAMBDA:-}" ] && [ -f .state/lambda ]; }; then LAMBDA=1; fi
 DC=(docker compose -f compose.yml)
+[ "$LAMBDA" = 0 ] || DC+=(-f compose.lambda.yml)
 if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
 if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
@@ -172,6 +177,14 @@ case "${1:-}" in
 			name=${checkout%%:*}
 			[ -z "${!name:-}" ] || echo "${!name}" > ".state/${checkout#*:}"
 		done
+		# Another Lambda mode recreates LocalStack, whose state is in memory only, and MySQL would then name objects and
+		# messages that are gone
+		lambda_was=0
+		[ ! -f .state/lambda ] || lambda_was=1
+		if running localstack && [ "$LAMBDA" != "$lambda_was" ]; then
+			die "LocalStack runs with SYNAPSE_LOCAL_LAMBDA=$lambda_was; run ./local/synapse down first to change it."
+		fi
+		if [ "$LAMBDA" = 1 ]; then touch .state/lambda; else rm -f .state/lambda; fi
 		stack_builder_config
 		"${DC[@]}" up -d mysql localstack
 		if [ "${2:-}" != --no-build ]; then
@@ -197,7 +210,7 @@ case "${1:-}" in
 	verify)
 		require_running
 		say "Verifying the running stack"
-		"${DC[@]}" run --rm --no-deps tools python -u verify.py
+		"${DC[@]}" run --rm --no-deps -e SYNAPSE_LOCAL_LAMBDA="$LAMBDA" tools python -u verify.py
 		backend_log
 		if grep -m 5 -E "$REAL_AWS_ERRORS" .state/backend.log; then
 			die "The backend called real AWS (with the fake key, so nothing happened there); see the lines above."
@@ -242,7 +255,8 @@ case "${1:-}" in
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
 		say "Stopping the stack and deleting its data"
-		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml --profile tools down -v --remove-orphans
-		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout ;;
+		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml -f compose.lambda.yml --profile tools \
+			down -v --remove-orphans
+		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout .state/lambda ;;
 	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

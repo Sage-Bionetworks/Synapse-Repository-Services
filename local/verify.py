@@ -4,14 +4,20 @@
 2. a file goes up through a presigned S3 URL (LocalStack) and comes back with the same bytes;
 3. a table's rows go through a transaction and a query, which the workers serve through SNS and SQS;
 4. the local markdown service, which renders every notification, renders markdown;
-5. LocalStack has every queue Synapse-Stack-Builder names, and each that names a failure count has its dead-letter queue.
+5. LocalStack has every queue Synapse-Stack-Builder names, and each that names a failure count has its dead-letter queue;
+6. with SYNAPSE_LOCAL_LAMBDA=1, a Lambda function on LocalStack reaches the backend, and the backend's address of its
+   function URL reaches the function.
 """
+import base64
 import hashlib
+import io
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 BASE = "http://localhost:8080/services-repository-develop-SNAPSHOT"
 with open("/state/user.json") as f:
@@ -66,11 +72,14 @@ def upload(project_id, content):
     return entity["id"]
 
 
+LOCALSTACK = "http://localhost.localstack.cloud:4566"
+
+
 def sqs(action, body):
     # LocalStack routes a request by its X-Amz-Target, and checks no signature
-    request = urllib.request.Request("http://localhost.localstack.cloud:4566/", data=json.dumps(body).encode(),
-                                     method="POST", headers={"Content-Type": "application/x-amz-json-1.0",
-                                                             "X-Amz-Target": "AmazonSQS." + action})
+    request = urllib.request.Request(LOCALSTACK + "/", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/x-amz-json-1.0",
+                                              "X-Amz-Target": "AmazonSQS." + action})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.loads(response.read())
 
@@ -92,6 +101,52 @@ def check_queues():
                 missing.append(f"{name}'s dead-letter queue")
     check("LocalStack has every queue Synapse-Stack-Builder names, with its dead-letter queue", not missing,
           ", ".join(missing))
+
+
+# A function that answers with the backend's /version, which it reaches on the stack's network
+HANDLER = """import urllib.request
+def handler(event, context):
+    url = "http://backend:8080/services-repository-develop-SNAPSHOT/repo/v1/version"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return {"statusCode": 200, "body": response.read().decode()}
+"""
+
+
+def lambda_api(method, path, body=None):
+    # LocalStack routes a request by the service its signature names, and checks no signature
+    headers = {"Content-Type": "application/json",
+               "Authorization": "AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/lambda/aws4_request, "
+                                "SignedHeaders=host, Signature=0"}
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(LOCALSTACK + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        text = response.read()
+        return json.loads(text) if text else {}
+
+
+def check_lambda():
+    name = f"synapse-local-verify-{int(time.time())}"
+    code = io.BytesIO()
+    with zipfile.ZipFile(code, "w") as archive:
+        archive.writestr("handler.py", HANDLER)
+    lambda_api("POST", "/2015-03-31/functions", {
+        "FunctionName": name, "Runtime": "python3.13", "Handler": "handler.handler", "Timeout": 60,
+        "Role": "arn:aws:iam::000000000000:role/lambda", "Code": {"ZipFile": base64.b64encode(code.getvalue()).decode()}})
+    try:
+        # The first function pulls LocalStack's Python runtime image
+        deadline = time.time() + 300
+        while lambda_api("GET", f"/2015-03-31/functions/{name}")["Configuration"].get("State") != "Active":
+            if time.time() > deadline:
+                raise TimeoutError(f"the function {name} never became active")
+            time.sleep(2)
+        function_url = lambda_api("POST", f"/2021-10-31/functions/{name}/url", {"AuthType": "NONE"})["FunctionUrl"]
+        url_id = function_url.split("//", 1)[1].split(".", 1)[0]
+        with urllib.request.urlopen(f"http://localhost:8082/lambda-url/{url_id}/", timeout=120) as response:
+            body = response.read().decode()
+        check("a Lambda function reaches the backend, and the backend reaches its function URL",
+              '"stackInstance":"local"' in body.replace(" ", ""), body[:200])
+    finally:
+        lambda_api("DELETE", f"/2015-03-31/functions/{name}")
 
 
 def main():
@@ -137,6 +192,8 @@ def main():
     with urllib.request.urlopen(markdown, timeout=60) as response:
         html = json.loads(response.read())["result"]
     check("the local markdown service renders markdown", "<strong>local</strong>" in html, html[:200])
+    if os.environ.get("SYNAPSE_LOCAL_LAMBDA") == "1":
+        check_lambda()
     sys.exit(1 if failures else 0)
 
 

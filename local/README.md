@@ -66,6 +66,21 @@ The apps are built in a container with Node 22 and a Java runtime (about 10 minu
 The checkout's `node_modules/` also has what its `apps/portals-e2e` needs, so its RAPID executor recording runs without another `pnpm install`.
 Later commands keep them until `down`.
 
+## Lambda functions on LocalStack
+
+`SYNAPSE_LOCAL_LAMBDA=1 ./local/synapse up` lets LocalStack run Lambda functions, each in a container on the stack's Docker network; it is off by default.
+LocalStack starts those containers with the host's Docker, so this mode mounts `/var/run/docker.sock` into LocalStack.
+Anything that can reach 127.0.0.1:4566 can then start containers on this machine's Docker, so use the mode only on a machine no one else logs in to.
+
+| From | To | Address |
+|---|---|---|
+| A function | The backend | `http://backend:8080/services-repository-develop-SNAPSHOT`, on the stack's Docker network |
+| The backend | A function URL | `http://localhost:8082/lambda-url/{url-id}/`, the front door's route to LocalStack's `{url-id}.lambda-url.us-east-1.localhost.localstack.cloud` |
+| The host | A function URL | `http://localhost:8080/lambda-url/{url-id}/` |
+
+`verify` then deploys a throwaway function that calls the backend, and calls it at the backend's address of its function URL.
+The mode is kept until `down`, and `up` refuses to change it on a running stack, since that would recreate LocalStack and lose its in-memory state.
+
 ## What runs where
 
 | Piece | Where |
