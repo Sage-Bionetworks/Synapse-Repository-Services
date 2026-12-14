@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -380,6 +381,9 @@ public class IT054FileEntityTest {
 	 */
 	@Test
 	public void testSpecialCharactersInName() throws FileNotFoundException, SynapseException, IOException {
+		FeatureStatus cloudFrontFound = adminSynapse.getFeatureStatus(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT);
+		// A stack that serves every download from S3, such as a local one, has no CloudFront URL to compare
+		assumeTrue(cloudFrontFound.getEnabled());
 		String name = "test file12345,_-.+()'";
 		String fileContents = "some data";
 		File source = File.createTempFile(name, ".txt");
@@ -426,9 +430,7 @@ public class IT054FileEntityTest {
 			if(downloaded != null) {
 				downloaded.delete();
 			}
-			// Reenable Synapse data to be downloaded through CloudFront.
-			FeatureStatus cloudFrontStatus = new FeatureStatus().setFeature(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT).setEnabled(true);
-			adminSynapse.setFeatureStatus(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT, cloudFrontStatus);
+			adminSynapse.setFeatureStatus(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT, cloudFrontFound);
 		}
 	}
 

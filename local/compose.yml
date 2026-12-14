@@ -1,0 +1,121 @@
+# A local Synapse stack built from this checkout: MySQL, LocalStack in place of AWS, and the repo and workers WARs
+# served by cargo's Tomcat. Start it with ./local/synapse up, which builds the checkout, provisions LocalStack and seeds a
+# user; see local/README.md.
+name: synapse-local
+
+# The backend and the integration tests run Maven as the host's user on this checkout
+x-maven: &maven
+  image: maven:3.9.12-amazoncorretto-21
+  user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
+  working_dir: /synapse
+  volumes:
+    - ..:/synapse
+    # The stack's configuration, read by Maven and by Tomcat at startup (SettingsLoader): local/settings.xml, plus the
+    # admin's basic-auth secret in the copy ./local/synapse makes for this stack (local/.state/settings.xml)
+    - ${SYNAPSE_LOCAL_SETTINGS:-./settings.xml}:/home/synapse/.m2/settings.xml:ro
+    # The host's Maven repository, read-only, so the build downloads only what it lacks
+    - ${SYNAPSE_LOCAL_HOST_M2:-~/.m2/repository}:/host-m2:ro
+
+x-maven-environment: &maven-environment
+  HOME: /home/synapse
+  # The image's entry point otherwise writes to /root/.m2, which this user cannot
+  MAVEN_CONFIG: /home/synapse/.m2
+  # Every JVM here, Tomcat's included, reads settings.xml from HOME, even as a user whose home is another (root)
+  JAVA_TOOL_OPTIONS: -Duser.home=/home/synapse
+  AWS_ENDPOINT_URL: http://localhost.localstack.cloud:4566
+  # LocalStack takes a virtual-hosted S3 request, the SDK v2's addressing, only under s3.<its host>
+  AWS_ENDPOINT_URL_S3: http://s3.localhost.localstack.cloud:4566
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_REGION: us-east-1
+
+services:
+  mysql:
+    # Equal to production RDS (Synapse-Stack-Builder Constants.RDS_ENGINE_VERSION)
+    image: mysql:8.4.8
+    command: [--log-bin-trust-function-creators=1, --max-allowed-packet=16777216, --binlog-expire-logs-seconds=86400]
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    volumes:
+      - ./mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: [CMD, mysqladmin, ping, -h, 127.0.0.1, -uroot, -proot]
+      interval: 5s
+      start_period: 60s
+      retries: 30
+
+  localstack:
+    # 4.14 is the last LocalStack release that runs without an account. Its state is in memory only.
+    image: localstack/localstack:4.14
+    environment:
+      LOCALSTACK_HOST: localhost.localstack.cloud:4566
+      DISABLE_EVENTS: "1"
+    ports:
+      - "127.0.0.1:4566:4566"
+    volumes:
+      # Creates the stack's buckets, topics and queues from Synapse-Stack-Builder's config on every start
+      - ./localstack-provision.py:/etc/localstack/init/ready.d/provision.py:ro
+      - ./.stack-builder:/stack-builder:ro
+      - ./settings.xml:/settings.xml:ro
+    networks:
+      default:
+        # Presigned URLs name localhost.localstack.cloud, and queue URLs sqs.us-east-1.localhost.localstack.cloud,
+        # which public DNS resolves to 127.0.0.1: the same names then work from a browser, the host and every container.
+        # The SDK v2 sends S3 requests to <bucket>.s3.localhost.localstack.cloud.
+        # ponytail: one alias per bucket the backend's SDK v2 S3Client uses; a new one needs its alias here
+        aliases: [localhost.localstack.cloud, sqs.us-east-1.localhost.localstack.cloud, s3.localhost.localstack.cloud,
+                  dev.grid.patch.sagebase.org.s3.localhost.localstack.cloud,
+                  dev.grid.snapshot.sagebase.org.s3.localhost.localstack.cloud]
+    healthcheck:
+      # Ready once provisioning has run, and never when it failed
+      test: [CMD-SHELL, "r=$$(curl -sf http://localhost:4566/_localstack/init/ready) && echo \"$$r\" | grep -q '\"completed\": true' && ! echo \"$$r\" | grep -q '\"state\": \"ERROR\"'"]
+      interval: 5s
+      start_period: 60s
+      retries: 60
+
+  backend:
+    <<: *maven
+    command: [bash, local/backend.sh, run]
+    environment:
+      <<: *maven-environment
+      # Packaging the workers WAR needs more than 2 GB
+      MAVEN_OPTS: -Xms256m -Xmx3g
+    ports:
+      # The host's :8080 is the nginx front door (proxy, :8082 inside); Tomcat itself is :8080 inside this network
+      - "127.0.0.1:8080:8082"
+    depends_on:
+      mysql: {condition: service_healthy}
+      localstack: {condition: service_healthy}
+
+  proxy:
+    # Merges // in request paths, as production's proxy does
+    image: nginx:1.29-alpine
+    network_mode: service:backend
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on: [backend]
+
+  markdown:
+    # Synapse's markdown-to-HTML service, which renders every notification, on :8089 in the backend's network
+    build: ./markdown
+    network_mode: service:backend
+    depends_on: [backend]
+
+  it:
+    # Runs the integration tests in the backend's network: localhost:8080 is Tomcat, and a server a test starts on
+    # localhost is reachable from the stack
+    <<: *maven
+    network_mode: service:backend
+    environment: *maven-environment
+    profiles: [tools]
+
+  tools:
+    # Runs seed.py and verify.py in the backend's network, so localhost:8080 is Tomcat
+    image: python:3.13-alpine
+    user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
+    network_mode: service:backend
+    working_dir: /local
+    volumes:
+      - .:/local:ro
+      - ./.state:/state
+    profiles: [tools]

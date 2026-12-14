@@ -1,0 +1,10 @@
+# Opt-in: LocalStack runs Lambda functions, each in a container on this stack's network, so that a function reaches the
+# backend as http://backend:8080 and the backend reaches a function URL through the front door's /lambda-url/{url-id}/
+# route. ./local/synapse adds this file when SYNAPSE_LOCAL_LAMBDA=1; see local/README.md.
+services:
+  localstack:
+    environment:
+      LAMBDA_DOCKER_NETWORK: synapse-local_default
+    volumes:
+      # LocalStack starts each function's container with the host's Docker
+      - /var/run/docker.sock:/var/run/docker.sock

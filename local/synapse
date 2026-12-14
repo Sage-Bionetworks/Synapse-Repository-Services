@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
+#
+#   ./local/synapse up        build the checkout, start the stack, seed the test users (first run about 15 minutes)
+#   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
+#   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
+#   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
+#   ./local/synapse seed      seed the test users again, with fresh access tokens
+#   ./local/synapse status    what is running, and where
+#   ./local/synapse logs      follow the backend's log
+#   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
+#
+# SYNAPSE_LOCAL_WEB=<a SynapseWebClient checkout> adds the synapse.org web client, built from it, on 127.0.0.1:8888.
+# SYNAPSE_LOCAL_MONOREPO=<a synapse-web-monorepo checkout> adds its sign-in app on 127.0.0.1:3000 and the OAuth consent
+# page on 127.0.0.1:3010, built from it.
+# SYNAPSE_LOCAL_LAMBDA=1 lets LocalStack run Lambda functions on this stack's network.
+# SYNAPSE_LOCAL_RAPID=<a rapid-infra checkout> runs that checkout's local entry point, tools/local_stack.py, after up and
+# verify and before down.
+#
+# Needs Docker with 8 GB of memory (10 GB with the web client). The host's ~/.m2/repository is read, never written.
+set -euo pipefail
+# The opt-in parts that name a checkout, each as its variable and the file of .state in which up records the checkout,
+# so that every later command keeps it until down
+CHECKOUTS=(SYNAPSE_LOCAL_WEB:web-checkout SYNAPSE_LOCAL_MONOREPO:monorepo-checkout SYNAPSE_LOCAL_RAPID:rapid-checkout)
+for checkout in "${CHECKOUTS[@]}"; do
+	name=${checkout%%:*}
+	if [ -n "${!name:-}" ]; then
+		dir="$(cd "${!name}" && pwd)" || exit 1
+		export "$name=$dir"
+	fi
+done
+cd "$(dirname "$0")"
+for checkout in "${CHECKOUTS[@]}"; do
+	name=${checkout%%:*} file=.state/${checkout#*:}
+	if [ -z "${!name:-}" ] && [ -f "$file" ]; then export "$name=$(cat "$file")"; fi
+done
+# The Lambda mode, 1 or 0: SYNAPSE_LOCAL_LAMBDA, or else the mode up started LocalStack with, kept until down
+LAMBDA=0
+if [ "${SYNAPSE_LOCAL_LAMBDA:-}" = 1 ] || { [ -z "${SYNAPSE_LOCAL_LAMBDA:-}" ] && [ -f .state/lambda ]; }; then LAMBDA=1; fi
+DC=(docker compose -f compose.yml)
+[ "$LAMBDA" = 0 ] || DC+=(-f compose.lambda.yml)
+if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
+if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
+API=http://localhost:8080/services-repository-develop-SNAPSHOT
+# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
+REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
+# The backend's errors when it calls a Sage service that local/settings.xml points at this machine
+SAGE_SERVICE_ERRORS='Fail to request markdown conversion|Could not fetch prod version info'
+STACK_BUILDER_REF=${STACK_BUILDER_REF:-develop}
+export SYNAPSE_LOCAL_UID="$(id -u)" SYNAPSE_LOCAL_GID="$(id -g)"
+export SYNAPSE_LOCAL_HOST_M2="${SYNAPSE_LOCAL_HOST_M2:-$HOME/.m2/repository}"
+export SYNAPSE_LOCAL_SETTINGS=./.state/settings.xml
+
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
+require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
+
+# The stack's settings, .state/settings.xml: settings.xml plus a basic-auth secret, made once per stack (until down), for
+# the admin and the docker-registry and CloudMailIn listeners, so that no web page can use their public defaults
+stack_settings() {
+	[ -s .state/admin-secret ] || (umask 077 && head -c 18 /dev/urandom | base64 | tr '+/' '-_' > .state/admin-secret)
+	local secret properties="" name
+	secret=$(cat .state/admin-secret)
+	for name in admin docker.registry cloudmailin; do
+		properties+="<org.sagebionetworks.$name.auth.secret>$secret</org.sagebionetworks.$name.auth.secret>"
+	done
+	(umask 077 && sed "s#</properties>#$properties</properties>#" settings.xml > .state/settings.xml)
+}
+# Every later command sees an edit of settings.xml
+[ ! -f .state/admin-secret ] || stack_settings
+
+# What listens on a port: a container, or else a process this user may see
+port_holder() {
+	local holder pid
+	holder=$(docker ps --filter "publish=$1" --format 'the container {{.Names}}' | head -1)
+	pid=$(lsof -t -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true)
+	[ -n "$holder" ] || [ -z "$pid" ] || holder="pid $pid ($(ps -o args= -p "$pid" | cut -c1-160))"
+	echo "${holder:-a program this user cannot see (sudo lsof -nP -iTCP:$1 -sTCP:LISTEN names it)}"
+}
+
+preflight() {
+	docker info >/dev/null 2>&1 || die "Docker is not running."
+	local memory need=8
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || need=10
+	memory=$(docker info --format '{{.MemTotal}}')
+	# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
+	[ "$memory" -ge $((need * 1000000000 - 500000000)) ] \
+		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs $need GB (Docker Desktop: Settings, Resources)."
+	# Every port the compose files publish, except those this stack already holds
+	local ours port
+	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)
+	for port in $("${DC[@]}" config | sed -n 's/^ *published: "\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p'); do
+		[[ $ours != *":$port->"* ]] || continue
+		if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+			die "Port $port is in use by $(port_holder "$port"). Stop it, and run up again."
+		fi
+	done
+	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home .cache/monorepo-home
+	stack_settings
+}
+
+# Synapse-Stack-Builder names the buckets, topics and queues of a stack: from a checkout when STACK_BUILDER_DIR is
+# set, otherwise from GitHub at STACK_BUILDER_REF.
+stack_builder_config() {
+	local f
+	for f in repo/sns-and-sqs-config.json repo/kinesis-log-streams.json s3/s3-buckets-config.json; do
+		if [ -n "${STACK_BUILDER_DIR:-}" ]; then
+			cp "$STACK_BUILDER_DIR/src/main/resources/templates/$f" .stack-builder/
+		else
+			curl -fsSL -o ".stack-builder/${f#*/}" \
+				"https://raw.githubusercontent.com/Sage-Bionetworks/Synapse-Stack-Builder/$STACK_BUILDER_REF/src/main/resources/templates/$f" \
+				|| die "Could not fetch $f from Synapse-Stack-Builder; set STACK_BUILDER_DIR to a checkout."
+		fi
+	done
+}
+
+build() {
+	say "Building the checkout (first run about 10 minutes)"
+	"${DC[@]}" run --rm --no-deps backend bash local/backend.sh build
+	if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+		say "Building the web client in $SYNAPSE_LOCAL_WEB (first run about 15 minutes)"
+		"${DC[@]}" run --rm --no-deps web-build
+	fi
+	if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+		say "Building the sign-in app and the OAuth consent page in $SYNAPSE_LOCAL_MONOREPO (first run about 10 minutes)"
+		"${DC[@]}" run --rm --no-deps --build monorepo-build
+	fi
+}
+
+# The services that run beside the backend, in its network
+companions() { echo proxy markdown ${SYNAPSE_LOCAL_WEB:+web}; }
+
+# The backend's log since its container last started, in .state/backend.log. grep then reads a file, which never cuts
+# docker compose logs off mid-stream as an early-exiting grep in a pipe would (pipefail reads that as no match).
+backend_log() {
+	local started; started=$(docker inspect -f '{{.State.StartedAt}}' "$("${DC[@]}" ps -q backend)")
+	"${DC[@]}" logs --since "${1:-$started}" --no-log-prefix backend > .state/backend.log 2>/dev/null \
+		|| die "Could not read the backend's log."
+}
+
+wait_backend() {
+	say "Starting the backend (about 3 minutes)"
+	until curl -sf -m 3 "$API/repo/v1/version" >/dev/null; do
+		running backend || { "${DC[@]}" logs --tail 60 backend; die "The backend stopped; see its log above."; }
+		backend_log
+		if grep -q 'startup failed due to previous errors' .state/backend.log; then
+			grep -m 3 'Caused by' .state/backend.log || true
+			die "A web application failed to start; see ./local/synapse logs."
+		fi
+		sleep 5
+	done
+	# Tomcat opens its port once every WAR has deployed or failed, so the repo WAR answering says nothing of the workers'
+	backend_log
+	! grep -q 'startup failed due to previous errors' .state/backend.log \
+		|| die "A web application failed to start; see ./local/synapse logs."
+	echo "    up: $(curl -sf "$API/repo/v1/version")"
+}
+
+seed() {
+	say "Seeding the test users"
+	"${DC[@]}" run --rm --no-deps tools python -u seed.py
+}
+
+addresses() {
+	cat <<EOF
+
+  REST API    $API/{repo,auth,file}/v1
+  Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
+  Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
+  Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
+  LocalStack  http://localhost.localstack.cloud:4566
+EOF
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (sign in with the test user's token cookie; see local/README.md)"
+	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
+}
+
+# With SYNAPSE_LOCAL_RAPID, runs that checkout's tools/local_stack.py with the command (up, verify or down), which reads
+# this stack's test users from SYNAPSE_LOCAL_STATE
+rapid() {
+	[ -n "${SYNAPSE_LOCAL_RAPID:-}" ] || return 0
+	local users="$PWD/.state/users.json"
+	say "rapid-infra: tools/local_stack.py $1 in $SYNAPSE_LOCAL_RAPID"
+	(cd "$SYNAPSE_LOCAL_RAPID" && SYNAPSE_LOCAL_STATE="$users" python3 tools/local_stack.py "$1")
+}
+
+# The page at the URL answers, and has the text
+page_has() { local body; body=$(curl -sf -m 30 "$1") && grep -qF "$2" <<<"$body"; }
+
+case "${1:-}" in
+	up)
+		preflight
+		for checkout in "${CHECKOUTS[@]}"; do
+			name=${checkout%%:*}
+			[ -z "${!name:-}" ] || echo "${!name}" > ".state/${checkout#*:}"
+		done
+		# Another Lambda mode recreates LocalStack, whose state is in memory only, and MySQL would then name objects and
+		# messages that are gone
+		lambda_was=0
+		[ ! -f .state/lambda ] || lambda_was=1
+		if running localstack && [ "$LAMBDA" != "$lambda_was" ]; then
+			die "LocalStack runs with SYNAPSE_LOCAL_LAMBDA=$lambda_was; run ./local/synapse down first to change it."
+		fi
+		if [ "$LAMBDA" = 1 ]; then touch .state/lambda; else rm -f .state/lambda; fi
+		stack_builder_config
+		"${DC[@]}" up -d mysql localstack
+		if [ "${2:-}" != --no-build ]; then
+			build
+			# A running backend keeps serving the WARs it deployed when it started
+			! running backend || "${DC[@]}" restart backend
+		fi
+		"${DC[@]}" up -d backend
+		# The companions share the backend's network: recreate them with it, or they keep the old one
+		# shellcheck disable=SC2046
+		"${DC[@]}" up -d --build --force-recreate --no-deps $(companions)
+		[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || "${DC[@]}" up -d --no-deps signin
+		wait_backend
+		seed
+		rapid up
+		addresses ;;
+	restart)
+		require_running
+		build
+		"${DC[@]}" restart backend
+		# The companions share the backend's network, so they restart with it
+		# shellcheck disable=SC2046
+		"${DC[@]}" up -d --force-recreate --no-deps $(companions)
+		wait_backend ;;
+	verify)
+		require_running
+		say "Verifying the running stack"
+		"${DC[@]}" run --rm --no-deps -e SYNAPSE_LOCAL_LAMBDA="$LAMBDA" tools python -u verify.py
+		backend_log
+		if grep -m 5 -E "$REAL_AWS_ERRORS" .state/backend.log; then
+			die "The backend called real AWS (with the fake key, so nothing happened there); see the lines above."
+		fi
+		if grep -m 5 -E "$SAGE_SERVICE_ERRORS" .state/backend.log; then
+			die "The backend called a Sage service instead of its local copy; see the lines above."
+		fi
+		echo "  OK    no call reached real AWS or a Sage service (checked the backend's log)"
+		if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+			policy=$(curl -sfI -m 30 http://localhost:8888/ | grep -i '^content-security-policy:' || true)
+			case "$policy" in
+				*"http://localhost:8080"*) echo "  OK    the web client answers, and its page may call the local API" ;;
+				*) die "The web client does not answer on http://localhost:8888, or its policy blocks the local API." ;;
+			esac
+		fi
+		if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+			# A localhost-mode build names the local API in its page's policy
+			page_has http://127.0.0.1:3000/ http://localhost:8080 || die "The sign-in app does not answer on http://127.0.0.1:3000 as a build for this stack."
+			# Only a build that enforces two-factor enrollment, which a test user cannot complete, has the redirect to its page
+			! grep -rqF /authenticated/2faRequired "$SYNAPSE_LOCAL_MONOREPO/apps/SageAccountWeb/build/assets" \
+				|| die "The sign-in app makes users enroll in two-factor authentication: it was not built in its localhost mode."
+			page_has http://127.0.0.1:3010/ http://localhost:8080 || die "The OAuth consent page does not answer on http://127.0.0.1:3010 as a build for this stack."
+			page_has "$API/auth/v1/.well-known/openid-configuration" '"authorization_endpoint":"http://127.0.0.1:3010/"' \
+				|| die "The stack's OIDC discovery document does not name the consent page."
+			echo "  OK    the sign-in app and the OAuth consent page answer, the stack sends OAuth sign-ins to that page, and the sign-in app does not make test users enroll in two-factor authentication"
+		fi
+		rapid verify ;;
+	it)
+		require_running
+		shift
+		reports=../integration-test/target/failsafe-reports
+		rm -rf "$reports"
+		since=$(docker info --format '{{.SystemTime}}')
+		rc=0
+		"${DC[@]}" run --rm --no-deps it bash local/backend.sh it "$@" 2>&1 | tee .state/it.log || rc=$?
+		backend_log "$since"
+		if grep -s -m 5 -E "$REAL_AWS_ERRORS" .state/it.log .state/backend.log "$reports"/*.txt; then
+			die "The tests, or the backend under them, reached real AWS instead of LocalStack (with the fake key, so nothing happened there); see the lines above."
+		fi
+		exit "$rc" ;;
+	seed) seed ;;
+	status) "${DC[@]}" ps --format 'table {{.Service}}\t{{.Status}}'; addresses ;;
+	logs) "${DC[@]}" logs -f backend ;;
+	down)
+		rapid down || echo "  rapid-infra's down failed; its LocalStack resources go with LocalStack's state anyway"
+		say "Stopping the stack and deleting its data"
+		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml -f compose.lambda.yml --profile tools \
+			down -v --remove-orphans
+		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout .state/rapid-checkout \
+			.state/lambda ;;
+	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
+esac
