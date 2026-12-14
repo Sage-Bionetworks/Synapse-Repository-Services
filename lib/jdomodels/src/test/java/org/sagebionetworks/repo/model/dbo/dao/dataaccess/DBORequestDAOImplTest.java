@@ -45,6 +45,8 @@ import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
 import org.sagebionetworks.repo.model.dataaccess.SigningOfficial;
 import org.sagebionetworks.repo.model.dataaccess.Submission;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionState;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucCollaboratorSlot;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucEnvelopeSnapshot;
 import org.sagebionetworks.repo.model.dbo.dao.AccessRequirementUtilsTest;
 import org.sagebionetworks.repo.model.jdo.NodeTestUtils;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -287,12 +289,14 @@ public class DBORequestDAOImplTest {
 		dto.setPrincipalInvestigator(new PrincipalInvestigator().setUserId(individualGroup.getId()).setName("Bob PI")
 				.setInstitutionalEmail("bob@sage.org"));
 		dto.setSigningOfficial(null);
-		dto.setEDucSignatureEnvelopeId(null);
+		// The envelope is server-managed, so an update leaves it as it was
+		dto.setEDucSignatureEnvelopeId("client-supplied-envelope");
 		dto.setSchemaData(new JSONObject(Map.of("answer", Arrays.asList(Map.of("x", 1), Map.of("y", Boolean.FALSE)))));
 
 		// call under test
 		RequestInterface updated = requestDao.update(dto);
 		dto.setEtag(updated.getEtag());
+		dto.setEDucSignatureEnvelopeId("envelope-abc");
 
 		assertEqualsIgnoringSchemaDataShape(dto, updated);
 		assertEqualsIgnoringSchemaDataShape(dto, requestDao.get(created.getId()));
@@ -323,8 +327,7 @@ public class DBORequestDAOImplTest {
 				requestDao.getUserOwnCurrentRequest(renewal.getAccessRequirementId(), renewal.getCreatedBy()));
 	}
 
-	@Test
-	public void testSetAndGetEDucContentHash() {
+	private Request createRequestWithoutEnvelope() {
 		Request dto = RequestTestUtils.createNewRequest();
 		dto.setAccessRequirementId(accessRequirement.getId().toString());
 		dto.setResearchProjectId(researchProject.getId());
@@ -333,82 +336,101 @@ public class DBORequestDAOImplTest {
 		dto.setAccessorChanges(null);
 		Request created = requestDao.create(dto);
 		toDelete = created.getId();
+		return created;
+	}
 
-		// initially null
-		assertNull(requestDao.getEDucContentHash(created.getId()));
+	private static EDucEnvelopeSnapshot completedEnvelope() {
+		return new EDucEnvelopeSnapshot().setEnvelopeId("envelope-completed").setContentHash("hash-completed")
+				.setNonCollaboratorHash("non-collaborator-hash")
+				.setCollaboratorSlots(List.of(
+						new EDucCollaboratorSlot().setRole("collaborator_1").setUserId("111").setStruck(false),
+						new EDucCollaboratorSlot().setRole("collaborator_2").setUserId("222").setStruck(false)));
+	}
 
-		// call under test
-		requestDao.setEDucContentHash(created.getId(), "abc123");
-		assertEquals("abc123", requestDao.getEDucContentHash(created.getId()));
-
-		// can be overwritten
-		requestDao.setEDucContentHash(created.getId(), "def456");
-		assertEquals("def456", requestDao.getEDucContentHash(created.getId()));
-
-		// can be cleared
-		requestDao.setEDucContentHash(created.getId(), null);
-		assertNull(requestDao.getEDucContentHash(created.getId()));
+	private static EDucEnvelopeSnapshot amendmentEnvelope() {
+		return new EDucEnvelopeSnapshot().setEnvelopeId("envelope-amendment").setContentHash("hash-amendment")
+				.setNonCollaboratorHash("non-collaborator-hash")
+				.setCollaboratorSlots(List.of(
+						new EDucCollaboratorSlot().setRole("collaborator_1").setUserId("111").setStruck(false),
+						new EDucCollaboratorSlot().setRole("collaborator_2").setUserId("222").setStruck(true),
+						new EDucCollaboratorSlot().setRole("collaborator_3").setUserId("333").setStruck(false)));
 	}
 
 	@Test
-	public void testSetEDucContentHashChangesEtag() {
-		// Migration between stacks detects a changed row by comparing etags, so writing the hash has
+	public void testSetEDucEnvelopesWithStack() {
+		Request created = createRequestWithoutEnvelope();
+		assertEquals(List.of(), requestDao.getEDucEnvelopes(created.getId()));
+
+		List<EDucEnvelopeSnapshot> envelopes = List.of(completedEnvelope(), amendmentEnvelope());
+
+		// call under test
+		requestDao.setEDucEnvelopes(created.getId(), envelopes);
+
+		assertEquals(envelopes, requestDao.getEDucEnvelopes(created.getId()));
+		// The top of the stack is the request's current envelope
+		assertEquals("envelope-amendment", requestDao.get(created.getId()).getEDucSignatureEnvelopeId());
+
+		// call under test: cancelling the amendment pops it
+		requestDao.setEDucEnvelopes(created.getId(), List.of(completedEnvelope()));
+
+		assertEquals(List.of(completedEnvelope()), requestDao.getEDucEnvelopes(created.getId()));
+		assertEquals("envelope-completed", requestDao.get(created.getId()).getEDucSignatureEnvelopeId());
+	}
+
+	@Test
+	public void testSetEDucEnvelopesWithEmpty() {
+		Request created = createRequestWithoutEnvelope();
+		requestDao.setEDucEnvelopes(created.getId(), List.of(completedEnvelope()));
+
+		// call under test
+		requestDao.setEDucEnvelopes(created.getId(), List.of());
+
+		assertEquals(List.of(), requestDao.getEDucEnvelopes(created.getId()));
+		assertNull(requestDao.get(created.getId()).getEDucSignatureEnvelopeId());
+	}
+
+	@Test
+	public void testSetEDucEnvelopesChangesEtag() {
+		// Migration between stacks detects a changed row by comparing etags, so writing the envelopes has
 		// to rotate the etag or the change would never migrate from production to staging.
-		Request dto = RequestTestUtils.createNewRequest();
-		dto.setAccessRequirementId(accessRequirement.getId().toString());
-		dto.setResearchProjectId(researchProject.getId());
-		dto.setCreatedBy(individualGroup.getId());
-		dto.setModifiedBy(individualGroup.getId());
-		dto.setAccessorChanges(null);
-		Request created = requestDao.create(dto);
-		toDelete = created.getId();
-		String etagAtCreate = created.getEtag();
+		Request created = createRequestWithoutEnvelope();
 
 		// call under test
-		requestDao.setEDucContentHash(created.getId(), "hash-at-route");
+		requestDao.setEDucEnvelopes(created.getId(), List.of(completedEnvelope()));
 
-		String etagAfterFirstHash = requestDao.get(created.getId()).getEtag();
-		assertNotEquals(etagAtCreate, etagAfterFirstHash);
+		String etagAfterRoute = requestDao.get(created.getId()).getEtag();
+		assertNotEquals(created.getEtag(), etagAfterRoute);
 
-		// call under test — correcting the envelope records a new hash, which must be visible too
-		requestDao.setEDucContentHash(created.getId(), "hash-at-correction");
+		// call under test
+		requestDao.setEDucEnvelopes(created.getId(), List.of(completedEnvelope(), amendmentEnvelope()));
 
-		String etagAfterSecondHash = requestDao.get(created.getId()).getEtag();
-		assertNotEquals(etagAfterFirstHash, etagAfterSecondHash);
-		assertEquals("hash-at-correction", requestDao.getEDucContentHash(created.getId()));
+		assertNotEquals(etagAfterRoute, requestDao.get(created.getId()).getEtag());
 	}
 
 	@Test
-	public void testUpdatePreservesEDucContentHash() {
-		Request dto = RequestTestUtils.createNewRequest();
-		dto.setAccessRequirementId(accessRequirement.getId().toString());
-		dto.setResearchProjectId(researchProject.getId());
-		dto.setCreatedBy(individualGroup.getId());
-		dto.setModifiedBy(individualGroup.getId());
-		dto.setAccessorChanges(null);
-		Request created = requestDao.create(dto);
-		dto.setId(created.getId());
-		dto.setEtag(created.getEtag());
-		toDelete = created.getId();
+	public void testUpdatePreservesEDucEnvelopes() {
+		Request created = createRequestWithoutEnvelope();
+		List<EDucEnvelopeSnapshot> envelopes = List.of(completedEnvelope(), amendmentEnvelope());
+		requestDao.setEDucEnvelopes(created.getId(), envelopes);
+		RequestInterface dto = requestDao.get(created.getId());
 
-		// record a content hash (as routing/correcting an envelope would)
-		requestDao.setEDucContentHash(created.getId(), "hash-at-route");
+		// A routine request edit, from a client holding a different envelope id, must not change the envelopes
+		dto.setAccessorChanges(List.of(new AccessorChange().setUserId(individualGroup.getId()).setType(AccessType.GAIN_ACCESS)));
+		dto.setEDucSignatureEnvelopeId("client-supplied-envelope");
 
-		// a routine request edit must NOT clear the server-managed hash
-		AccessorChange add = new AccessorChange();
-		add.setUserId(individualGroup.getId());
-		add.setType(AccessType.GAIN_ACCESS);
-		dto.setAccessorChanges(Arrays.asList(add));
-		requestDao.update(dto);
+		// call under test
+		RequestInterface updated = requestDao.update(dto);
 
-		assertEquals("hash-at-route", requestDao.getEDucContentHash(created.getId()));
+		assertEquals("envelope-amendment", updated.getEDucSignatureEnvelopeId());
+		assertEquals(dto.getAccessorChanges(), updated.getAccessorChanges());
+		assertEquals(envelopes, requestDao.getEDucEnvelopes(created.getId()));
 	}
 
 	@Test
-	public void testGetEDucContentHashWithNonExisting() {
+	public void testGetEDucEnvelopesWithNonExisting() {
 		String message = assertThrows(NotFoundException.class, () -> {
 			// call under test
-			requestDao.getEDucContentHash("-123");
+			requestDao.getEDucEnvelopes("-123");
 		}).getMessage();
 
 		assertEquals("Data access request: '-123' does not exist", message);

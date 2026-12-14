@@ -14,7 +14,6 @@
 	<aop:aspectj-autoproxy />
 
 	<import resource="log-sweeper.spb.xml" />
-	<import resource="kinesis-spb.xml" />
 
 	<bean id="logSweeperFactory" class="org.sagebionetworks.logging.s3.LogSweeperFactoryImpl"
 		scope="singleton">

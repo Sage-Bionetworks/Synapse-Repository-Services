@@ -24,6 +24,8 @@ import org.sagebionetworks.repo.model.dataaccess.AccessRequirementSearchResponse
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateSearchRequest;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateSearchResponse;
+import org.sagebionetworks.repo.model.dataaccess.schema.ListFormTemplateVersionsRequest;
+import org.sagebionetworks.repo.model.dataaccess.schema.ListFormTemplateVersionsResponse;
 import org.sagebionetworks.repo.model.educ.EDucSignatureQuota;
 import org.sagebionetworks.repo.service.ServiceProvider;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -403,13 +405,21 @@ public class AccessRequirementController {
 	 * registered JSON Schema, and every property that schema requires must be presented by exactly
 	 * one field of the template.
 	 * <p>
+	 * Every templateFileHandleId of a field must be listed in the template's attachments, and the
+	 * caller must have created every attached file. Any authenticated user can download a file
+	 * listed by any version of the template using
+	 * <a href="${POST.fileHandle.batch}">POST /fileHandle/batch</a> or
+	 * <a href="${GET.file.id}">GET /file/{id}</a> with
+	 * FileHandleAssociateType.FormTemplateAttachment and the template ID as the associateObjectId.
+	 * </p>
+	 * <p>
 	 * This service may only be used by the Synapse Access and Compliance Team.
 	 * </p>
 	 *
 	 * @param userId   - The ID of the user making the request.
 	 * @param template - The template to create.
 	 * @return The first version of the new template.
-	 * @throws UnauthorizedException If the user is not a member of the ACT.
+	 * @throws UnauthorizedException If the user is not a member of the ACT, or did not create an attached file.
 	 */
 	@RequiredScope({view, modify})
 	@ResponseStatus(HttpStatus.CREATED)
@@ -423,6 +433,9 @@ public class AccessRequirementController {
 	/**
 	 * Publish a new version of a form template. Each version of a template is immutable, so the
 	 * access requirements that reference an existing version continue to present that version.
+	 * Files attached by an earlier version remain downloadable, and can be attached again by any
+	 * ACT member; the caller must have created every file that the new version attaches for the
+	 * first time.
 	 * <p>
 	 * This service may only be used by the Synapse Access and Compliance Team.
 	 * </p>
@@ -432,7 +445,7 @@ public class AccessRequirementController {
 	 * @param template   - The body of the new version, carrying the etag of the template as last read.
 	 * @return The new version of the template.
 	 * @throws NotFoundException          If a template with the given id does not exist.
-	 * @throws UnauthorizedException      If the user is not a member of the ACT.
+	 * @throws UnauthorizedException      If the user is not a member of the ACT, or did not create a newly attached file.
 	 * @throws ConflictingUpdateException If the template was updated since the given etag was read.
 	 */
 	@RequiredScope({view, modify})
@@ -474,6 +487,25 @@ public class AccessRequirementController {
 			@PathVariable String templateId,
 			@PathVariable Long versionNumber) {
 		return serviceProvider.getFormTemplateService().getVersion(templateId, versionNumber);
+	}
+
+	/**
+	 * List a summary of each version of a form template, newest version first. Each summary includes
+	 * the version number and whether that version is deprecated, but not the steps of the template.
+	 * Deprecated versions are included.
+	 *
+	 * @param templateId - The ID of the template.
+	 * @param request    - Carries the token of the page to get, or no token to get the first page.
+	 * @return A single page of the versions of the template.
+	 * @throws NotFoundException If a template with the given id does not exist.
+	 */
+	@RequiredScope({view})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.FORM_TEMPLATE_VERSION_LIST, method = RequestMethod.POST)
+	public @ResponseBody ListFormTemplateVersionsResponse listFormTemplateVersions(
+			@PathVariable String templateId,
+			@RequestBody ListFormTemplateVersionsRequest request) {
+		return serviceProvider.getFormTemplateService().listVersions(templateId, request);
 	}
 
 	/**

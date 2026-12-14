@@ -1,9 +1,12 @@
 package org.sagebionetworks.repo.model.dbo.dao.dataaccess;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateVersionInfo;
 
 /**
  * Persistence of form templates. Each template is an append-only series of
@@ -59,6 +62,31 @@ public interface FormTemplateDao {
 	 * @return The matching templates, in a deterministic order.
 	 */
 	List<FormTemplate> searchLatestVersions(String nameFilter, boolean includeDeprecated, long limit, long offset);
+
+	/**
+	 * List a summary of each version of the given template, newest version first.
+	 *
+	 * @param id     The id of the template.
+	 * @param limit  The maximum number of versions to return.
+	 * @param offset The number of versions to skip.
+	 * @return The versions of the template, or an empty list if no such template exists.
+	 */
+	List<FormTemplateVersionInfo> listVersions(Long id, long limit, long offset);
+
+	/**
+	 * @return Whether a template with the given id exists.
+	 */
+	boolean exists(Long id);
+
+	/**
+	 * Find which of the given file handles are listed in the attachments of any version of the
+	 * given template, including deprecated versions.
+	 *
+	 * @param id           The id of the template.
+	 * @param fileHandleIds The file handle ids to look for.
+	 * @return The subset of the given ids that some version of the template lists.
+	 */
+	Set<String> getAttachmentFileHandleIds(Long id, Collection<String> fileHandleIds);
 
 	/**
 	 * Delete all templates and all of their versions. For testing only.

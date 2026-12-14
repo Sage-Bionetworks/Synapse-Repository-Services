@@ -26,6 +26,7 @@ import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.UserProfile;
 import org.sagebionetworks.repo.model.UserProfileDAO;
 import org.sagebionetworks.repo.model.admin.UpdateNotificationEmailRequest;
+import org.sagebionetworks.repo.model.auth.RedactProfileRequest;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.auth.LoginResponse;
 import org.sagebionetworks.repo.model.auth.NewUser;
@@ -124,11 +125,12 @@ public class PrincipalManagerImpl implements PrincipalManager, PrincipalNameProv
 		Map<String,String> fieldValues = new HashMap<>();
 		fieldValues.put(EmailUtils.TEMPLATE_KEY_ORIGIN_CLIENT, "Synapse");
 		fieldValues.put(EmailUtils.TEMPLATE_KEY_WEB_LINK, url);
-		String messageBody = EmailUtils.readMailTemplate("message/CreateAccountTemplate.html", fieldValues);
+		String content = EmailUtils.readMailTemplate("message/CreateAccountTemplate.html", fieldValues);
+		String wrappedMessageBody = EmailUtils.wrapEmailContent(content, subject);
 		SendRawEmailRequest sendEmailRequest = new SendRawEmailRequestBuilder()
 				.withRecipientEmail(user.getEmail())
 				.withSubject(subject)
-				.withBody(messageBody, BodyType.HTML)
+				.withBody(wrappedMessageBody, BodyType.HTML)
 				.withIsNotificationMessage(true)
 				.build();	
 		sesClient.sendRawEmail(sendEmailRequest);
@@ -299,12 +301,28 @@ public class PrincipalManagerImpl implements PrincipalManager, PrincipalNameProv
 
 	@WriteTransaction
 	@Override
+	public void redactOwnProfile(UserInfo userInfo, RedactProfileRequest request) {
+		ValidateArgument.required(userInfo, "userInfo");
+		ValidateArgument.required(request, "request");
+
+		authManager.validateRedactProfile(userInfo, request);
+
+		anonymizePrincipal(userInfo.getId());
+	}
+
+	@WriteTransaction
+	@Override
 	public void clearPrincipalInformation(UserInfo userInfo, Long principalToClear) {
 		UserInfo.validateUserInfo(userInfo);
 		if (!userInfo.isAdmin()) {
 			throw new UnauthorizedException("Only admins may clear user information");
 		}
 
+		anonymizePrincipal(principalToClear);
+	}
+
+
+	private void anonymizePrincipal(Long principalToClear) {
 		ValidateArgument.required(principalToClear, "principalToClear");
 
 		// Remove all the aliases from the account

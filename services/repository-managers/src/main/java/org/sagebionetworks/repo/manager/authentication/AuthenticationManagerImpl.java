@@ -11,6 +11,7 @@ import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.manager.password.InvalidPasswordException;
 import org.sagebionetworks.repo.manager.password.PasswordValidator;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.UnauthenticatedException;
 import org.sagebionetworks.repo.model.UnauthorizedException;
@@ -19,6 +20,7 @@ import org.sagebionetworks.repo.model.auth.AccessTokenResponse;
 import org.sagebionetworks.repo.model.auth.AuthenticatedOn;
 import org.sagebionetworks.repo.model.auth.AuthenticationDAO;
 import org.sagebionetworks.repo.model.auth.ChangePasswordInterface;
+import org.sagebionetworks.repo.model.auth.RedactProfileRequest;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithCurrentPassword;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithToken;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithTwoFactorAuthToken;
@@ -41,6 +43,7 @@ import org.sagebionetworks.repo.model.principal.PrincipalAlias;
 import org.sagebionetworks.repo.model.principal.PrincipalAliasDAO;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.repo.web.TwoFactorAuthEnabledRequiredException;
 import org.sagebionetworks.repo.web.TwoFactorAuthRequiredException;
 import org.sagebionetworks.securitytools.PBKDF2Utils;
 import org.sagebionetworks.util.Clock;
@@ -182,6 +185,25 @@ public class AuthenticationManagerImpl implements AuthenticationManager {
 		return request.getUserId();
 	}
 	
+	@Override
+	public void validateRedactProfile(UserInfo user, RedactProfileRequest request) {
+		ValidateArgument.required(user, "user");
+		ValidateArgument.required(request, "request");
+		ValidateArgument.requiredNotBlank(request.getOtpCode(), "request.otpCode");
+
+		if (user.isUserAnonymous() || AuthorizationConstants.BOOTSTRAP_PRINCIPAL.isBootstrapPrincipalId(user.getId())) {
+			throw new IllegalArgumentException("This profile cannot be redacted.");
+		}
+		
+		if (!user.hasTwoFactorAuthEnabled()) {
+			throw new TwoFactorAuthEnabledRequiredException();
+		}
+		
+		if (!twoFaManager.validate2FaTotpCode(user, request.getOtpCode())) {
+			throw new UnauthenticatedException("The provided code is invalid.");
+		}
+	}
+	
 	void validateTwoFactorRequirementForPasswordChange(Long principalId) {
 		if (featureManager.isFeatureEnabled(Feature.CHANGE_PASSWORD_2FA_CHECK_BYPASS)) {
 			return;
@@ -253,6 +275,35 @@ public class AuthenticationManagerImpl implements AuthenticationManager {
 	@Override
 	public LoginResponse loginWithNoPasswordOrTwoFaCheck(UserInfo user, String issuer, IdentityProviderName identityProviderName) {
 		return getLoginResponseAfterSuccessfulAuthentication(user, issuer, identityProviderName);
+	}
+	
+	@Override
+	public String createReadOnlyImpersonationToken(UserInfo caller, Long targetUserId, String issuer) {
+		ValidateArgument.required(caller, "caller");
+		ValidateArgument.required(targetUserId, "targetUserId");
+		
+		if (!AuthorizationUtils.isReadOnlyImpersonator(caller)) {
+			throw new UnauthorizedException("You must be a member of the Synapse Read-Only Impersonators team to perform this operation.");
+		}
+		if (!caller.hasTwoFactorAuthEnabled()) {
+			throw new TwoFactorAuthEnabledRequiredException();
+		}
+		if (caller.getId().equals(targetUserId)) {
+			throw new IllegalArgumentException("You cannot act as yourself.");
+		}
+		if (AuthorizationConstants.BOOTSTRAP_PRINCIPAL.isBootstrapPrincipalId(targetUserId)) {
+			throw new UnauthorizedException("You cannot act as a system user.");
+		}
+		UserInfo target = userManager.getUserInfo(targetUserId);
+		if (target.isUserAnonymous()) {
+			throw new UnauthorizedException("You cannot act as the anonymous user.");
+		}
+		if (AuthorizationUtils.isACTTeamMemberOrAdmin(target)) {
+			throw new UnauthorizedException("You cannot act as an administrator or a member of the Synapse Access and Compliance Team.");
+		}
+		validateAccountStatus(targetUserId);
+		
+		return oidcTokenManager.createReadOnlyImpersonationToken(targetUserId, caller.getId(), issuer);
 	}
 	
 	@Override

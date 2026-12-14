@@ -11,7 +11,7 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 @ExtendWith(SpringExtension.class)
-@ContextConfiguration(locations = { "classpath:test-context.spb.xml" })
+@ContextConfiguration(classes = { KinesisConfig.class })
 public class AwsKinesisLogRecordSerializerImplTest {
 	
 	@Autowired

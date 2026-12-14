@@ -12,6 +12,7 @@ public class RowValidation  {
 	// the ID of the constant that contains the validation results.
 	private LogicalTimestamp constantId;
 	private ValidationResults validationResults;
+	private String dataHash;
 
 	public LogicalTimestamp getConstantId() {
 		return constantId;
@@ -31,13 +32,26 @@ public class RowValidation  {
 		return this;
 	}
 
+	/**
+	 * The {@link RowDataHash} of the data the result was computed from, or null for a result written without one
+	 * or a query that did not ask for it.
+	 */
+	public String getDataHash() {
+		return dataHash;
+	}
+
+	public RowValidation setDataHash(String dataHash) {
+		this.dataHash = dataHash;
+		return this;
+	}
+
 	public List<LogicalTimestamp> getConstantIds() {
 		return constantId == null ? Collections.emptyList() : List.of(constantId);
 	}
 
 	@Override
 	public int hashCode() {
-		return Objects.hash(constantId, validationResults);
+		return Objects.hash(constantId, dataHash, validationResults);
 	}
 
 	@Override
@@ -49,13 +63,14 @@ public class RowValidation  {
 		if (getClass() != obj.getClass())
 			return false;
 		RowValidation other = (RowValidation) obj;
-		return Objects.equals(constantId, other.constantId)
+		return Objects.equals(constantId, other.constantId) && Objects.equals(dataHash, other.dataHash)
 				&& Objects.equals(validationResults, other.validationResults);
 	}
 
 	@Override
 	public String toString() {
-		return "RowValidation [constantId=" + constantId + ", validationResults=" + validationResults + "]";
+		return "RowValidation [constantId=" + constantId + ", validationResults=" + validationResults
+				+ ", dataHash=" + dataHash + "]";
 	}
 
 }

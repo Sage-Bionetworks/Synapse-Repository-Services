@@ -284,6 +284,12 @@
 				<artifactId>java-jwt</artifactId>
 				<version>${auth0.java-jwt.version}</version>
 			</dependency>
+			<!-- Drawing on the signed eDUC document (lib-docusign) -->
+			<dependency>
+				<groupId>org.apache.pdfbox</groupId>
+				<artifactId>pdfbox</artifactId>
+				<version>${pdfbox.version}</version>
+			</dependency>
 
 			<!-- Used for timer triggers (cron-like) Note: spring-context-support
 				also depends on this libary as an optional dependancy. Since spring-context-support 
@@ -1208,6 +1214,7 @@
 		<com.google.cloud.version>1.77.0</com.google.cloud.version>
 		<jsoup.version>1.23.2</jsoup.version>
 		<bouncycastle.version>1.85</bouncycastle.version>
+		<pdfbox.version>3.0.7</pdfbox.version>
 		<jjwt.version>0.11.2</jjwt.version>
 		<jackson.annotations.version>2.22</jackson.annotations.version>
 		<jersey.version>3.1.6</jersey.version>

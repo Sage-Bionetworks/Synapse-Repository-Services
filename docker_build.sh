@@ -83,8 +83,8 @@ if [ -z ${HOME_DIR_WITHIN_CONTAINER+x} ]; then
   HOME_DIR_WITHIN_CONTAINER="/root"
 fi
 
-mysql -u${rds_user_name} -p${rds_password} -h ${org_sagebionetworks_repository_database_connection_url} -sN -e "DROP DATABASE ${db_name};CREATE DATABASE ${db_name};"
-mysql -u${rds_user_name} -p${rds_password} -h ${org_sagebionetworks_table_cluster_endpoint_0} -sN -e "DROP DATABASE ${db_name};CREATE DATABASE ${db_name};"
+mysql -u "${rds_user_name}" -p"${rds_password}" -h "${org_sagebionetworks_repository_database_connection_url}" --ssl -sN -e "DROP DATABASE ${db_name};CREATE DATABASE ${db_name};"
+mysql -u "${rds_user_name}" -p"${rds_password}" -h "${org_sagebionetworks_table_cluster_endpoint_0}" --ssl -sN -e "DROP DATABASE ${db_name};CREATE DATABASE ${db_name};"
 
 #
 # In some circumstances the hostname used to reach the RDS from within a container is different
@@ -108,8 +108,8 @@ docker run ${DOCKER_USER_OPTION} -i --rm --name ${build_container_name} \
 -w /repo \
 maven:3-amazoncorretto-21 \
 bash -c "mvn clean ${MVN_GOAL} ${EXTRA_ARGS} -U \
--Dorg.sagebionetworks.repository.database.connection.url=jdbc:mysql://${org_sagebionetworks_repository_database_connection_url_in_container}/${db_name} \
--Dorg.sagebionetworks.id.generator.database.connection.url=jdbc:mysql://${org_sagebionetworks_repository_database_connection_url_in_container}/${db_name} \
+-Dorg.sagebionetworks.repository.database.connection.url=jdbc:mysql://${org_sagebionetworks_repository_database_connection_url_in_container}/${db_name}?sslMode=REQUIRED \
+-Dorg.sagebionetworks.id.generator.database.connection.url=jdbc:mysql://${org_sagebionetworks_repository_database_connection_url_in_container}/${db_name}?sslMode=REQUIRED \
 -Dorg.sagebionetworks.repository.database.username=${rds_user_name} \
 -Dorg.sagebionetworks.id.generator.database.username=${rds_user_name} \
 ${AWS_CREDS} \

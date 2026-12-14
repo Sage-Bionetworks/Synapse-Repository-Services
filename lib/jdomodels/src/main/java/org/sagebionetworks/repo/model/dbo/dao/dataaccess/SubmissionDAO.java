@@ -110,7 +110,13 @@ public interface SubmissionDAO {
 	 * @return
 	 */
 	List<SubmissionInfo> listInfoForApprovedSubmissions(String accessRequirementId, long limit, long offset, boolean includeAccessorChanges);
-	
+
+	/**
+	 * List the most recently approved submission of each request made against the given access
+	 * requirement, most recently modified first.
+	 */
+	List<Submission> listLatestApprovedSubmissionPerRequest(String accessRequirementId, long limit, long offset);
+
 	/**
 	 * Return true if userId is an accessor of submissionId
 	 * 

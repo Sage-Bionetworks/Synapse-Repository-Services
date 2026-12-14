@@ -1,0 +1,13 @@
+{
+	"description": "Describes how the results of an aggregate-only read, or of an aggregate data preview, were protected.",
+	"properties": {
+		"aggregateDataConfiguration": {
+			"description": "The configuration the read was held to: the configuration bound to the source for a caller with aggregate-only access, or the configuration supplied by the request for an aggregate data preview.",
+			"$ref": "org.sagebionetworks.repo.model.AggregateDataConfiguration"
+		},
+		"postProcessingApplied": {
+			"type": "boolean",
+			"description": "True when the post-processing of the configuration's facetPostProcessingConfig (e.g. rounding or noise) was applied to every count the response releases: the queryCount, the facet counts, and the values of each SelectColumn whose isPostProcessed is true. Those counts are approximate. With rounding, such a count is the inclusive lower bound of its bin. A count of -1 is a non-zero count below the configuration's suppressionThreshold that has been masked, and is not post-processed."
+		}
+	}
+}

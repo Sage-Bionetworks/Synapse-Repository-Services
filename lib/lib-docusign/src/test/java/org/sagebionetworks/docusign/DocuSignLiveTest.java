@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import com.docusign.esign.client.ApiClient;
 import com.docusign.esign.client.ApiException;
 import com.docusign.esign.model.Document;
 import com.docusign.esign.model.Envelope;
+import com.docusign.esign.model.EnvelopeDocument;
 import com.docusign.esign.model.Folder;
 import com.docusign.esign.model.LockInformation;
 import com.docusign.esign.model.Recipients;
@@ -82,6 +84,24 @@ import com.docusign.esign.model.Text;
  *      -Ddocusign.live.senderFieldTemplateId=&lt;sender-field-template-id&gt;
  * $MVN -Dtest=DocuSignLiveTest#stepSf2_downloadDraftPreview
  * $MVN -Dtest=DocuSignLiveTest#stepSf3_changeSenderFieldAfterSending
+ * </pre>
+ *
+ * The {@code stepAm*} steps are a third, independent sequence covering an <em>amendment</em>: a new
+ * envelope built on the signed document of a completed one, to change its collaborators. They run the
+ * production path, {@link DocuSignClient#createAmendment} and {@link DocuSignClient#sendAmendment}. They need an
+ * envelope created from a template that has been signed to completion, a collaborator role of the template
+ * that envelope did not use ({@code docusign.live.addRole}, by default {@code collaborator_2}), and one it did
+ * ({@code docusign.live.strikeRole}, by default {@code collaborator_1}), whose fields are struck through.
+ *
+ * <pre>
+ * AM="$MVN -Ddocusign.live.completedEnvelopeId=&lt;completed-envelope-id&gt;"
+ * $AM -Dtest=DocuSignLiveTest#stepAm0_describeCompletedEnvelope
+ * $AM -Dtest=DocuSignLiveTest#stepAm1_createAmendment
+ * $AM -Dtest=DocuSignLiveTest#stepAm2_renderAmendmentDraft
+ * $AM -Dtest=DocuSignLiveTest#stepAm3_sendAmendment
+ * # --- now sign as the collaborator, from the emailed link ---
+ * $AM -Dtest=DocuSignLiveTest#stepAm4_downloadCompletedAmendment
+ * $AM -Dtest=DocuSignLiveTest#stepAm5_carbonCopyOnlyAmendment
  * </pre>
  *
  * The template needs exactly three roles — {@code principal_investigator}, {@code signing_official}
@@ -551,7 +571,7 @@ public class DocuSignLiveTest {
 	 * Whether a sender field can still be set once the envelope is out for signature. DocuSign documents
 	 * that it cannot be, once a recipient has acted, without a correction session — and this client never
 	 * enters DocuSign's "correct" state, because that needs an edit lock it does not hold. If this step
-	 * fails, {@code reasonUpdateNotPossible} has to refuse an update that would change a sender field.
+	 * fails, the eDUC update has to refuse a correction that would change a sender field.
 	 */
 	@Test
 	public void stepSf3_changeSenderFieldAfterSending() {
@@ -605,6 +625,169 @@ public class DocuSignLiveTest {
 					+ " at " + tab.getXPosition() + "," + tab.getYPosition() + "]");
 		}
 		return String.join("; ", described);
+	}
+
+	// --- amendment of a completed envelope ------------------------------------------------------
+
+	/**
+	 * The completed envelope's documents, as DocuSign lists them. An amendment is built on the signed
+	 * documents one at a time rather than on the "combined" download, which can carry the certificate of
+	 * completion and would then shift every page after it away from where the template places its tabs.
+	 */
+	@Test
+	public void stepAm0_describeCompletedEnvelope() {
+		String completedEnvelopeId = required("docusign.live.completedEnvelopeId");
+		print("status", client.getEnvelopeStatus(completedEnvelopeId).status().getDucStatus().name());
+		List<EnvelopeDocument> contentDocuments = contentDocuments(completedEnvelopeId);
+		for (EnvelopeDocument document : contentDocuments) {
+			print("content document", document.getDocumentId() + " '" + document.getName() + "' pages="
+					+ (document.getPages() == null ? "?" : document.getPages().size()));
+		}
+		System.out.println();
+		verdict("the completed envelope has exactly one content document (all the amendment steps support)",
+				contentDocuments.size() == 1);
+		System.out.println("  More than one means each document needs its own composite template, which"
+				+ " these steps do not attempt.");
+	}
+
+	/**
+	 * Creates the amendment as a draft, through the production path: the completed envelope's signed document with
+	 * the strike role's fields struck through, placed into the template so that the added collaborator's tabs land
+	 * where the template puts them.
+	 */
+	@Test
+	public void stepAm1_createAmendment() {
+		String completedEnvelopeId = required("docusign.live.completedEnvelopeId");
+		System.out.println("strike-through of the " + strikeRole() + " fields:");
+		for (PdfStrikeThrough.Strike strike : client.planStrikeThrough(completedEnvelopeId, Set.of(strikeRole()))) {
+			TabPlacement tab = strike.placement();
+			PdfFieldLocator.Box box = strike.located().box();
+			System.out.printf("  %-7s tab page %d at %.1f,%.1f size %.1fx%.1f -> %-8s line at y=%.1f from x=%.1f to %.1f%n",
+					tab.kind(), tab.pageNumber(), tab.x(), tab.y(), tab.width(), tab.height(), strike.located().source(),
+					box.middle(), box.x(), box.x() + box.width());
+		}
+		System.out.println("  (TEXT and IMAGE were found on the document; ESTIMATE means nothing was, and the tab's own"
+				+ " or a nominal size is used)\n");
+
+		String addRole = property("docusign.live.addRole", "collaborator_2");
+		Map<RoleLabelKey, String> tabValues = new LinkedHashMap<>();
+		tabValues.put(new RoleLabelKey(addRole, addRole + "_name"), "Live Added Collaborator");
+		tabValues.put(new RoleLabelKey(addRole, addRole + "_user_name"), "liveadded");
+
+		// call under test
+		String amendmentId = client.createAmendment(completedEnvelopeId,
+				Map.of(addRole, new RecipientInfo(required("docusign.live.collaborator.email"), "Live Added Collaborator")),
+				tabValues, Set.of(strikeRole()), null);
+
+		putState("amendmentEnvelopeId", amendmentId);
+		print("amendment draft", amendmentId);
+		reportAmendment(amendmentId);
+	}
+
+	/**
+	 * The draft rendered, as a preview of the amendment is. Open it to see what an amendment carries across: the
+	 * original signatures and the strike-through. The added collaborator's own values only appear once they sign.
+	 */
+	@Test
+	public void stepAm2_renderAmendmentDraft() throws IOException {
+		Path out = write("docusign-live-test-amendment-draft.pdf",
+				envelopesApi.getDocument(state("amendmentEnvelopeId"), "combined"));
+		print("wrote", out.toAbsolutePath().toString());
+		System.out.println("Open it and check: the original signatures and values are present, and each of the "
+				+ strikeRole() + " fields has a line through it.");
+	}
+
+	@Test
+	public void stepAm3_sendAmendment() {
+		String amendmentId = state("amendmentEnvelopeId");
+
+		// call under test — removes every unbound role, the principal investigator and signing official included
+		client.sendAmendment(amendmentId);
+
+		Envelope sent = envelopesApi.getEnvelope(amendmentId);
+		printRecipients("after sending the amendment", sent);
+		System.out.println();
+		String addRole = property("docusign.live.addRole", "collaborator_2");
+		verdict("the amendment went out", "sent".equalsIgnoreCase(sent.getStatus()));
+		verdict("the added collaborator is its only signer", sent.getRecipients() != null
+				&& sent.getRecipients().getSigners() != null && sent.getRecipients().getSigners().size() == 1
+				&& addRole.equals(sent.getRecipients().getSigners().get(0).getRoleName()));
+		System.out.println("  Now sign as the collaborator, then run stepAm4.");
+	}
+
+	@Test
+	public void stepAm4_downloadCompletedAmendment() throws IOException {
+		String amendmentId = state("amendmentEnvelopeId");
+		String status = envelopesApi.getEnvelope(amendmentId).getStatus();
+		print("status", status);
+		verdict("the amendment completed once the added collaborator signed", "completed".equalsIgnoreCase(status));
+		Path out = write("docusign-live-test-amendment-completed.pdf",
+				envelopesApi.getDocument(amendmentId, "combined"));
+		print("wrote", out.toAbsolutePath().toString());
+		System.out.println("Open it and check that the strike-through survived into the signed document, alongside"
+				+ " both the original signatures and the added collaborator's, in a place of its own.");
+	}
+
+	/**
+	 * An amendment that only removes collaborators has nobody to sign it, so it is copied to the requester, which
+	 * DocuSign completes as soon as it is sent.
+	 */
+	@Test
+	public void stepAm5_carbonCopyOnlyAmendment() throws IOException {
+		// call under test
+		String amendmentId = client.createAmendment(required("docusign.live.completedEnvelopeId"), Map.of(), Map.of(),
+				Set.of(strikeRole()), new RecipientInfo(required("docusign.live.pi.email"), "Live Requester"));
+		print("carbon-copy-only amendment draft", amendmentId);
+		reportAmendment(amendmentId);
+
+		try {
+			// call under test
+			client.sendAmendment(amendmentId);
+		} catch (RuntimeException e) {
+			System.out.println("sending a carbon-copy-only envelope was REFUSED: " + e.getMessage());
+			return;
+		}
+
+		String status = envelopesApi.getEnvelope(amendmentId).getStatus();
+		print("status right after sending", status);
+		verdict("a carbon-copy-only envelope completes as soon as it is sent", "completed".equalsIgnoreCase(status));
+		Path out = write("docusign-live-test-amendment-cc-only.pdf", envelopesApi.getDocument(amendmentId, "combined"));
+		print("wrote", out.toAbsolutePath().toString());
+		System.out.println("Open it and check that the strike-through is on the completed document.");
+	}
+
+	private static String strikeRole() {
+		return property("docusign.live.strikeRole", "collaborator_1");
+	}
+
+	private void reportAmendment(String amendmentId) {
+		Envelope envelope = envelopesApi.getEnvelope(amendmentId);
+		printRecipients("of the amendment draft", envelope);
+		TemplateInformation templates = envelopesApi.listTemplates(amendmentId);
+		String applied = templates == null || templates.getTemplates() == null ? "<none>"
+				: String.join(",", templates.getTemplates().stream().map(TemplateSummary::getTemplateId).toList());
+		print("templates applied", applied);
+		System.out.println();
+		verdict("the amendment reports exactly one template, so a later correction could resolve it",
+				!applied.equals("<none>") && !applied.contains(","));
+	}
+
+	// The envelope's own documents, without the certificate of completion or any summary DocuSign adds.
+	private List<EnvelopeDocument> contentDocuments(String envelopeId) {
+		EnvelopesApi api = new EnvelopesApi(authenticatedApiClient());
+		try {
+			return api.listDocuments(config.getAccountId(), envelopeId).getEnvelopeDocuments().stream()
+					.filter(document -> "content".equalsIgnoreCase(document.getType()))
+					.toList();
+		} catch (ApiException e) {
+			throw new IllegalStateException("Failed to list the documents of " + envelopeId, e);
+		}
+	}
+
+	private static Path write(String fileName, byte[] content) throws IOException {
+		Path out = Paths.get("target", fileName);
+		Files.write(out, content);
+		return out;
 	}
 
 	@Test
@@ -705,6 +888,27 @@ public class DocuSignLiveTest {
 		}
 		Collections.sort(descriptions);
 		return String.join(" ", descriptions);
+	}
+
+	// Every tab, whatever its type, in the order the Tabs getters return them.
+	private static List<Object> allTabs(Tabs tabs) {
+		List<Object> all = new ArrayList<>();
+		if (tabs == null) {
+			return all;
+		}
+		for (Method method : Tabs.class.getMethods()) {
+			if (method.getParameterCount() != 0
+					|| !method.getName().startsWith("get")
+					|| !method.getName().endsWith("Tabs")
+					|| !List.class.isAssignableFrom(method.getReturnType())) {
+				continue;
+			}
+			List<?> tabsOfOneType = (List<?>) call(method, tabs);
+			if (tabsOfOneType != null) {
+				all.addAll(tabsOfOneType);
+			}
+		}
+		return all;
 	}
 
 	private static String tabValue(Tabs tabs, String tabLabel) {

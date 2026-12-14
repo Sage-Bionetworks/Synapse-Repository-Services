@@ -127,6 +127,7 @@ import org.sagebionetworks.repo.model.auth.AccessTokenRecordList;
 import org.sagebionetworks.repo.model.auth.AccessTokenResponse;
 import org.sagebionetworks.repo.model.auth.ChangePasswordInterface;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithCurrentPassword;
+import org.sagebionetworks.repo.model.auth.RedactProfileRequest;
 import org.sagebionetworks.repo.model.auth.JSONWebTokenHelper;
 import org.sagebionetworks.repo.model.auth.LoginResponse;
 import org.sagebionetworks.repo.model.auth.NewUser;
@@ -164,6 +165,8 @@ import org.sagebionetworks.repo.model.dataaccess.AccessRequirementStatus;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateSearchRequest;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateSearchResponse;
+import org.sagebionetworks.repo.model.dataaccess.schema.ListFormTemplateVersionsRequest;
+import org.sagebionetworks.repo.model.dataaccess.schema.ListFormTemplateVersionsResponse;
 import org.sagebionetworks.repo.model.dataaccess.AccessorGroupRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessorGroupResponse;
 import org.sagebionetworks.repo.model.dataaccess.AccessorGroupRevokeRequest;
@@ -173,6 +176,8 @@ import org.sagebionetworks.repo.model.dataaccess.Request;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
 import org.sagebionetworks.repo.model.dataaccess.ResearchProject;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPage;
+import org.sagebionetworks.repo.model.dataaccess.schema.PublicSubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionInfoPageRequest;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionOrder;
 import org.sagebionetworks.repo.model.dataaccess.SubmissionPage;
@@ -3872,6 +3877,12 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	}
 
 	@Override
+	public String getReadOnlyAccessToken(Long targetUserId) throws SynapseException {
+		ValidateArgument.required(targetUserId, "targetUserId");
+		return postJSONEntity(getAuthEndpoint(), "/user/" + targetUserId + "/readOnlyAccessToken", null, AccessTokenGenerationResponse.class).getToken();
+	}
+
+	@Override
 	public AccessControlList updateEvaluationAcl(AccessControlList acl)
 			throws SynapseException {
 		ValidateArgument.required(acl, "acl");
@@ -4630,6 +4641,11 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	@Override
 	public void changePassword(ChangePasswordInterface changePasswordRequest) throws SynapseException {
 		voidPost(getAuthEndpoint(), "/user/changePassword", changePasswordRequest, null);
+	}
+
+	@Override
+	public void redactOwnProfile(RedactProfileRequest request) throws SynapseException {
+		voidPost(getAuthEndpoint(), "/user/redactOwnProfile", request, null);
 	}
 
 	@Override
@@ -5793,6 +5809,15 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 		return postJSONEntity(getRepoEndpoint(), url, request, SubmissionInfoPage.class);
 		
 	}
+
+	@Override
+	public PublicSubmissionInfoPage listPublicSubmissionInfo(String requirementId, String nextPageToken) throws SynapseException {
+		ValidateArgument.required(requirementId, "requirementId");
+		PublicSubmissionInfoPageRequest request = new PublicSubmissionInfoPageRequest()
+				.setAccessRequirementId(requirementId).setNextPageToken(nextPageToken);
+		String url = ACCESS_REQUIREMENT + "/" + requirementId + "/publicSubmissionInfo";
+		return postJSONEntity(getRepoEndpoint(), url, request, PublicSubmissionInfoPage.class);
+	}
 	
 	@Override
 	public AccessRequirementStatus getAccessRequirementStatus(String requirementId) throws SynapseException {
@@ -6481,6 +6506,15 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	public FormTemplateSearchResponse searchFormTemplates(FormTemplateSearchRequest request) throws SynapseException {
 		ValidateArgument.required(request, "request");
 		return postJSONEntity(getRepoEndpoint(), FORM_TEMPLATE + "/search", request, FormTemplateSearchResponse.class);
+	}
+
+	@Override
+	public ListFormTemplateVersionsResponse listFormTemplateVersions(String templateId,
+			ListFormTemplateVersionsRequest request) throws SynapseException {
+		ValidateArgument.required(templateId, "templateId");
+		ValidateArgument.required(request, "request");
+		return postJSONEntity(getRepoEndpoint(), FORM_TEMPLATE + "/" + templateId + "/version/list", request,
+				ListFormTemplateVersionsResponse.class);
 	}
 
 	@Override

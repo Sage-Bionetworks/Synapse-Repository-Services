@@ -1318,11 +1318,6 @@ public class StackConfigurationImpl implements StackConfiguration {
 	}
 
 	@Override
-	public boolean useSSLConnectionForTablesDatabase() {
-		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.table.cluster.use.ssl"));
-	}
-
-	@Override
 	public String getOAuthAuthorizationEndpoint() {
 		return configuration.getProperty("org.sagebionetworks.oauth.authorization.endpoint");
 	}
@@ -1396,6 +1391,11 @@ public class StackConfigurationImpl implements StackConfiguration {
 	@Override
 	public String getCloudFrontDomainName() {
 		return configuration.getProperty("org.sagebionetworks.cloudfront.domainname");
+	}
+
+	@Override
+	public String getEmailImagesBaseUrl() {
+		return configuration.getProperty("org.sagebionetworks.email.images.base.url");
 	}
 
 	@Override

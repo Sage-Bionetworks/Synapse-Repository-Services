@@ -3,14 +3,18 @@ package org.sagebionetworks.repo.manager.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -39,6 +43,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.stream.Collectors;
@@ -62,11 +67,13 @@ import org.sagebionetworks.repo.manager.table.query.AggregateQidColumnResolver;
 import org.sagebionetworks.repo.manager.table.query.CountQuery;
 import org.sagebionetworks.repo.manager.table.query.FacetQueries;
 import org.sagebionetworks.repo.manager.table.query.MainQuery;
+import org.sagebionetworks.repo.manager.table.query.QidColumns;
 import org.sagebionetworks.repo.manager.table.query.QueryContext;
 import org.sagebionetworks.repo.manager.table.query.QueryExecutor;
 import org.sagebionetworks.repo.manager.table.query.QueryTranslations;
 import org.sagebionetworks.repo.manager.table.query.StreamingQueryExecutor;
 import org.sagebionetworks.repo.manager.table.query.SumFileSizesQuery;
+import org.sagebionetworks.repo.model.AggregateCountSuppressionStrategy;
 import org.sagebionetworks.repo.model.AggregateDataConfiguration;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.FacetPostProcessingAlgorithm;
@@ -83,6 +90,7 @@ import org.sagebionetworks.repo.model.dbo.file.download.v2.ActionsRequiredDao;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.EntityActionRequiredCallback;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.FilesBatchProvider;
 import org.sagebionetworks.repo.model.entity.IdAndVersion;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.BenefactorColumn;
 import org.sagebionetworks.repo.model.table.BooleanOperator;
 import org.sagebionetworks.repo.model.table.CohortDefinition;
@@ -132,6 +140,7 @@ import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.repo.web.RowSuppressionException;
 import org.sagebionetworks.table.cluster.CachedQueryRequest;
 import org.sagebionetworks.table.cluster.ConnectionFactory;
+import org.sagebionetworks.table.cluster.CountPostProcessing;
 import org.sagebionetworks.table.cluster.QueryTranslator;
 import org.sagebionetworks.table.cluster.ResolvedCohort;
 import org.sagebionetworks.table.cluster.SchemaProvider;
@@ -146,6 +155,7 @@ import org.sagebionetworks.table.cluster.description.ViewIndexDescription;
 import org.sagebionetworks.table.cluster.utils.TableModelUtils;
 import org.sagebionetworks.table.query.ParseException;
 import org.sagebionetworks.table.query.TableQueryParser;
+import org.sagebionetworks.table.query.model.QueryExpression;
 import org.sagebionetworks.table.query.model.QuerySpecification;
 import org.sagebionetworks.util.csv.CSVWriterStream;
 import org.sagebionetworks.util.progress.ProgressCallback;
@@ -160,7 +170,7 @@ import com.google.common.collect.Sets;
 
 @ExtendWith(MockitoExtension.class)
 public class TableQueryManagerImplTest {
-	
+
 	@Mock
 	private TableManagerSupport mockTableManagerSupport;
 	@Mock
@@ -469,17 +479,17 @@ public class TableQueryManagerImplTest {
 		query.setSql("select * from " + tableId);
 		manager.queryPreflight(user, query, Collections.emptyMap(), null, queryOptions, QueryMode.STANDARD);
 		QueryIndexDescription expected = snapshotDescription(idAndVersion, TableType.table);
-		verify(mockTableManagerSupport).validateTableReadAccess(user, expected);
-	}
+		verify(mockTableManagerSupport).validateTableReadAccess(user, expected);	}
 
 	@Test
 	public void testQueryPreflightWithAggregateAllowed() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		// row-level access is denied only because the source is bound to AGGREGATE_DATA
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L);
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L);
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
 
 		Query query = new Query();
@@ -499,8 +509,94 @@ public class TableQueryManagerImplTest {
 	}
 
 	@Test
+	public void testQueryPreflightWithAggregateAllowedAndMismatchedSourceTableId() throws Exception {
+		when(mockIndexAuthorizationSnapshotManager.getSnapshotIndexDescription(idAndVersion))
+				.thenReturn(snapshotDescription(idAndVersion, TableType.table));
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		// binding rejects a configuration naming another table, so this is stored data that is not trusted
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setSourceTableId("syn999");
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
+
+		Query query = new Query().setSql("select * from " + tableId);
+		QueryOptions options = new QueryOptions().withRunCount(true);
+
+		String message = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
+		}).getMessage();
+
+		assertEquals("The aggregate data configuration bound to syn123 names a different source table: syn999", message);	}
+
+	@Test
+	public void testQueryPreflightWithAggregateDataPreviewAndSourceNotInLineage() throws Exception {
+		when(mockIndexAuthorizationSnapshotManager.getSnapshotIndexDescription(idAndVersion))
+				.thenReturn(snapshotDescription(idAndVersion, TableType.table));
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		AggregateDataConfiguration preview = roundingAggregateConfig(500L).setSourceTableId("syn999");
+
+		Query query = new Query().setSql("select * from " + tableId);
+		QueryOptions options = new QueryOptions().withRunCount(true).withAggregateDataPreview(preview);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
+		}).getMessage();
+
+		assertEquals("aggregateDataConfiguration.sourceTableId must be the queried object or one of its dependencies: syn999",
+				message);
+		verify(mockAggregateDataConfigurationValidator).validate(preview);	}
+
+	@Test
+	public void testValidatePreviewSourceInLineageWithQueriedObject() {
+		QueryIndexDescription queried = Mockito.mock(QueryIndexDescription.class);
+		when(queried.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn1"));
+
+		// call under test
+		TableQueryManagerImpl.validatePreviewSourceInLineage(queried, "syn1");
+	}
+
+	@Test
+	public void testValidatePreviewSourceInLineageWithTransitiveVersionedDependency() {
+		// A VirtualTable over a MaterializedView over a pinned version of the source table.
+		QueryIndexDescription source = Mockito.mock(QueryIndexDescription.class);
+		when(source.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn1.4"));
+		QueryIndexDescription unrelated = Mockito.mock(QueryIndexDescription.class);
+		when(unrelated.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn5"));
+		doReturn(Collections.emptyList()).when(unrelated).getDependencies();
+		QueryIndexDescription view = Mockito.mock(QueryIndexDescription.class);
+		when(view.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn2"));
+		doReturn(List.of(unrelated, source)).when(view).getDependencies();
+		QueryIndexDescription queried = Mockito.mock(QueryIndexDescription.class);
+		when(queried.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn3"));
+		doReturn(List.of(view)).when(queried).getDependencies();
+
+		// call under test
+		TableQueryManagerImpl.validatePreviewSourceInLineage(queried, "1");
+	}
+
+	@Test
+	public void testValidatePreviewSourceInLineageWithUnrelatedTable() {
+		QueryIndexDescription dependency = Mockito.mock(QueryIndexDescription.class);
+		when(dependency.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn2"));
+		doReturn(Collections.emptyList()).when(dependency).getDependencies();
+		QueryIndexDescription queried = Mockito.mock(QueryIndexDescription.class);
+		when(queried.getIdAndVersion()).thenReturn(IdAndVersion.parse("syn3"));
+		doReturn(List.of(dependency)).when(queried).getDependencies();
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validatePreviewSourceInLineage(queried, "syn1");
+		}).getMessage();
+
+		assertEquals("aggregateDataConfiguration.sourceTableId must be the queried object or one of its dependencies: syn1",
+				message);
+	}
+
+	@Test
 	public void testQueryPreflightWithAggregateDataPreview() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
 		AggregateDataConfiguration preview = roundingAggregateConfig(500L);
@@ -524,7 +620,7 @@ public class TableQueryManagerImplTest {
 				.thenReturn(snapshotDescription(idAndVersion, TableType.table));
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
 		// the preview has no facet post-processing configuration
-		AggregateDataConfiguration preview = new AggregateDataConfiguration().setSuppressionThreshold(500L);
+		AggregateDataConfiguration preview = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L);
 		doThrow(new IllegalArgumentException("aggregateDataConfiguration.facetPostProcessingConfig is required."))
 				.when(mockAggregateDataConfigurationValidator).validate(preview);
 
@@ -544,7 +640,7 @@ public class TableQueryManagerImplTest {
 				.thenReturn(snapshotDescription(idAndVersion, TableType.table));
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDenied("no read"));
-		AggregateDataConfiguration preview = new AggregateDataConfiguration().setSuppressionThreshold(500L);
+		AggregateDataConfiguration preview = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L);
 
 		Query query = new Query().setSql("select * from " + tableId);
 		QueryOptions options = new QueryOptions().withRunCount(true).withAggregateDataPreview(preview);
@@ -560,11 +656,12 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithAggregateNoQuasiIdentifiersAndRunQuery() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
 		// the bound configuration defines no quasi-identifier columns
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L);
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L);
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
 
 		Query query = new Query();
@@ -579,17 +676,62 @@ public class TableQueryManagerImplTest {
 	}
 
 	@Test
-	public void testQueryPreflightWithRowReturningAggregate() throws Exception {
+	public void testQueryPreflightWithAggregateOnlyAndReturnFacets() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L)
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L);
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
+		setupCountPostProcessing();
+
+		Query query = new Query().setSql("select * from " + tableId);
+		QueryOptions options = new QueryOptions().withReturnFacets(true);
+
+		// call under test
+		QueryTranslations result = manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
+		assertTrue(result.getFacetQueries().isPresent());
+		// A defining-SQL count a facet reads as its values is obscured as the rows obscure it.
+		verify(manager).getCountPostProcessing(configuration);
+		verifyNoInteractions(mockAggregateQidColumnResolver);
+	}
+
+	@Test
+	public void testQueryPreflightWithAggregateOnlyAndCountOnly() throws Exception {
+		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
+		setupColumnModelAnswer(models);
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L);
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
+
+		Query query = new Query().setSql("select * from " + tableId);
+		QueryOptions options = new QueryOptions().withRunCount(true);
+
+		// call under test
+		QueryTranslations result = manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
+		assertTrue(result.isAggregateOnly());
+		// No SQL releases a protected count, so no post-processing is resolved; the total count is obscured in Java.
+		verify(manager, never()).getCountPostProcessing(any());
+		verifyNoInteractions(mockFacetPostProcessorProvider);
+	}
+
+	@Test
+	public void testQueryPreflightWithRowReturningAggregate() throws Exception {
+		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
+		setupColumnModelAnswer(models);
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
 				.setQuasiIdentifierColumnNames(List.of("i1"));
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
 		// the restriction applies to the queried object's own column that the as-built lineage
 		// derives from a quasi-identifier, identified by its ColumnModel id
-		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(Set.of("1"));
+		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(new QidColumns(Set.of("1"), Set.of()));
+		setupCountPostProcessing();
 
 		Query query = new Query();
 		query.setSql("select i0, count(i1) from " + tableId + " group by i0");
@@ -598,17 +740,23 @@ public class TableQueryManagerImplTest {
 		// call under test
 		QueryTranslations result = manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
 		assertTrue(result.isRowReturningAggregate());
-		assertEquals(List.of(1), result.getProtectedCountColumnIndexes());
+		// With no strategy set, rows whose count is below the threshold are excluded. A count that survives is
+		// rounded the way the facets and the total count are.
+		assertEquals("SELECT _C0_, aggregateCountRound(COUNT(_C1_), 5) FROM T123 GROUP BY _C0_"
+				+ " HAVING (COUNT(_C1_) = 0 OR COUNT(_C1_) >= 500)",
+				result.getMainQuery().getTranslator().getOutputSQL());
 	}
 
 	@Test
 	public void testQueryPreflightWithAggregateDataPreviewAndRunQuery() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
 		AggregateDataConfiguration preview = roundingAggregateConfig(500L).setQuasiIdentifierColumnNames(List.of("i1"));
 		// PLFM-10108: the preview's own quasi-identifiers decide which columns are restricted
-		when(mockAggregateQidColumnResolver.resolveWithPreview(any(), any())).thenReturn(Set.of("1"));
+		when(mockAggregateQidColumnResolver.resolveWithPreview(any(), any())).thenReturn(new QidColumns(Set.of("1"), Set.of()));
+		setupCountPostProcessing();
 
 		Query query = new Query().setSql("select i0, i1 from " + tableId);
 		QueryOptions options = new QueryOptions().withRunQuery(true).withAggregateDataPreview(preview);
@@ -619,6 +767,84 @@ public class TableQueryManagerImplTest {
 		});
 		assertEquals(RowSuppressionReasonCode.QID_PROJECTED, thrown.getReasonCode());
 		verify(mockAggregateQidColumnResolver).resolveWithPreview(any(), eq(preview));
+	}
+
+	@Test
+	public void testResolveQidColumnsWithBoundConfiguration() {
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setQuasiIdentifierColumnNames(List.of("i1"));
+		QidColumns expected = new QidColumns(Set.of("1", "2"), Set.of("2"));
+		IndexDescription description = new TableIndexDescription(idAndVersion);
+		when(mockAggregateQidColumnResolver.resolve(description)).thenReturn(expected);
+
+		// call under test
+		QidColumns result = manager.resolveQidColumns(description, true, configuration);
+
+		assertEquals(expected, result);
+		// a bound configuration is read from each source, not from the request
+		verify(mockAggregateQidColumnResolver, never()).resolveWithPreview(any(), any());
+	}
+
+	@Test
+	public void testResolveInlinedSourceQidColumnsWithVirtualTable() throws Exception {
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setQuasiIdentifierColumnNames(List.of("i1"));
+		IndexDescription sourceDescription = Mockito.mock(IndexDescription.class);
+		doReturn(sourceDescription).when(manager).getQueryIndexDescription(IdAndVersion.parse("syn1"));
+		QidColumns expected = new QidColumns(Set.of("1", "2"), Set.of("2"));
+		when(mockAggregateQidColumnResolver.resolve(sourceDescription)).thenReturn(expected);
+		QueryExpression model = new TableQueryParser(
+				"with syn2 as (select i0, count(i1) as n from syn1 group by i0) select i0 from syn2").queryExpression();
+
+		// call under test
+		QidColumns result = manager.resolveInlinedSourceQidColumns(model, true, configuration);
+
+		assertEquals(expected, result);
+	}
+
+	@Test
+	public void testResolveInlinedSourceQidColumnsWithPreview() throws Exception {
+		AggregateDataConfiguration preview = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setQuasiIdentifierColumnNames(List.of("i1"));
+		IndexDescription sourceDescription = Mockito.mock(IndexDescription.class);
+		doReturn(sourceDescription).when(manager).getQueryIndexDescription(IdAndVersion.parse("syn1"));
+		QidColumns expected = new QidColumns(Set.of("1"), Set.of());
+		when(mockAggregateQidColumnResolver.resolveWithPreview(sourceDescription, preview)).thenReturn(expected);
+		QueryExpression model = new TableQueryParser(
+				"with syn2 as (select i0, i1 from syn1) select i0 from syn2").queryExpression();
+
+		// call under test
+		QidColumns result = manager.resolveInlinedSourceQidColumns(model, false, preview);
+
+		assertEquals(expected, result);
+		verify(mockAggregateQidColumnResolver, never()).resolve(any());
+	}
+
+	@Test
+	public void testResolveInlinedSourceQidColumnsWithNothingInlined() throws Exception {
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setQuasiIdentifierColumnNames(List.of("i1"));
+		QueryExpression model = new TableQueryParser("select i0 from syn1").queryExpression();
+
+		// call under test
+		QidColumns result = manager.resolveInlinedSourceQidColumns(model, true, configuration);
+
+		assertEquals(QidColumns.NONE, result);
+		verifyNoInteractions(mockAggregateQidColumnResolver);
+	}
+
+	@Test
+	public void testResolveQidColumnsWithPreview() {
+		AggregateDataConfiguration preview = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setQuasiIdentifierColumnNames(List.of("i1"));
+		QidColumns expected = new QidColumns(Set.of("1"), Set.of());
+		IndexDescription description = new TableIndexDescription(idAndVersion);
+		when(mockAggregateQidColumnResolver.resolveWithPreview(description, preview)).thenReturn(expected);
+
+		// call under test
+		QidColumns result = manager.resolveQidColumns(description, false, preview);
+
+		assertEquals(expected, result);
 		// the preview replaces any configuration bound to a source
 		verify(mockAggregateQidColumnResolver, never()).resolve(any());
 	}
@@ -626,15 +852,16 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithFilterOnAggregateQid() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L)
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
 				.setQuasiIdentifierColumnNames(List.of("i1"));
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
-		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(Set.of("1"));
 		// i1 is a count of a quasi-identifier computed when the object was built
-		when(mockAggregateQidColumnResolver.resolveAggregates(any(), eq(Set.of("1")))).thenReturn(Set.of("1"));
+		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(new QidColumns(Set.of("1"), Set.of("1")));
+		setupCountPostProcessing();
 
 		Query query = new Query().setSql("select i0, count(*) from " + tableId + " where i1 = 1 group by i0");
 		QueryOptions options = new QueryOptions().withRunQuery(true);
@@ -649,9 +876,11 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithRowReturningAggregateAndNoQidColumns() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		// the queried object projects no column derived from a quasi-identifier
 		setupAggregateOnly(Collections.emptySet());
+		setupCountPostProcessing();
 
 		Query query = new Query();
 		query.setSql("select i0, count(*) from " + tableId + " group by i0");
@@ -661,19 +890,23 @@ public class TableQueryManagerImplTest {
 		QueryTranslations result = manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
 		assertTrue(result.isRowReturningAggregate());
 		// a count over an aggregate-only source is protected whether or not it counts a quasi-identifier
-		assertEquals(List.of(1), result.getProtectedCountColumnIndexes());
+		assertEquals("SELECT _C0_, aggregateCountRound(COUNT(*), 5) FROM T123 GROUP BY _C0_"
+				+ " HAVING (COUNT(*) = 0 OR COUNT(*) >= 500)",
+				result.getMainQuery().getTranslator().getOutputSQL());
 	}
 
 	@Test
 	public void testQueryPreflightWithQidProjectedByRowReturningAggregate() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L)
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
 				.setQuasiIdentifierColumnNames(List.of("i1"));
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
-		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(Set.of("1"));
+		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(new QidColumns(Set.of("1"), Set.of()));
+		setupCountPostProcessing();
 
 		Query query = new Query();
 		query.setSql("select i0, i1 from " + tableId);
@@ -689,8 +922,10 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithSortItemNamingQidByRowReturningAggregate() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		setupAggregateOnly(Set.of("1"));
+		setupCountPostProcessing();
 
 		// the user's SQL is permitted; only the request-supplied sort orders the rows by the QID
 		Query query = new Query().setSql("select i0, count(i1) from " + tableId + " group by i0")
@@ -705,16 +940,23 @@ public class TableQueryManagerImplTest {
 	}
 
 	/**
+	 * Let an aggregate-only read of the plain test table reach the rules behind the approved-VirtualTable and
+	 * caller-aggregation gates, which stay in place as a backstop. The gates have their own tests.
+	 */
+	void bypassAggregateOnlyReadGates() {
+		doNothing().when(manager).validateAggregateOnlyRead(any(), any(), any(), any());	}
+
+	/**
 	 * Stub the caller as aggregate-only on the queried table, whose bound configuration defines the given
 	 * quasi-identifier column ids.
 	 */
 	void setupAggregateOnly(Set<String> qidColumnIds) {
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L)
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
 				.setQuasiIdentifierColumnNames(List.of("i1"));
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
-		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(qidColumnIds);
+		when(mockAggregateQidColumnResolver.resolve(any())).thenReturn(new QidColumns(qidColumnIds, Set.of()));
 	}
 
 	ResolvedCohort cohortOn(String name, int columnIndex, boolean aggregateOnly, String... values) {
@@ -724,10 +966,11 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithQidProjectedAndCohortCapture() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L)
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L)
 				.setQuasiIdentifierColumnNames(List.of("i1"));
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
 
@@ -738,17 +981,17 @@ public class TableQueryManagerImplTest {
 		QueryTranslations result = manager.queryPreflight(user, query, Collections.emptyMap(), null, options,
 				QueryMode.COHORT_CAPTURE);
 		assertTrue(result.isAggregateOnly());
-		assertEquals(Collections.emptyList(), result.getProtectedCountColumnIndexes());
 		verifyNoInteractions(mockAggregateQidColumnResolver);
 	}
 
 	@Test
 	public void testQueryPreflightWithAggregateNoQuasiIdentifiersAndCohortCapture() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
-		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSuppressionThreshold(500L);
+		AggregateDataConfiguration configuration = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L);
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
 
 		Query query = new Query().setSql("select distinct i1 from " + tableId);
@@ -785,6 +1028,7 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithAggregateOnlyCohortOnQuasiIdentifier() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		setupAggregateOnly(Set.of("1"));
 
@@ -801,6 +1045,7 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithAggregateOnlyCohortOnNonQuasiIdentifier() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		setupAggregateOnly(Set.of("1"));
 
@@ -818,6 +1063,7 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithAggregateOnlyCohortFilterOnNonQuasiIdentifier() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		setupAggregateOnly(Set.of("1"));
 
@@ -852,6 +1098,7 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithAggregateOnlyCohortAndPreviewMain() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
 
@@ -859,7 +1106,7 @@ public class TableQueryManagerImplTest {
 		Map<String, ResolvedCohort> cohorts = Map.of("c1", cohortOn("c1", 1, true, "1"));
 		// A preview applies the aggregate rules, but the caller keeps full access to the main table.
 		QueryOptions options = new QueryOptions().withRunCount(true).withAggregateDataPreview(
-				new AggregateDataConfiguration().setSuppressionThreshold(5L).setQuasiIdentifierColumnNames(List.of("i1")));
+				new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L).setQuasiIdentifierColumnNames(List.of("i1")));
 
 		assertThrows(UnauthorizedException.class, () -> {
 			// call under test
@@ -870,11 +1117,12 @@ public class TableQueryManagerImplTest {
 	@Test
 	public void testQueryPreflightWithFullAccessCohortAndAggregateMain() throws Exception {
 		setupSnapshot(idAndVersion, TableType.table, models);
+		bypassAggregateOnlyReadGates();
 		setupColumnModelAnswer(models);
 		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
 				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
 		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId))
-				.thenReturn(Optional.of(new AggregateDataConfiguration().setSuppressionThreshold(500L)));
+				.thenReturn(Optional.of(new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(500L)));
 
 		Query query = new Query().setSql("select count(*) from " + tableId + " where i0 in cohort(c1)");
 		Map<String, ResolvedCohort> cohorts = Map.of("c1", cohortOn("c1", 0, false, "a"));
@@ -884,6 +1132,331 @@ public class TableQueryManagerImplTest {
 				new QueryOptions().withRunCount(true), QueryMode.STANDARD);
 		assertTrue(result.isAggregateOnly());
 		verifyNoInteractions(mockAggregateQidColumnResolver);
+	}
+
+	/**
+	 * A refused aggregate-only read is rejected before the schema snapshot is read, so only the plain test
+	 * table's description is needed.
+	 */
+	void setupDescriptionOnly() {
+		when(mockIndexAuthorizationSnapshotManager.getSnapshotIndexDescription(idAndVersion))
+				.thenReturn(snapshotDescription(idAndVersion, TableType.table));
+	}
+
+	@Test
+	public void testQueryPreflightWithAggregateOnlyAndCountOnlyAndUnapprovedTable() throws Exception {
+		setupDescriptionOnly();
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId))
+				.thenReturn(Optional.of(roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"))));
+
+		Query query = new Query().setSql("select * from " + tableId);
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.queryPreflight(user, query, Collections.emptyMap(), null, new QueryOptions().withRunCount(true),
+					QueryMode.STANDARD);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED, message);
+		verifyNoInteractions(mockAggregateQidColumnResolver, mockFacetPostProcessorProvider);
+	}
+
+	@Test
+	public void testQueryPreflightWithAggregateOnlyAndReturnFacetsAndUnapprovedTable() throws Exception {
+		setupDescriptionOnly();
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId))
+				.thenReturn(Optional.of(roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"))));
+
+		Query query = new Query().setSql("select * from " + tableId);
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.queryPreflight(user, query, Collections.emptyMap(), null, new QueryOptions().withReturnFacets(true),
+					QueryMode.STANDARD);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED, message);
+		verify(manager, never()).getCountPostProcessing(any());
+		verifyNoInteractions(mockAggregateQidColumnResolver, mockFacetPostProcessorProvider);
+	}
+
+	@Test
+	public void testQueryPreflightWithAggregateOnlyAndCohortCaptureAndUnapprovedTable() throws Exception {
+		setupDescriptionOnly();
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(
+				roundingAggregateConfig(500L).setQuasiIdentifierColumnNames(List.of("i1")).setApprovedVirtualTableIds(List.of("syn2"))));
+
+		Query query = new Query().setSql("select distinct i1 from " + tableId);
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.queryPreflight(user, query, Collections.emptyMap(), null, new QueryOptions().withRunQuery(true),
+					QueryMode.COHORT_CAPTURE);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED, message);
+		verifyNoInteractions(mockAggregateQidColumnResolver);
+	}
+
+	@Test
+	public void testQueryPreflightWithAggregateDataPreviewAndUnapprovedTable() throws Exception {
+		setupDescriptionOnly();
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		AggregateDataConfiguration preview = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		Query query = new Query().setSql("select * from " + tableId);
+		QueryOptions options = new QueryOptions().withRunCount(true).withAggregateDataPreview(preview);
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.queryPreflight(user, query, Collections.emptyMap(), null, options, QueryMode.STANDARD);
+		}).getMessage();
+		// a preview is held to the same gates as a real aggregate-only read
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED, message);
+		verify(mockAggregateDataConfigurationValidator).validate(preview);
+		verifyNoInteractions(mockAggregateQidColumnResolver);
+	}
+
+	@Test
+	public void testQueryPreflightWithAggregateOnlyCallsGates() throws Exception {
+		setupSnapshot(idAndVersion, TableType.table, models);
+		setupColumnModelAnswer(models);
+		bypassAggregateOnlyReadGates();
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any()))
+				.thenReturn(AuthorizationStatus.accessDeniedButAggregateAllowed("unmet access requirements", tableId));
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L);
+		when(mockTableManagerSupport.getAggregateDataConfiguration(tableId)).thenReturn(Optional.of(configuration));
+
+		Query query = new Query().setSql("select i0 from " + tableId);
+
+		// call under test
+		manager.queryPreflight(user, query, Collections.emptyMap(), null, new QueryOptions().withRunCount(true),
+				QueryMode.STANDARD);
+
+		// the gates see the caller's own SQL, before any rewriting
+		verify(manager).validateAggregateOnlyRead(new TableQueryParser("select i0 from " + tableId).querySpecification(),
+				QueryMode.STANDARD, snapshotDescription(idAndVersion, TableType.table), configuration);
+	}
+
+	@Test
+	public void testQueryPreflightWithFullAccessSkipsGates() throws Exception {
+		setupSnapshot(idAndVersion, TableType.table, models);
+		setupColumnModelAnswer(models);
+		when(mockTableManagerSupport.validateTableReadAccess(any(), any())).thenReturn(AuthorizationStatus.authorized());
+
+		Query query = new Query().setSql("select i0, count(*) from " + tableId + " group by i0");
+
+		// call under test
+		manager.queryPreflight(user, query, Collections.emptyMap(), null, queryOptions, QueryMode.STANDARD);
+
+		verify(manager, never()).validateAggregateOnlyRead(any(), any(), any(), any());
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithApprovedVirtualTable() {
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
+				.setApprovedVirtualTableIds(List.of("syn1", "syn2"));
+
+		// call under test
+		TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn2"), TableType.virtualtable, configuration);
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithUnapprovedVirtualTable() {
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
+				.setApprovedVirtualTableIds(List.of("syn1", "syn2"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn3"), TableType.virtualtable,
+					configuration);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED, message);
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithVersionedReference() {
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn2.3"), TableType.virtualtable,
+					configuration);
+		});
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithApprovedIdOfMaterializedView() {
+		// a bound list is validated to hold only VirtualTables, but the queried type is checked regardless
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn2"), TableType.materializedview,
+					configuration);
+		});
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithSourceTable() {
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn1"), TableType.table, configuration);
+		});
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithNullApprovedIds() {
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(null);
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn2"), TableType.virtualtable,
+					configuration);
+		});
+	}
+
+	@Test
+	public void testValidateAggregateOnlyTargetWithEmptyApprovedIds() {
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L)
+				.setApprovedVirtualTableIds(Collections.emptyList());
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateAggregateOnlyTarget(IdAndVersion.parse("syn2"), TableType.virtualtable,
+					configuration);
+		});
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithPlainSelect() throws Exception {
+		QuerySpecification callersQuery = new TableQueryParser(
+				"select fileId, participantCount from syn2 where fileFormat = 'bam' order by participantCount desc")
+				.querySpecification();
+
+		// call under test
+		TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.STANDARD);
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithCohortCaptureDistinct() throws Exception {
+		// the server adds DISTINCT to a cohort definition's single selected column
+		QuerySpecification callersQuery = new TableQueryParser("select distinct individualId from syn2 where age > 50")
+				.querySpecification();
+
+		// call under test
+		TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.COHORT_CAPTURE);
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithDistinct() throws Exception {
+		QuerySpecification callersQuery = new TableQueryParser("select distinct fileFormat from syn2").querySpecification();
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.STANDARD);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_CALLER_AGGREGATION, message);
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithCountStar() throws Exception {
+		QuerySpecification callersQuery = new TableQueryParser("select count(*) from syn2").querySpecification();
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.STANDARD);
+		});
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithCohortCaptureAndCount() throws Exception {
+		// only the top-level DISTINCT of a cohort definition is exempt
+		QuerySpecification callersQuery = new TableQueryParser("select distinct count(individualId) from syn2")
+				.querySpecification();
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.COHORT_CAPTURE);
+		});
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithGroupBy() throws Exception {
+		QuerySpecification callersQuery = new TableQueryParser("select fileFormat from syn2 group by fileFormat")
+				.querySpecification();
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.STANDARD);
+		});
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithAggregateInExpression() throws Exception {
+		QuerySpecification callersQuery = new TableQueryParser(
+				"select fileId, participantCount * avg(case when age > 50 then 1 else 0 end) from syn2").querySpecification();
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.STANDARD);
+		});
+	}
+
+	@Test
+	public void testValidateNoCallerAggregationWithAggregateInOrderBy() throws Exception {
+		QuerySpecification callersQuery = new TableQueryParser("select fileId from syn2 order by max(participantCount)")
+				.querySpecification();
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			TableQueryManagerImpl.validateNoCallerAggregation(callersQuery, QueryMode.STANDARD);
+		});
+	}
+
+	@Test
+	public void testValidateAggregateOnlyReadWithApprovedVirtualTableAndPlainSelect() throws Exception {
+		QueryIndexDescription description = Mockito.mock(QueryIndexDescription.class);
+		when(description.getTableType()).thenReturn(TableType.virtualtable);
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		// call under test
+		manager.validateAggregateOnlyRead(new TableQueryParser("select fileId from syn2").querySpecification(),
+				QueryMode.STANDARD, description, configuration);
+	}
+
+	@Test
+	public void testValidateAggregateOnlyReadWithApprovedVirtualTableAndCallerAggregation() throws Exception {
+		QueryIndexDescription description = Mockito.mock(QueryIndexDescription.class);
+		when(description.getTableType()).thenReturn(TableType.virtualtable);
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.validateAggregateOnlyRead(
+					new TableQueryParser("select fileFormat, count(*) from syn2 group by fileFormat").querySpecification(),
+					QueryMode.STANDARD, description, configuration);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_CALLER_AGGREGATION, message);
+	}
+
+	@Test
+	public void testValidateAggregateOnlyReadWithVersionedReference() throws Exception {
+		QueryIndexDescription description = Mockito.mock(QueryIndexDescription.class);
+		when(description.getTableType()).thenReturn(TableType.virtualtable);
+		AggregateDataConfiguration configuration = roundingAggregateConfig(500L).setApprovedVirtualTableIds(List.of("syn2"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.validateAggregateOnlyRead(new TableQueryParser("select fileId from syn2.3").querySpecification(),
+					QueryMode.STANDARD, description, configuration);
+		}).getMessage();
+		assertEquals(TableQueryManagerImpl.ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED, message);
 	}
 
 	/**
@@ -916,7 +1489,7 @@ public class TableQueryManagerImplTest {
 		when(vtDescription.getIdAndVersion()).thenReturn(VT_ID);
 		doReturn(sourceDescription).when(manager).getQueryIndexDescription(VT_SOURCE_ID);
 		// individualId is a quasi-identifier of the source, not of the VirtualTable.
-		when(mockAggregateQidColumnResolver.resolve(sourceDescription)).thenReturn(Set.of("111"));
+		when(mockAggregateQidColumnResolver.resolve(sourceDescription)).thenReturn(new QidColumns(Set.of("111"), Set.of()));
 		Map<String, ResolvedCohort> cohorts = Map.of("c1",
 				new ResolvedCohort("c1", ColumnType.INTEGER, List.of("1"), true));
 
@@ -935,7 +1508,7 @@ public class TableQueryManagerImplTest {
 		IndexDescription sourceDescription = Mockito.mock(IndexDescription.class);
 		when(vtDescription.getIdAndVersion()).thenReturn(VT_ID);
 		doReturn(sourceDescription).when(manager).getQueryIndexDescription(VT_SOURCE_ID);
-		when(mockAggregateQidColumnResolver.resolve(sourceDescription)).thenReturn(Set.of("222"));
+		when(mockAggregateQidColumnResolver.resolve(sourceDescription)).thenReturn(new QidColumns(Set.of("222"), Set.of()));
 		Map<String, ResolvedCohort> cohorts = Map.of("c1",
 				new ResolvedCohort("c1", ColumnType.INTEGER, List.of("1"), true));
 
@@ -1443,8 +2016,10 @@ public class TableQueryManagerImplTest {
 		assertEquals(null, results.getSelectColumns());
 		assertEquals(count, results.getQueryCount());
 		assertNull(results.getQueryResult());
+		// a full-access read is not aggregate-only
+		assertNull(results.getAggregateResultSummary());
 	}
-	
+
 	@Test
 	public void testExecuteQueryColumnsOnly() throws Exception {
 		when(mockSchemaProvider.getTableSchema(any())).thenReturn(models);
@@ -1534,22 +2109,80 @@ public class TableQueryManagerImplTest {
 		assertEquals(count, results.getQueryCount());
 		assertNotNull(results.getQueryResult());
 		assertNotNull(results.getQueryResult().getQueryResults());
+		// a full-access read returns its counts exact
+		assertNull(results.getAggregateResultSummary());
 	}
-	
+
 	private final FacetRoundingParameters roundToFive = new FacetRoundingParameters().setRoundTo(5L);
 
 	/**
 	 * An aggregate-only configuration that obscures its counts with ROUNDING to the nearest five.
 	 */
 	private AggregateDataConfiguration roundingAggregateConfig(Long suppressionThreshold) {
-		return new AggregateDataConfiguration().setSuppressionThreshold(suppressionThreshold)
+		return new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(suppressionThreshold)
 				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
 						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING).setParameters(roundToFive));
 	}
 
+	/**
+	 * @return the summary of an aggregate-only read held to the given configuration.
+	 */
+	private static AggregateResultSummary postProcessedSummary(AggregateDataConfiguration config) {
+		return new AggregateResultSummary().setAggregateDataConfiguration(config).setPostProcessingApplied(true);
+	}
+
+	/**
+	 * Stub the ROUNDING processor of {@link #roundingAggregateConfig(Long)} to round each count a row-returning
+	 * aggregate releases to a multiple of five.
+	 */
+	private void setupCountPostProcessing() {
+		when(mockFacetPostProcessorProvider.getProcessor(FacetPostProcessingAlgorithm.ROUNDING)).thenReturn(mockFacetPostProcessor);
+		when(mockFacetPostProcessor.getCountPostProcessing(roundToFiveContext())).thenReturn(new CountPostProcessing.Rounding(5L));
+	}
+
+	/**
+	 * @return matches the context of {@link #roundingAggregateConfig(Long)}, whatever its threshold.
+	 */
+	private FacetPostProcessingContext roundToFiveContext() {
+		return argThat(context -> roundToFive.equals(context.parameters()));
+	}
+
+	@Test
+	public void testGetCountPostProcessing() {
+		when(mockFacetPostProcessorProvider.getProcessor(FacetPostProcessingAlgorithm.ROUNDING)).thenReturn(mockFacetPostProcessor);
+		when(mockFacetPostProcessor.getCountPostProcessing(new FacetPostProcessingContext(roundToFive, 7L)))
+				.thenReturn(new CountPostProcessing.Rounding(5L));
+
+		// call under test
+		CountPostProcessing result = manager.getCountPostProcessing(roundingAggregateConfig(7L));
+		assertEquals(new CountPostProcessing.Rounding(5L), result);
+	}
+
+	@Test
+	public void testGetCountPostProcessingWithNoFacetPostProcessingConfig() {
+		AggregateDataConfiguration config = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L);
+
+		String message = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.getCountPostProcessing(config);
+		}).getMessage();
+		assertEquals("An aggregate-only query requires a facet post-processing configuration", message);
+		verifyNoInteractions(mockFacetPostProcessorProvider);
+	}
+
+	@Test
+	public void testGetCountPostProcessingWithNoConfig() {
+		String message = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.getCountPostProcessing(null);
+		}).getMessage();
+		assertEquals("An aggregate-only query requires a facet post-processing configuration", message);
+		verifyNoInteractions(mockFacetPostProcessorProvider);
+	}
+
 	private void setupProcessCount(long exactCount, long obscuredCount) {
 		when(mockFacetPostProcessorProvider.getProcessor(FacetPostProcessingAlgorithm.ROUNDING)).thenReturn(mockFacetPostProcessor);
-		when(mockFacetPostProcessor.processCount(exactCount, roundToFive)).thenReturn(obscuredCount);
+		when(mockFacetPostProcessor.processCount(eq(exactCount), roundToFiveContext())).thenReturn(obscuredCount);
 	}
 
 	@Test
@@ -1566,7 +2199,7 @@ public class TableQueryManagerImplTest {
 		QueryResultBundle results = manager.executeQuery(user, query, queryOptions, mockQueryExecutor);
 		// a full-access count is exact
 		assertEquals(count, results.getQueryCount());
-		assertFalse(results.getQueryCountPostProcessingApplied());
+		assertNull(results.getAggregateResultSummary());
 		verifyNoInteractions(mockFacetPostProcessorProvider);
 	}
 
@@ -1580,7 +2213,7 @@ public class TableQueryManagerImplTest {
 		// aggregate-only, but the bound configuration carries no facet post-processing config
 		queryOptions = new QueryOptions().withRunCount(true);
 		QueryTranslations query = new QueryTranslations(queriesBuilder.setStartingSql("select * from " + tableId)
-				.setAggregateDataConfiguration(new AggregateDataConfiguration().setSuppressionThreshold(100L)).build(), queryOptions);
+				.setAggregateDataConfiguration(new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(100L)).build(), queryOptions);
 
 		// call under test
 		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
@@ -1626,16 +2259,21 @@ public class TableQueryManagerImplTest {
 		setupProcessCount(count, 200L);
 
 		queryOptions = new QueryOptions().withRunCount(true);
+		AggregateDataConfiguration config = roundingAggregateConfig(count).setQuasiIdentifierColumnNames(List.of("i1"))
+				.setApprovedVirtualTableIds(List.of("syn456")).setCountSuppressionStrategy(AggregateCountSuppressionStrategy.EXCLUDE_ROW);
 		QueryTranslations query = new QueryTranslations(queriesBuilder.setStartingSql("select * from " + tableId)
-				.setAggregateDataConfiguration(roundingAggregateConfig(count)).build(), queryOptions);
+				.setAggregateDataConfiguration(config).build(), queryOptions);
 
 		// call under test
 		QueryResultBundle results = manager.executeQuery(user, query, queryOptions, mockQueryExecutor);
 		assertNotNull(results);
 		// a count at the threshold is allowed; rows are suppressed but the obscured count is returned
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
 		assertNull(results.getQueryResult());
+		// the caller is told the whole configuration, including the threshold so it can show a masked count as below it
+		assertEquals(postProcessedSummary(config), results.getAggregateResultSummary());
+		// the bundle holds a copy, so the query's configuration cannot be changed through the response
+		assertNotSame(config, results.getAggregateResultSummary().getAggregateDataConfiguration());
 		verify(mockQueryExecutor, never()).executeQuery(any(), any());
 	}
 
@@ -1657,7 +2295,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results);
 		// the exact count of 201 must never reach an aggregate-only caller
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(roundingAggregateConfig(100L)), results.getAggregateResultSummary());
 		assertNull(results.getQueryResult());
 		verify(mockQueryExecutor, never()).executeQuery(any(), any());
 	}
@@ -1681,7 +2319,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results);
 		// a zero-row result is not suppressed even when below the threshold, but is still post-processed
 		assertEquals(0L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(roundingAggregateConfig(500L)), results.getAggregateResultSummary());
 		assertNull(results.getQueryResult());
 		verify(mockQueryExecutor, never()).executeQuery(any(), any());
 	}
@@ -1725,10 +2363,11 @@ public class TableQueryManagerImplTest {
 		// A source that defines quasi-identifier columns turns an aggregate-only read into a
 		// row-returning aggregate: rows are returned once each protected count has been suppressed.
 		AggregateDataConfiguration config = roundingAggregateConfig(5L).setQuasiIdentifierColumnNames(List.of("i1"));
-		queryOptions = new QueryOptions().withRunQuery(true);
+		queryOptions = new QueryOptions().withRunQuery(true).withReturnSelectColumns(true);
 		QueryTranslations query = new QueryTranslations(queriesBuilder
 				.setStartingSql("select i0, count(i1) from " + tableId + " group by i0")
-				.setAggregateDataConfiguration(config).setQidColumnIds(Set.of("1")).build(), queryOptions);
+				.setAggregateDataConfiguration(config).setQidColumns(new QidColumns(Set.of("1"), Set.of()))
+				.setCountPostProcessing(new CountPostProcessing.Rounding(5L)).build(), queryOptions);
 
 		// call under test
 		QueryResultBundle results = manager.executeQuery(user, query, queryOptions, mockQueryExecutor);
@@ -1737,7 +2376,10 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results.getQueryResult());
 		assertEquals(rowSet, results.getQueryResult().getQueryResults());
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(config), results.getAggregateResultSummary());
+		// the count in the rows was post-processed in the SQL, and its column says so
+		assertEquals(Arrays.asList(null, true),
+				results.getSelectColumns().stream().map(SelectColumn::getIsPostProcessed).toList());
 		verify(mockQueryExecutor).executeQuery(any(), any());
 	}
 
@@ -1753,7 +2395,8 @@ public class TableQueryManagerImplTest {
 		queryOptions = new QueryOptions().withRunQuery(true);
 		QueryTranslations query = new QueryTranslations(queriesBuilder
 				.setStartingSql("select i0, count(i1) from " + tableId + " group by i0")
-				.setAggregateDataConfiguration(config).setQidColumnIds(Set.of("1")).build(), queryOptions);
+				.setAggregateDataConfiguration(config).setQidColumns(new QidColumns(Set.of("1"), Set.of()))
+				.setCountPostProcessing(new CountPostProcessing.Rounding(5L)).build(), queryOptions);
 
 		// call under test
 		BelowThresholdException thrown = assertThrows(BelowThresholdException.class, () -> {
@@ -1780,7 +2423,8 @@ public class TableQueryManagerImplTest {
 		queryOptions = new QueryOptions().withRunQuery(true);
 		QueryTranslations query = new QueryTranslations(queriesBuilder
 				.setStartingSql("select i0, count(i1) from " + tableId + " group by i0")
-				.setAggregateDataConfiguration(config).setQidColumnIds(Set.of("1")).build(), queryOptions);
+				.setAggregateDataConfiguration(config).setQidColumns(new QidColumns(Set.of("1"), Set.of()))
+				.setCountPostProcessing(new CountPostProcessing.Rounding(5L)).build(), queryOptions);
 
 		// call under test
 		QueryResultBundle results = manager.executeQuery(user, query, queryOptions,
@@ -1788,7 +2432,7 @@ public class TableQueryManagerImplTest {
 		assertNotNull(results);
 		assertNotNull(results.getQueryResult());
 		assertEquals(200L, results.getQueryCount());
-		assertTrue(results.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(config), results.getAggregateResultSummary());
 		// every row is streamed to the handler
 		verify(mockTableIndexDAO).queryAsStream(any(QueryTranslator.class), any(RowHandler.class));
 	}
@@ -1824,7 +2468,7 @@ public class TableQueryManagerImplTest {
 		// rows are suppressed, so there is no query result to stamp the etag onto
 		assertNull(result.getQueryResult());
 		assertEquals(200L, result.getQueryCount());
-		assertTrue(result.getQueryCountPostProcessingApplied());
+		assertEquals(postProcessedSummary(roundingAggregateConfig(100L)), result.getAggregateResultSummary());
 	}
 
 	@Test
@@ -3575,6 +4219,65 @@ public class TableQueryManagerImplTest {
 		verifyNoMoreInteractions(mockTableIndexDAO, mockFacetModel,mockTransformer1, mockTransformer2);
 
 	}
+
+	/**
+	 * Stub the thread pool so that each facet query fails with the given exception when its result is read.
+	 */
+	void setupThreadPoolThatFails(Exception failure) throws Exception {
+		Future<FacetColumnResult> future = Mockito.mock(Future.class);
+		when(future.get()).thenThrow(failure);
+		doReturn(future).when(mockThreadPool).submit(any(Callable.class));
+	}
+
+	@Test
+	public void testRunFacetQueriesWithFailure() throws Exception {
+		FacetQueries mockFacetQueries = Mockito.mock(FacetQueries.class);
+		when(mockFacetQueries.getFacetInformationQueries())
+				.thenReturn(List.of(Mockito.mock(FacetTransformerValueCounts.class)));
+		IllegalArgumentException cause = new IllegalArgumentException("bad facet");
+		setupThreadPoolThatFails(new ExecutionException(cause));
+
+		IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.runFacetQueries(mockFacetQueries, mockTableIndexDAO);
+		});
+		// a failed facet fails the request with its own exception rather than silently dropping the facet
+		assertSame(cause, thrown);
+	}
+
+	@Test
+	public void testRunFacetQueriesWithCheckedFailure() throws Exception {
+		FacetQueries mockFacetQueries = Mockito.mock(FacetQueries.class);
+		when(mockFacetQueries.getFacetInformationQueries())
+				.thenReturn(List.of(Mockito.mock(FacetTransformerValueCounts.class)));
+		Exception cause = new Exception("checked");
+		setupThreadPoolThatFails(new ExecutionException(cause));
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+			// call under test
+			manager.runFacetQueries(mockFacetQueries, mockTableIndexDAO);
+		});
+		assertSame(cause, thrown.getCause());
+	}
+
+	@Test
+	public void testRunFacetQueriesWithInterruption() throws Exception {
+		FacetQueries mockFacetQueries = Mockito.mock(FacetQueries.class);
+		when(mockFacetQueries.getFacetInformationQueries())
+				.thenReturn(List.of(Mockito.mock(FacetTransformerValueCounts.class)));
+		setupThreadPoolThatFails(new InterruptedException());
+
+		try {
+			assertThrows(IllegalStateException.class, () -> {
+				// call under test
+				manager.runFacetQueries(mockFacetQueries, mockTableIndexDAO);
+			});
+			assertTrue(Thread.currentThread().isInterrupted());
+		} finally {
+			// clear the flag so it does not leak into other tests
+			Thread.interrupted();
+		}
+	}
 	
 	////////////////////////////
 	// applyFacets() Tests
@@ -3590,22 +4293,23 @@ public class TableQueryManagerImplTest {
 		FacetRoundingParameters params = new FacetRoundingParameters().setRoundTo(5L);
 		when(mockFacetPostProcessorProvider.getProcessor(FacetPostProcessingAlgorithm.ROUNDING)).thenReturn(mockFacetPostProcessor);
 		ArgumentCaptor<List<FacetColumnResult>> facetsCaptor = ArgumentCaptor.forClass(List.class);
-		when(mockFacetPostProcessor.process(facetsCaptor.capture(), eq(params))).thenReturn(processed);
+		// the processor receives the configuration's threshold
+		when(mockFacetPostProcessor.process(facetsCaptor.capture(), eq(new FacetPostProcessingContext(params, 10L))))
+				.thenReturn(processed);
 
-		AggregateDataConfiguration config = new AggregateDataConfiguration().setSuppressionThreshold(10L)
+		AggregateDataConfiguration config = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(10L)
 				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
 						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING).setParameters(params));
 		when(mockQueryTranslations.getFacetQueries()).thenReturn(Optional.of(Mockito.mock(FacetQueries.class)));
 		when(mockQueryTranslations.isAggregateOnly()).thenReturn(true);
 		when(mockQueryTranslations.getAggregateDataConfiguration()).thenReturn(Optional.of(config));
-
 		QueryResultBundle bundle = new QueryResultBundle();
 
 		// call under test
 		manager.applyFacets(bundle, mockQueryTranslations, mockTableIndexDAO);
 
-		assertEquals(processed, bundle.getFacets());
-		assertTrue(bundle.getFacetPostProcessingApplied());
+		// the summary of the read, set by executeQuery, reports the post-processing
+		assertEquals(new QueryResultBundle().setFacets(processed), bundle);
 		// the range facet is dropped, so only the enumeration facet reaches the processor
 		assertEquals(List.of(enumeration), facetsCaptor.getValue());
 	}
@@ -3614,7 +4318,7 @@ public class TableQueryManagerImplTest {
 	public void testApplyFacetsWithAggregateOnlyNoPostProcessingConfig() {
 		doReturn(new ArrayList<>(List.of(new FacetColumnResultValues()))).when(manager).runFacetQueries(any(), any());
 		// aggregate-only, but the bound configuration carries no facet post-processing config
-		AggregateDataConfiguration config = new AggregateDataConfiguration().setSuppressionThreshold(10L);
+		AggregateDataConfiguration config = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(10L);
 		when(mockQueryTranslations.getFacetQueries()).thenReturn(Optional.of(Mockito.mock(FacetQueries.class)));
 		when(mockQueryTranslations.isAggregateOnly()).thenReturn(true);
 		when(mockQueryTranslations.getAggregateDataConfiguration()).thenReturn(Optional.of(config));
@@ -3643,9 +4347,8 @@ public class TableQueryManagerImplTest {
 		// call under test
 		manager.applyFacets(bundle, mockQueryTranslations, mockTableIndexDAO);
 
-		// full access returns the raw facets unchanged (range facet retained) and flags no post-processing
-		assertEquals(raw, bundle.getFacets());
-		assertFalse(bundle.getFacetPostProcessingApplied());
+		// full access returns the raw facets unchanged (range facet retained)
+		assertEquals(new QueryResultBundle().setFacets(raw), bundle);
 		verifyNoInteractions(mockFacetPostProcessorProvider);
 	}
 

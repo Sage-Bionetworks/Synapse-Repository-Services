@@ -11,6 +11,8 @@ import org.sagebionetworks.repo.model.table.FacetColumnResultBinnedValueCount;
 import org.sagebionetworks.repo.model.table.FacetColumnResultBinnedValues;
 import org.sagebionetworks.repo.model.table.FacetColumnResultValueCount;
 import org.sagebionetworks.repo.model.table.FacetColumnResultValues;
+import org.sagebionetworks.table.cluster.CountPostProcessing;
+import org.sagebionetworks.table.cluster.CountSuppressionSpec;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.stereotype.Service;
 
@@ -28,9 +30,10 @@ public class FacetRoundingProcessor implements FacetPostProcessor {
 	}
 
 	@Override
-	public List<FacetColumnResult> process(List<FacetColumnResult> rawFacets, FacetPostProcessingParameters parameters) {
+	public List<FacetColumnResult> process(List<FacetColumnResult> rawFacets, FacetPostProcessingContext context) {
 		ValidateArgument.required(rawFacets, "rawFacets");
-		long binSize = binSize(parameters);
+		ValidateArgument.required(context, "context");
+		long binSize = binSize(context.parameters());
 
 		List<FacetColumnResult> results = new ArrayList<>(rawFacets.size());
 		for (FacetColumnResult facet : rawFacets) {
@@ -50,8 +53,15 @@ public class FacetRoundingProcessor implements FacetPostProcessor {
 	}
 
 	@Override
-	public long processCount(long count, FacetPostProcessingParameters parameters) {
-		return floorToBin(count, binSize(parameters));
+	public long processCount(long count, FacetPostProcessingContext context) {
+		ValidateArgument.required(context, "context");
+		return floorToBin(count, binSize(context.parameters()));
+	}
+
+	@Override
+	public CountPostProcessing getCountPostProcessing(FacetPostProcessingContext context) {
+		ValidateArgument.required(context, "context");
+		return new CountPostProcessing.Rounding(binSize(context.parameters()));
 	}
 
 	private static long binSize(FacetPostProcessingParameters parameters) {
@@ -74,9 +84,13 @@ public class FacetRoundingProcessor implements FacetPostProcessor {
 	private FacetColumnResultBinnedValues bin(FacetColumnResultValues facet, long binSize) {
 		List<FacetColumnResultBinnedValueCount> binnedValues = new ArrayList<>(facet.getFacetValues().size());
 		for (FacetColumnResultValueCount valueCount : facet.getFacetValues()) {
+			// A masked count is already below the suppression threshold, so it stays masked rather than
+			// being floored into the lowest bin.
+			long binMin = CountSuppressionSpec.MASKED_COUNT == valueCount.getCount() ? CountSuppressionSpec.MASKED_COUNT
+					: floorToBin(valueCount.getCount(), binSize);
 			binnedValues.add(new FacetColumnResultBinnedValueCount()
 					.setValue(valueCount.getValue())
-					.setBinMin(floorToBin(valueCount.getCount(), binSize))
+					.setBinMin(binMin)
 					.setIsSelected(valueCount.getIsSelected()));
 		}
 		return new FacetColumnResultBinnedValues()

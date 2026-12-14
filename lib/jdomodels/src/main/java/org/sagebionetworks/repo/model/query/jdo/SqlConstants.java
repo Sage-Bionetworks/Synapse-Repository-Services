@@ -225,6 +225,7 @@ public class SqlConstants {
 	public static final String COL_ACCESS_REQUIREMENT_CREATED_ON				= "CREATED_ON";
 	public static final String COL_ACCESS_REQUIREMENT_ACCESS_TYPE				= "ACCESS_TYPE";
 	public static final String COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED		= "IS_TWO_FA_REQUIRED";
+	public static final String COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS		= "IDENTITY_PROVIDERS";
 	public static final String COL_ACCESS_REQUIREMENT_CONCRETE_TYPE				= "CONCRETE_TYPE";
 	public static final String DDL_FILE_ACCESS_REQUIREMENT						= "schema/AccessRequirement-ddl.sql";
 	
@@ -1072,7 +1073,7 @@ public class SqlConstants {
 	public static final String COL_DATA_ACCESS_REQUEST_ATTACHMENTS = 				"ATTACHMENTS";
 	public static final String COL_DATA_ACCESS_REQUEST_REQUEST_JSON = 				"REQUEST_JSON";
 	public static final String COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPE_ID =		"EDUC_ENVELOPE_ID";
-	public static final String COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH =		"EDUC_CONTENT_HASH";
+	public static final String COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPES =		"EDUC_ENVELOPES";
 
 	// DataAccessRequestUser
 	public static final String DDL_DATA_ACCESS_REQUEST_USER =					"schema/DataAccessRequestUser-ddl.sql";
@@ -1634,6 +1635,25 @@ public class SqlConstants {
 	public static final String COL_EDUC_QUOTA_CREATED_ON				= "CREATED_ON";
 	public static final String COL_EDUC_QUOTA_ENVELOPE_ID				= "ENVELOPE_ID";
 	public static final String DDL_EDUC_QUOTA							= "schema/EDucQuota-ddl.sql";
+
+	// EDUC_ENVELOPE_NOTIFICATION
+	public static final String TABLE_EDUC_ENVELOPE_NOTIFICATION					= "EDUC_ENVELOPE_NOTIFICATION";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_ID					= "ID";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_ETAG				= "ETAG";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_ENVELOPE_ID		= "ENVELOPE_ID";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_REQUEST_ID			= "REQUEST_ID";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_TERMINAL_STATUS	= "TERMINAL_STATUS";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_OBSERVED_ON		= "OBSERVED_ON";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_NOTIFICATION_STATE	= "NOTIFICATION_STATE";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_NOTIFIED_ON		= "NOTIFIED_ON";
+	public static final String COL_EDUC_ENVELOPE_NOTIFICATION_MESSAGE_ID			= "MESSAGE_ID";
+	public static final String DDL_EDUC_ENVELOPE_NOTIFICATION					= "schema/EDucEnvelopeNotification-ddl.sql";
+
+	// EDUC_ENVELOPE_STATUS_CHECKPOINT
+	public static final String TABLE_EDUC_ENVELOPE_STATUS_CHECKPOINT				= "EDUC_ENVELOPE_STATUS_CHECKPOINT";
+	public static final String COL_EDUC_ENVELOPE_STATUS_CHECKPOINT_ID			= "ID";
+	public static final String COL_EDUC_ENVELOPE_STATUS_CHECKPOINT_LAST_QUERIED_ON	= "LAST_QUERIED_ON";
+	public static final String DDL_EDUC_ENVELOPE_STATUS_CHECKPOINT				= "schema/EDucEnvelopeStatusCheckpoint-ddl.sql";
 
 	// FORM_TEMPLATE
 	public static final String TABLE_FORM_TEMPLATE						= "FORM_TEMPLATE";

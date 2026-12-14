@@ -723,12 +723,6 @@ public interface StackConfiguration {
 	public String getTablesDatabaseSchemaForIndex(int index);
 	
 	/**
-	 * Should an SSL connection be used when connecting to the table's database?
-	 * @return
-	 */
-	public boolean useSSLConnectionForTablesDatabase();
-
-	/**
 	 * @return for dev stacks, this controls whether emails are delivered or sent to
 	 *         a file (the default)
 	 */
@@ -967,6 +961,11 @@ public interface StackConfiguration {
 	 * @return The domain name for the CloudFront distribution in front of the Synapse data S3 bucket
 	 */
 	String getCloudFrontDomainName();
+
+	/**
+	 * @return The base URL of the CDN hosting the images embedded in emails
+	 */
+	String getEmailImagesBaseUrl();
 
 	/**
 	 * The ARN of the role to be assumed to make cross account invoke_agent calls.

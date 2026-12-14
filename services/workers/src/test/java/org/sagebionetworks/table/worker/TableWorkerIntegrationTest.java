@@ -65,6 +65,7 @@ import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.ACLInheritanceException;
 import org.sagebionetworks.repo.model.AccessApproval;
 import org.sagebionetworks.repo.model.AccessControlList;
+import org.sagebionetworks.repo.model.AggregateCountSuppressionStrategy;
 import org.sagebionetworks.repo.model.AggregateDataConfiguration;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
@@ -97,6 +98,7 @@ import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.message.ChangeMessage;
 import org.sagebionetworks.repo.model.message.ChangeType;
 import org.sagebionetworks.repo.model.table.BooleanOperator;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.ColumnChange;
 import org.sagebionetworks.repo.model.table.ColumnConstants;
 import org.sagebionetworks.repo.model.table.ColumnModel;
@@ -109,6 +111,7 @@ import org.sagebionetworks.repo.model.table.DownloadFromTableResult;
 import org.sagebionetworks.repo.model.table.FacetColumnRangeRequest;
 import org.sagebionetworks.repo.model.table.FacetColumnRequest;
 import org.sagebionetworks.repo.model.table.FacetColumnResult;
+import org.sagebionetworks.repo.model.table.FacetColumnResultBinnedValueCount;
 import org.sagebionetworks.repo.model.table.FacetColumnResultBinnedValues;
 import org.sagebionetworks.repo.model.table.FacetColumnResultRange;
 import org.sagebionetworks.repo.model.table.FacetColumnResultValueCount;
@@ -3017,11 +3020,9 @@ public class TableWorkerIntegrationTest {
 		rowSet.setTableId(tableId);
 		appendRows(adminUserInfo, tableId, rowSet, mockProgressCallback);
 
-		// Grant the non-owner READ and DOWNLOAD on the table.
+		// Grant the non-owner READ and DOWNLOAD on the project, so the table and the VirtualTable over it
+		// inherit the grant.
 		AccessControlList acl = entityAclManager.getACL(projectId, adminUserInfo);
-		acl.setId(tableId);
-		entityAclManager.overrideInheritance(acl, adminUserInfo);
-		acl = entityAclManager.getACL(tableId, adminUserInfo);
 		ResourceAccess ra = new ResourceAccess();
 		ra.setPrincipalId(notOwner.getId());
 		ra.setAccessType(Sets.newHashSet(ACCESS_TYPE.DOWNLOAD, ACCESS_TYPE.READ));
@@ -3039,8 +3040,12 @@ public class TableWorkerIntegrationTest {
 		ar.setTermsOfUse("must agree");
 		accessRequirementManager.createAccessRequirement(adminUserInfo, ar);
 
+		// An aggregate-only read must go through a VirtualTable the binding approves (PLFM-10147). The
+		// VirtualTable's lineage requires the table's as-built snapshot, captured with its index.
+		waitForConsistentQuery(adminUserInfo, "select * from " + tableId, null, 10L, (r) -> assertNotNull(r));
+		String vtId = createApprovableVirtualTable(schema.get(0).getName());
 		Query aggregateQuery = new Query();
-		aggregateQuery.setSql("select * from " + tableId);
+		aggregateQuery.setSql("select * from " + vtId);
 		QueryOptions options = new QueryOptions().withRunQuery(true).withRunCount(true);
 
 		// Before the table is aggregate data, the unmet access requirement blocks the query.
@@ -3051,12 +3056,13 @@ public class TableWorkerIntegrationTest {
 		});
 
 		// Bind the table as AGGREGATE_DATA with a threshold at/below the row count.
+		AggregateDataConfiguration bound = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(2L)
+				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
+						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
+						.setParameters(new FacetRoundingParameters().setRoundTo(3L)))
+				.setApprovedVirtualTableIds(Lists.newArrayList(vtId));
 		entityManager.changeEntityDataType(adminUserInfo, tableId,
-				new ChangeDataTypeRequest().setDataType(DataType.AGGREGATE_DATA)
-						.setAggregateDataConfiguration(new AggregateDataConfiguration().setSuppressionThreshold(2L)
-								.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
-										.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
-										.setParameters(new FacetRoundingParameters().setRoundTo(3L)))));
+				new ChangeDataTypeRequest().setDataType(DataType.AGGREGATE_DATA).setAggregateDataConfiguration(bound));
 
 		// The source defines no quasi-identifier columns, so it can never return row-level results:
 		// a request for rows is rejected rather than silently returning only the count.
@@ -3072,7 +3078,9 @@ public class TableWorkerIntegrationTest {
 		QueryOptions countOnly = new QueryOptions().withRunCount(true);
 		waitForConsistentQueryBundle(notOwner, aggregateQuery, countOnly, (bundle) -> {
 			assertEquals(3L, bundle.getQueryCount());
-			assertEquals(Boolean.TRUE, bundle.getQueryCountPostProcessingApplied());
+			// The caller is told the bound configuration the read was held to.
+			assertEquals(new AggregateResultSummary().setAggregateDataConfiguration(bound).setPostProcessingApplied(true),
+					bundle.getAggregateResultSummary());
 			assertNull(bundle.getQueryResult());
 		});
 
@@ -3080,10 +3088,11 @@ public class TableWorkerIntegrationTest {
 		// fails with a typed below-threshold error that carries the threshold.
 		entityManager.changeEntityDataType(adminUserInfo, tableId,
 				new ChangeDataTypeRequest().setDataType(DataType.AGGREGATE_DATA)
-						.setAggregateDataConfiguration(new AggregateDataConfiguration().setSuppressionThreshold(10L)
+						.setAggregateDataConfiguration(new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(10L)
 								.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
 										.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
-										.setParameters(new FacetRoundingParameters().setRoundTo(3L)))));
+										.setParameters(new FacetRoundingParameters().setRoundTo(3L)))
+								.setApprovedVirtualTableIds(Lists.newArrayList(vtId))));
 
 		BelowThresholdException thrown = assertThrows(BelowThresholdException.class, () -> {
 			waitForConsistentQueryBundle(notOwner, aggregateQuery, countOnly, (response) -> {
@@ -3091,6 +3100,20 @@ public class TableWorkerIntegrationTest {
 			});
 		});
 		assertEquals(10L, thrown.getSuppressionThreshold());
+
+		// The table itself is never an approved aggregate read.
+		assertThrows(UnauthorizedException.class, () -> {
+			waitForConsistentQueryBundle(notOwner, new Query().setSql("select * from " + tableId), countOnly,
+					(response) -> fail("Only an approved VirtualTable may be read in aggregate"));
+		});
+	}
+
+	/**
+	 * A VirtualTable over the given columns of the current table, for a binding or a preview to approve.
+	 */
+	private String createApprovableVirtualTable(String selectList) {
+		return asyncHelper.createVirtualTable(adminUserInfo, projectId, "select " + selectList + " from " + tableId)
+				.getId();
 	}
 
 	/**
@@ -3143,15 +3166,18 @@ public class TableWorkerIntegrationTest {
 	public void testPLFM_9757FacetPostProcessingPreview() throws Exception {
 		setupFacetPostProcessingTable();
 
-		Query query = new Query().setSql("select * from " + tableId);
+		// A preview is held to the aggregate-only rules, so it reads a VirtualTable it approves (PLFM-10147).
+		String vtId = createApprovableVirtualTable("state, age");
+		Query query = new Query().setSql("select * from " + vtId);
 
 		// ROUNDING preview: the preview shows exactly what an aggregate-only user sees, so rows are
 		// not requested (a row request would be rejected); the range facet is dropped and the
 		// enumeration counts and the total query count are floored into bins.
-		AggregateDataConfiguration rounding = new AggregateDataConfiguration().setSuppressionThreshold(5L)
+		AggregateDataConfiguration rounding = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
 				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
 						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
-						.setParameters(new FacetRoundingParameters().setRoundTo(4L)));
+						.setParameters(new FacetRoundingParameters().setRoundTo(4L)))
+				.setApprovedVirtualTableIds(Lists.newArrayList(vtId));
 
 		waitForConsistentQueryBundle(adminUserInfo, query,
 				new QueryOptions().withRunQuery(false).withRunCount(true).withReturnFacets(true).withAggregateDataPreview(rounding), (bundle) -> {
@@ -3159,47 +3185,69 @@ public class TableWorkerIntegrationTest {
 			assertNull(bundle.getQueryResult());
 			// PLFM-10103: the exact count of 10 is floored to its bin minimum.
 			assertEquals(8L, bundle.getQueryCount());
-			assertEquals(Boolean.TRUE, bundle.getQueryCountPostProcessingApplied());
-			assertEquals(Boolean.TRUE, bundle.getFacetPostProcessingApplied());
+			// A preview reports the configuration it supplied.
+			assertEquals(new AggregateResultSummary().setAggregateDataConfiguration(rounding).setPostProcessingApplied(true),
+					bundle.getAggregateResultSummary());
 			List<FacetColumnResult> facets = bundle.getFacets();
 			// Range facets expose exact extremes of the restricted rows and are dropped.
 			assertTrue(facets.stream().noneMatch(facet -> facet instanceof FacetColumnResultRange));
 			FacetColumnResultBinnedValues binned = (FacetColumnResultBinnedValues) findFacet(facets, "state");
 			assertEquals(4L, binned.getBinSize());
-			Map<String, Long> binMinByValue = new HashMap<>();
-			binned.getBinnedValues().forEach(value -> binMinByValue.put(value.getValue(), value.getBinMin()));
-			// binMin = floor(count / roundTo) * roundTo: count 7 -> 4, count 3 -> 0.
-			assertEquals(4L, binMinByValue.get("a"));
-			assertEquals(0L, binMinByValue.get("b"));
+			// PLFM-10107: 'b' (count 3) is below the threshold of 5 and, with no strategy set, is excluded.
+			// binMin = floor(count / roundTo) * roundTo: count 7 -> 4.
+			assertEquals(List.of(new FacetColumnResultBinnedValueCount().setValue("a").setBinMin(4L).setIsSelected(false)),
+					binned.getBinnedValues());
 		});
 
-		// NOISE preview: counts are perturbed but reuse the standard values result and clamp to zero.
-		AggregateDataConfiguration noise = new AggregateDataConfiguration().setSuppressionThreshold(5L)
+		// NOISE preview: each count is released as a single value from its bin (PLFM-10146).
+		AggregateDataConfiguration noise = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
 				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
 						.setAlgorithm(FacetPostProcessingAlgorithm.NOISE)
-						.setParameters(new FacetNoiseParameters().setEpsilon(1.0)));
+						.setParameters(new FacetNoiseParameters().setBinSize(4L).setEpsilon(1.0)))
+				.setApprovedVirtualTableIds(Lists.newArrayList(vtId));
 
 		waitForConsistentQueryBundle(adminUserInfo, query,
 				new QueryOptions().withRunQuery(false).withRunCount(true).withReturnFacets(true).withAggregateDataPreview(noise), (bundle) -> {
 			assertNull(bundle.getQueryResult());
-			assertEquals(Boolean.TRUE, bundle.getQueryCountPostProcessingApplied());
-			assertTrue(bundle.getQueryCount() >= 0, "a noised count must never be negative");
-			assertEquals(Boolean.TRUE, bundle.getFacetPostProcessingApplied());
+			assertEquals(new AggregateResultSummary().setAggregateDataConfiguration(noise).setPostProcessingApplied(true),
+					bundle.getAggregateResultSummary());
+			// The exact count of 10 is released from its bin [8, 11].
+			assertTrue(bundle.getQueryCount() >= 8L && bundle.getQueryCount() <= 11L, "count " + bundle.getQueryCount());
 			List<FacetColumnResult> facets = bundle.getFacets();
 			assertTrue(facets.stream().noneMatch(facet -> facet instanceof FacetColumnResultRange));
 			FacetColumnResultValues values = (FacetColumnResultValues) findFacet(facets, "state");
-			assertEquals(2, values.getFacetValues().size());
-			values.getFacetValues().forEach(value ->
-					assertTrue(value.getCount() >= 0, "a noised count must never be negative"));
+			// PLFM-10107: 'b' is below the threshold and excluded before the noise is added.
+			assertEquals(1, values.getFacetValues().size());
+			assertEquals("a", values.getFacetValues().get(0).getValue());
+			// 'a' (count 7) is released from its bin [4, 7], never below the threshold of 5.
+			long released = values.getFacetValues().get(0).getCount();
+			assertTrue(released >= 5L && released <= 7L, "count " + released);
 		});
 
-		// No preview: a full-access read returns the rows and the raw exact counts, and the flag is false.
+		// MASK_BELOW_THRESHOLD preview: 'b' is listed with the masked count -1 rather than excluded.
+		AggregateDataConfiguration masked = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setCountSuppressionStrategy(AggregateCountSuppressionStrategy.MASK_BELOW_THRESHOLD)
+				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
+						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
+						.setParameters(new FacetRoundingParameters().setRoundTo(4L)))
+				.setApprovedVirtualTableIds(Lists.newArrayList(vtId));
+
 		waitForConsistentQueryBundle(adminUserInfo, query,
+				new QueryOptions().withRunQuery(false).withRunCount(true).withReturnFacets(true).withAggregateDataPreview(masked), (bundle) -> {
+			FacetColumnResultBinnedValues binned = (FacetColumnResultBinnedValues) findFacet(bundle.getFacets(), "state");
+			assertEquals(List.of(new FacetColumnResultBinnedValueCount().setValue("a").setBinMin(4L).setIsSelected(false),
+					new FacetColumnResultBinnedValueCount().setValue("b").setBinMin(-1L).setIsSelected(false)),
+					binned.getBinnedValues());
+			assertEquals(new AggregateResultSummary().setAggregateDataConfiguration(masked).setPostProcessingApplied(true),
+					bundle.getAggregateResultSummary());
+		});
+
+		// No preview: a full-access read returns the rows and the raw exact counts, and has no summary.
+		waitForConsistentQueryBundle(adminUserInfo, new Query().setSql("select * from " + tableId),
 				new QueryOptions().withRunQuery(true).withRunCount(true).withReturnFacets(true), (bundle) -> {
 			assertNotNull(bundle.getQueryResult());
 			assertEquals(10L, bundle.getQueryCount());
-			assertEquals(Boolean.FALSE, bundle.getQueryCountPostProcessingApplied());
-			assertEquals(Boolean.FALSE, bundle.getFacetPostProcessingApplied());
+			assertNull(bundle.getAggregateResultSummary());
 			List<FacetColumnResult> facets = bundle.getFacets();
 			assertTrue(facets.stream().anyMatch(facet -> facet instanceof FacetColumnResultRange));
 			FacetColumnResultValues values = (FacetColumnResultValues) findFacet(facets, "state");
@@ -3211,7 +3259,7 @@ public class TableWorkerIntegrationTest {
 
 		// PLFM-10103: a preview is held to the same rules as a binding, so one without a facet
 		// post-processing configuration is rejected with a 400.
-		AggregateDataConfiguration incomplete = new AggregateDataConfiguration().setSuppressionThreshold(5L);
+		AggregateDataConfiguration incomplete = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L);
 		String message = assertThrows(IllegalArgumentException.class, () -> {
 			waitForConsistentQueryBundle(adminUserInfo, query,
 					new QueryOptions().withRunQuery(false).withRunCount(true).withAggregateDataPreview(incomplete),
@@ -3225,6 +3273,7 @@ public class TableWorkerIntegrationTest {
 	 * binding) receives obscured facet counts and an obscured query count. PLFM-10103: a binding
 	 * without a facet post-processing configuration could never obscure its counts, so it is
 	 * rejected when ACT attempts to bind it.
+	 * 
 	 *
 	 * @throws Exception
 	 */
@@ -3241,11 +3290,9 @@ public class TableWorkerIntegrationTest {
 
 		setupFacetPostProcessingTable();
 
-		// Grant the non-owner READ and DOWNLOAD on the table.
+		// Grant the non-owner READ and DOWNLOAD on the project, so the table and the VirtualTable over it
+		// inherit the grant.
 		AccessControlList acl = entityAclManager.getACL(projectId, adminUserInfo);
-		acl.setId(tableId);
-		entityAclManager.overrideInheritance(acl, adminUserInfo);
-		acl = entityAclManager.getACL(tableId, adminUserInfo);
 		ResourceAccess ra = new ResourceAccess();
 		ra.setPrincipalId(notOwner.getId());
 		ra.setAccessType(Sets.newHashSet(ACCESS_TYPE.DOWNLOAD, ACCESS_TYPE.READ));
@@ -3263,7 +3310,9 @@ public class TableWorkerIntegrationTest {
 		ar.setTermsOfUse("must agree");
 		accessRequirementManager.createAccessRequirement(adminUserInfo, ar);
 
-		Query query = new Query().setSql("select * from " + tableId);
+		// An aggregate-only read must go through a VirtualTable the binding approves (PLFM-10147).
+		String vtId = createApprovableVirtualTable("state, age");
+		Query query = new Query().setSql("select * from " + vtId);
 		// The source defines no quasi-identifier columns, so it never returns rows: the aggregate-only
 		// response (gated count + obscured facets) is obtained by NOT requesting rows.
 		QueryOptions options = new QueryOptions().withRunQuery(false).withRunCount(true).withReturnFacets(true);
@@ -3272,17 +3321,18 @@ public class TableWorkerIntegrationTest {
 		String message = assertThrows(IllegalArgumentException.class, () -> {
 			entityManager.changeEntityDataType(adminUserInfo, tableId,
 					new ChangeDataTypeRequest().setDataType(DataType.AGGREGATE_DATA)
-							.setAggregateDataConfiguration(new AggregateDataConfiguration().setSuppressionThreshold(5L)));
+							.setAggregateDataConfiguration(new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)));
 		}).getMessage();
 		assertEquals("aggregateDataConfiguration.facetPostProcessingConfig is required.", message);
 
 		// Bind a ROUNDING configuration: the aggregate-only user now receives obscured, binned counts.
+		AggregateDataConfiguration bound = new AggregateDataConfiguration().setSourceTableId(tableId).setSuppressionThreshold(5L)
+				.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
+						.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
+						.setParameters(new FacetRoundingParameters().setRoundTo(5L)))
+				.setApprovedVirtualTableIds(Lists.newArrayList(vtId));
 		entityManager.changeEntityDataType(adminUserInfo, tableId,
-				new ChangeDataTypeRequest().setDataType(DataType.AGGREGATE_DATA)
-						.setAggregateDataConfiguration(new AggregateDataConfiguration().setSuppressionThreshold(5L)
-								.setFacetPostProcessingConfig(new FacetPostProcessingConfig()
-										.setAlgorithm(FacetPostProcessingAlgorithm.ROUNDING)
-										.setParameters(new FacetRoundingParameters().setRoundTo(5L)))));
+				new ChangeDataTypeRequest().setDataType(DataType.AGGREGATE_DATA).setAggregateDataConfiguration(bound));
 
 		// Requesting rows against this no-quasi-identifier source is rejected rather than degrading to
 		// the aggregate-only response.
@@ -3297,16 +3347,15 @@ public class TableWorkerIntegrationTest {
 			// because it is already a multiple of the bin size.
 			assertNull(bundle.getQueryResult());
 			assertEquals(10L, bundle.getQueryCount());
-			assertEquals(Boolean.TRUE, bundle.getQueryCountPostProcessingApplied());
-			assertEquals(Boolean.TRUE, bundle.getFacetPostProcessingApplied());
+			assertEquals(new AggregateResultSummary().setAggregateDataConfiguration(bound).setPostProcessingApplied(true),
+					bundle.getAggregateResultSummary());
 			List<FacetColumnResult> facets = bundle.getFacets();
 			assertTrue(facets.stream().noneMatch(facet -> facet instanceof FacetColumnResultRange));
 			FacetColumnResultBinnedValues binned = (FacetColumnResultBinnedValues) findFacet(facets, "state");
 			assertEquals(5L, binned.getBinSize());
-			Map<String, Long> binMinByValue = new HashMap<>();
-			binned.getBinnedValues().forEach(value -> binMinByValue.put(value.getValue(), value.getBinMin()));
-			assertEquals(5L, binMinByValue.get("a"));
-			assertEquals(0L, binMinByValue.get("b"));
+			// PLFM-10107: 'b' (count 3) is below the threshold of 5 and, with no strategy set, is excluded.
+			assertEquals(List.of(new FacetColumnResultBinnedValueCount().setValue("a").setBinMin(5L).setIsSelected(false)),
+					binned.getBinnedValues());
 		});
 	}
 

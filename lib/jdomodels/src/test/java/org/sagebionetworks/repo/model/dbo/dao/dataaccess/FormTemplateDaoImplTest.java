@@ -1,6 +1,7 @@
 package org.sagebionetworks.repo.model.dbo.dao.dataaccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -9,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +23,7 @@ import org.sagebionetworks.repo.model.UserGroupDAO;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateField;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateStep;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateVersionInfo;
 import org.sagebionetworks.repo.model.dataaccess.schema.SubmissionContext;
 import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.schema.adapter.JSONObjectAdapter;
@@ -145,6 +148,16 @@ public class FormTemplateDaoImplTest {
 	}
 
 	@Test
+	public void testExists() {
+		FormTemplate created = formTemplateDao.create(userId, newTemplate("NF Standard DAR"));
+
+		// call under test
+		assertTrue(formTemplateDao.exists(Long.parseLong(created.getId())));
+		// call under test
+		assertFalse(formTemplateDao.exists(-1L));
+	}
+
+	@Test
 	public void testGetVersionWithNonExistentVersion() {
 		FormTemplate created = formTemplateDao.create(userId, newTemplate("NF Standard DAR"));
 
@@ -231,6 +244,126 @@ public class FormTemplateDaoImplTest {
 		List<FormTemplate> results = formTemplateDao.searchLatestVersions("100%", false, 10L, 0L);
 
 		assertEquals(List.of(percent.getId()), results.stream().map(FormTemplate::getId).toList());
+	}
+
+	@Test
+	public void testCreateWithAttachments() {
+		FormTemplate template = newTemplate("NF Standard DAR").setAttachments(List.of("987", "654"));
+
+		// call under test
+		FormTemplate created = formTemplateDao.create(userId, template);
+
+		assertEquals(List.of("987", "654"), created.getAttachments());
+		assertTemplateEquals(created, formTemplateDao.getVersion(Long.parseLong(created.getId()), 1L).get());
+	}
+
+	@Test
+	public void testGetAttachmentFileHandleIds() {
+		FormTemplate nf = formTemplateDao.create(userId, newTemplate("NF Standard DAR").setAttachments(List.of("111", "222")));
+		// The second version stops listing 111 and is deprecated.
+		formTemplateDao.createNewVersion(userId, newTemplate("NF Standard DAR").setId(nf.getId()).setVersionNumber(2L)
+				.setDeprecated(true).setAttachments(List.of("222", "333")));
+		FormTemplate ad = formTemplateDao.create(userId, newTemplate("AD Standard DAR").setAttachments(List.of("444")));
+
+		List<String> fileHandleIds = List.of("111", "333", "444", "555");
+
+		// call under test
+		Set<String> nfResult = formTemplateDao.getAttachmentFileHandleIds(Long.parseLong(nf.getId()), fileHandleIds);
+
+		// 111 is only listed by the first version, 333 only by the deprecated version, 444 only by another
+		// template and 555 by no template.
+		assertEquals(Set.of("111", "333"), nfResult);
+
+		// call under test
+		Set<String> adResult = formTemplateDao.getAttachmentFileHandleIds(Long.parseLong(ad.getId()), fileHandleIds);
+
+		assertEquals(Set.of("444"), adResult);
+	}
+
+	@Test
+	public void testGetAttachmentFileHandleIdsWithEmptyFileHandleIds() {
+		FormTemplate created = formTemplateDao.create(userId, newTemplate("NF Standard DAR").setAttachments(List.of("111")));
+
+		// call under test
+		Set<String> result = formTemplateDao.getAttachmentFileHandleIds(Long.parseLong(created.getId()), List.of());
+
+		assertEquals(Set.of(), result);
+	}
+
+	@Test
+	public void testGetAttachmentFileHandleIdsWithNoAttachments() {
+		FormTemplate created = formTemplateDao.create(userId, newTemplate("NF Standard DAR"));
+		formTemplateDao.create(userId, newTemplate("AD Standard DAR").setAttachments(List.of("111")));
+
+		// call under test
+		Set<String> result = formTemplateDao.getAttachmentFileHandleIds(Long.parseLong(created.getId()), List.of("111", "987"));
+
+		assertEquals(Set.of(), result);
+	}
+
+	@Test
+	public void testListVersions() {
+		Long nfId = createThreeVersions("NF Standard DAR");
+		Long adId = createThreeVersions("AD Standard DAR");
+
+		// call under test
+		List<FormTemplateVersionInfo> nfVersions = formTemplateDao.listVersions(nfId, 10L, 0L);
+
+		assertEquals(List.of(versionInfo(nfId, 3L, false), versionInfo(nfId, 2L, true), versionInfo(nfId, 1L, false)),
+				nfVersions);
+
+		// call under test
+		List<FormTemplateVersionInfo> adVersions = formTemplateDao.listVersions(adId, 10L, 0L);
+
+		assertEquals(List.of(versionInfo(adId, 3L, false), versionInfo(adId, 2L, true), versionInfo(adId, 1L, false)),
+				adVersions);
+	}
+
+	@Test
+	public void testListVersionsWithLimitAndOffset() {
+		Long id = createThreeVersions("NF Standard DAR");
+		createThreeVersions("AD Standard DAR");
+
+		// call under test
+		List<FormTemplateVersionInfo> firstPage = formTemplateDao.listVersions(id, 2L, 0L);
+
+		assertEquals(List.of(versionInfo(id, 3L, false), versionInfo(id, 2L, true)), firstPage);
+
+		// call under test
+		List<FormTemplateVersionInfo> secondPage = formTemplateDao.listVersions(id, 2L, 2L);
+
+		assertEquals(List.of(versionInfo(id, 1L, false)), secondPage);
+
+		// call under test
+		List<FormTemplateVersionInfo> pastTheEnd = formTemplateDao.listVersions(id, 2L, 3L);
+
+		assertEquals(List.of(), pastTheEnd);
+	}
+
+	@Test
+	public void testListVersionsWithNonExistentId() {
+		formTemplateDao.create(userId, newTemplate("NF Standard DAR"));
+
+		// call under test
+		assertEquals(List.of(), formTemplateDao.listVersions(-1L, 10L, 0L));
+	}
+
+	/**
+	 * Creates a template with three versions, where only the second is deprecated.
+	 *
+	 * @return The id of the template.
+	 */
+	private Long createThreeVersions(String name) {
+		FormTemplate first = formTemplateDao.create(userId, newTemplate(name));
+		formTemplateDao.createNewVersion(userId,
+				newTemplate(name).setId(first.getId()).setVersionNumber(2L).setDeprecated(true));
+		formTemplateDao.createNewVersion(userId, newTemplate(name).setId(first.getId()).setVersionNumber(3L));
+		return Long.parseLong(first.getId());
+	}
+
+	private static FormTemplateVersionInfo versionInfo(Long templateId, Long versionNumber, boolean deprecated) {
+		return new FormTemplateVersionInfo().setTemplateId(templateId.toString()).setVersionNumber(versionNumber)
+				.setDeprecated(deprecated);
 	}
 
 	/**

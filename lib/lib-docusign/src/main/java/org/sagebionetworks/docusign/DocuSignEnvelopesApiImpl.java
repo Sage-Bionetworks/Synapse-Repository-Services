@@ -1,5 +1,6 @@
 package org.sagebionetworks.docusign;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 
@@ -10,6 +11,8 @@ import com.docusign.esign.api.FoldersApi;
 import com.docusign.esign.client.ApiClient;
 import com.docusign.esign.model.Envelope;
 import com.docusign.esign.model.EnvelopeDefinition;
+import com.docusign.esign.model.EnvelopeDocument;
+import com.docusign.esign.model.EnvelopeDocumentsResult;
 import com.docusign.esign.model.EnvelopeSummary;
 import com.docusign.esign.model.EnvelopesInformation;
 import com.docusign.esign.model.FoldersRequest;
@@ -113,6 +116,24 @@ class DocuSignEnvelopesApiImpl implements DocuSignEnvelopesApi {
 	}
 
 	@Override
+	public EnvelopesInformation listStatusChangesSince(Instant fromDate, List<String> statuses, int startPosition,
+			int count) {
+		return retryHelper.executeWithRetry(accessToken -> {
+			ApiClient apiClient = new ApiClient(config.getBasePath());
+			apiClient.addDefaultHeader("Authorization", "Bearer " + accessToken);
+			EnvelopesApi envelopesApi = new EnvelopesApi(apiClient);
+			EnvelopesApi.ListStatusChangesOptions options = envelopesApi.new ListStatusChangesOptions();
+			options.setFromDate(fromDate.toString());
+			// The date bounds when the status changed, rather than when the envelope was created or sent
+			options.setFromToStatus("changed");
+			options.setStatus(String.join(",", statuses));
+			options.setStartPosition(Integer.toString(startPosition));
+			options.setCount(Integer.toString(count));
+			return envelopesApi.listStatusChanges(config.getAccountId(), options);
+		});
+	}
+
+	@Override
 	public void updateRecipients(String envelopeId, Recipients recipients, boolean resend) {
 		retryHelper.executeWithRetry(accessToken -> {
 			ApiClient apiClient = new ApiClient(config.getBasePath());
@@ -193,6 +214,18 @@ class DocuSignEnvelopesApiImpl implements DocuSignEnvelopesApi {
 			apiClient.addDefaultHeader("Authorization", "Bearer " + accessToken);
 			EnvelopesApi envelopesApi = new EnvelopesApi(apiClient);
 			return envelopesApi.listTemplates(config.getAccountId(), envelopeId);
+		});
+	}
+
+	@Override
+	public List<EnvelopeDocument> listDocuments(String envelopeId) {
+		return retryHelper.executeWithRetry(accessToken -> {
+			ApiClient apiClient = new ApiClient(config.getBasePath());
+			apiClient.addDefaultHeader("Authorization", "Bearer " + accessToken);
+			EnvelopesApi envelopesApi = new EnvelopesApi(apiClient);
+			EnvelopeDocumentsResult result = envelopesApi.listDocuments(config.getAccountId(), envelopeId);
+			return result == null || result.getEnvelopeDocuments() == null ? Collections.<EnvelopeDocument>emptyList()
+					: result.getEnvelopeDocuments();
 		});
 	}
 

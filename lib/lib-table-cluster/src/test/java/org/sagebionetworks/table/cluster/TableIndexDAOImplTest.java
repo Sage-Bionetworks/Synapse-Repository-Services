@@ -5600,4 +5600,75 @@ public class TableIndexDAOImplTest {
 		}).getMessage();
 		assertEquals("handler is required.", message);
 	}
+
+	@Test
+	public void testCreateFunctionsIfDoNotExistWithExistingFunctions() {
+		// The connection factory has already created the functions, so creating them again is a no-op.
+		// call under test
+		tableIndexDAO.createFunctionsIfDoNotExist();
+
+		assertEquals(5L, selectLong("SELECT aggregateCountRound(8, 5)"));
+	}
+
+	@Test
+	public void testAggregateCountRound() {
+		// call under test
+		assertEquals(0L, selectLong("SELECT aggregateCountRound(0, 5)"));
+		assertEquals(0L, selectLong("SELECT aggregateCountRound(4, 5)"));
+		assertEquals(5L, selectLong("SELECT aggregateCountRound(5, 5)"));
+		assertEquals(5L, selectLong("SELECT aggregateCountRound(9, 5)"));
+		assertEquals(210L, selectLong("SELECT aggregateCountRound(214, 10)"));
+	}
+
+	@Test
+	public void testAggregateCountBinnedNoiseWithZero() {
+		// call under test
+		assertEquals(0L, selectLong("SELECT aggregateCountBinnedNoise(0, 10, 2, 5)"));
+	}
+
+	@Test
+	public void testAggregateCountBinnedNoiseStaysWithinBinAndAtOrAboveThreshold() {
+		// A wide scale pushes many values to the edges, so the clamps are exercised.
+		// call under test
+		List<Map<String, Object>> rows = tableIndexDAO.getConnection().queryForList(
+				"WITH RECURSIVE n (i) AS (SELECT 5 UNION ALL SELECT i + 1 FROM n WHERE i < 300)"
+						+ " SELECT i, aggregateCountBinnedNoise(i, 10, 100, 5) AS released FROM n");
+		assertEquals(296, rows.size());
+		for (Map<String, Object> row : rows) {
+			long count = ((Number) row.get("i")).longValue();
+			long released = ((Number) row.get("released")).longValue();
+			long lowerBound = (count / 10) * 10;
+			assertTrue(released >= Math.max(lowerBound, 5L) && released <= lowerBound + 9, count + " released as " + released);
+		}
+	}
+
+	@Test
+	public void testAggregateCountBinnedNoiseIsDrawnPerRow() {
+		// call under test
+		List<Long> released = tableIndexDAO.getConnection().queryForList(
+				"WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)"
+						+ " SELECT aggregateCountBinnedNoise(1234, 100, 20, 5) FROM n",
+				Long.class);
+		assertEquals(200, released.size());
+		assertTrue(released.stream().distinct().count() > 1, released.toString());
+	}
+
+	@Test
+	public void testAggregateCountBinnedNoiseAveragesToTheBinMidpoint() {
+		// Averaging many draws of two different counts from the same bin converges on the bin's midpoint, so
+		// averaging recovers the bin and nothing finer. Scale 20 in a bin of 100 gives each draw a standard
+		// deviation of about 26, so the mean of 1000 draws (the default recursion limit) lies well within 3 of the
+		// midpoint.
+		String sql = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)"
+				+ " SELECT AVG(aggregateCountBinnedNoise(?, 100, 20, 5)) FROM n";
+		// call under test
+		Double low = tableIndexDAO.getConnection().queryForObject(sql, Double.class, 1201L);
+		Double high = tableIndexDAO.getConnection().queryForObject(sql, Double.class, 1298L);
+		assertEquals(1249.5, low, 3.0);
+		assertEquals(1249.5, high, 3.0);
+	}
+
+	private long selectLong(String sql) {
+		return tableIndexDAO.getConnection().queryForObject(sql, Long.class);
+	}
 }

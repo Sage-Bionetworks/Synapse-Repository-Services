@@ -21,7 +21,6 @@
 	<aop:aspectj-autoproxy />
 
 	<import resource="classpath:upload-dao.spb.xml" />
-	<import resource="classpath:kinesis-spb.xml" />
 	<import resource="classpath:grid-db-spb.xml" />
 	
 	<bean id="random" class="java.util.Random" />
@@ -278,6 +277,11 @@
 			<property name="id" value="8" />
 			<property name="name" value="Synapse Portal Managers" />
 			<property name="description" value="Team for users authorized to make changes to portals" />
+		</bean>
+		<bean class="org.sagebionetworks.repo.model.principal.BootstrapTeam">
+			<property name="id" value="9" />
+			<property name="name" value="Synapse Read-Only Impersonators" />
+			<property name="description" value="Team for users authorized to obtain a read-only access token to act as another user" />
 		</bean>
        </util:list>
 		

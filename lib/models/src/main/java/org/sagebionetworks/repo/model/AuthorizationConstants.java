@@ -24,7 +24,8 @@ public class AuthorizationConstants {
 		SYNAPSE_TESTING_GROUP(6L),
 		SAGE_BIONETWORKS(273957L), // All Sage employees.
 		PLAN_MANAGERS(7L),
-		PORTAL_MANAGERS(8L); // Users that can manage Portals
+		PORTAL_MANAGERS(8L), // Users that can manage Portals
+		READ_ONLY_IMPERSONATORS(9L); // Users that can obtain a read-only token to act as another user
 
 		private final long principalId;
 		
@@ -61,6 +62,9 @@ public class AuthorizationConstants {
 
 	// A header indicating the method of authorization used that's injected by the Authentication filter
 	public static final String SYNAPSE_AUTHENTICATION_METHOD_HEADER_NAME = "authenticationMethod";
+
+	// A header carrying the ID of the user acting as the authenticated user (read-only impersonation), injected by the Authentication filter
+	public static final String SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME = "impersonatingUserId";
 	
 	public static final String TERMS_OF_USE_URI = "/termsOfUse";
 
@@ -94,15 +98,6 @@ public class AuthorizationConstants {
 	 * use a token parameter which is then validated to determine if the user is anonymous
 	 */
 	public static final String ANONYMOUS_PARAM = "anonymous";
-	
-	/**
-	 * A header naming the identity provider that authenticated the caller, taken from the access token
-	 * and injected by the Authentication filter. Like the other authorization headers it is stripped
-	 * from the incoming request before being set, so a caller cannot supply their own. Absent when
-	 * nothing authenticated the caller, as for an anonymous request, and absent on tokens issued before
-	 * the provider was recorded.
-	 */
-	public static final String SYNAPSE_IDENTITY_PROVIDER_HEADER_NAME = "identityProvider";
 	
 	/**
 	 * The name of the client make the REST call. For a few calls, behavior will change depending on domain (at the
@@ -228,6 +223,12 @@ public class AuthorizationConstants {
 	 */
 	public static final long ACCESS_TOKEN_EXPIRATION_TIME_SECONDS = 3600*72L; // 3 days
 
+	/**
+	 * The time, in seconds, that a read-only impersonation access token lasts. Deliberately shorter than a normal
+	 * access token (PLFM-8415).
+	 */
+	public static final long READ_ONLY_IMPERSONATION_TOKEN_EXPIRATION_TIME_SECONDS = 3600*24L; // 24 hours
+
 	
 	/**
 	 * Request parameters for the Synapse OAuth server, defined by
@@ -288,5 +289,7 @@ public class AuthorizationConstants {
 	public static final String ERR_MSG_ACCESS_DENIED = "Access denied.";
 	public static final String ERR_MSG_CANNOT_REMOVE_ACL_OF_PROJECT = "Cannot remove the ACL of a project";
 	public static final String ERR_MSG_YOU_NEED_TWO_FA = "You need to enable two factor authentication to access the requested entity.";
+	public static final String ERR_MSG_REQUEST_IDENTITY_PROVIDER_NOT_ACCEPTED = "A data access request for this access requirement can only be created after signing in through one of the identity providers it accepts.";
+	public static final String ERR_MSG_IDENTITY_PROVIDER_NOT_ACCEPTED = "The requested entity can only be accessed after signing in through one of the identity providers its access requirements accept.";
 	
 }

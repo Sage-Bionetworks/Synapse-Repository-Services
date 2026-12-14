@@ -504,6 +504,16 @@ public class GridEventBrokerWorkerIntegrationTest {
 						.setSchema(importSchema),
 				(GridCsvImportResponse response) -> assertNotNull(response), MAX_WAIT_MS);
 
+		// The import job finishes before the internal replica applies its patch. Truncating while that patch is
+		// still being applied lets its transaction commit a clock into the emptied index, so the rebuilt replica
+		// skips the snapshot and the export below never finds a header.
+		TimeUtils.waitFor(MAX_WAIT_MS, 1000L, () -> {
+			Optional<GridHeader> op = gridViewManager.readHeader(session.getSessionId(), INTERNAL_REPLICA_ID);
+			int rowCount = op.map(header -> gridViewManager.querySinglePage(header, new QueryElement()).size()).orElse(0);
+			System.out.println("Waiting for the imported row, current count: " + rowCount);
+			return Pair.create(rowCount == 4, null);
+		});
+
 		// Simulate migration to a new stack: delete all grid index data.
 		gridIndexDao.truncateAll();
 

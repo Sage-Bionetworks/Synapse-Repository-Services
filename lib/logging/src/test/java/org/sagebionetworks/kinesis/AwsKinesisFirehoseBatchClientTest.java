@@ -1,10 +1,16 @@
 package org.sagebionetworks.kinesis;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -21,9 +27,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.cloudwatch.Consumer;
+import org.sagebionetworks.cloudwatch.ProfileData;
 
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.services.cloudwatch.model.StandardUnit;
 import software.amazon.awssdk.services.firehose.FirehoseClient;
+import software.amazon.awssdk.services.firehose.model.FirehoseException;
 import software.amazon.awssdk.services.firehose.model.PutRecordBatchRequest;
 import software.amazon.awssdk.services.firehose.model.PutRecordBatchResponse;
 import software.amazon.awssdk.services.firehose.model.PutRecordBatchResponseEntry;
@@ -38,6 +48,9 @@ public class AwsKinesisFirehoseBatchClientTest {
 	@Mock
 	private FirehoseClient mockKinesisFirehoseClient;
 
+	@Mock
+	private Consumer mockConsumer;
+
 	@InjectMocks
 	private AwsKinesisFirehoseBatchClientImpl kinesisFirehoseBatchClient;
 
@@ -47,12 +60,16 @@ public class AwsKinesisFirehoseBatchClientTest {
 	@Captor
 	private ArgumentCaptor<PutRecordBatchRequest> requestCaptor;
 
+	@Captor
+	private ArgumentCaptor<List<ProfileData>> metricCaptor;
+
 	private String streamName;
 	private long maxRetryDelay = 1;
 
 	@BeforeEach
 	public void before() {
 		streamName = "someStream";
+		when(mockStackConfig.getStackInstance()).thenReturn("123");
 		when(mockStackConfig.getKinesisMaxRetryDelay()).thenReturn(maxRetryDelay);
 		kinesisFirehoseBatchClient.configure(mockStackConfig);
 	}
@@ -75,6 +92,7 @@ public class AwsKinesisFirehoseBatchClientTest {
 		verify(mockKinesisFirehoseClient).putRecordBatch(
 				PutRecordBatchRequest.builder().deliveryStreamName(streamName).records(record).build()
 		);
+		verifyNoInteractions(mockConsumer);
 	}
 
 	@Test
@@ -149,6 +167,8 @@ public class AwsKinesisFirehoseBatchClientTest {
 		assertEquals("The batch of records exceeds the maximum allowed request size of " + AwsKinesisFirehoseConstants.REQUEST_SIZE_LIMIT, errorMessage);
 
 		verifyNoMoreInteractions(mockKinesisFirehoseClient);
+		// Invalid requests are not delivery failures
+		verifyNoInteractions(mockConsumer);
 	}
 
 	@Test
@@ -191,6 +211,8 @@ public class AwsKinesisFirehoseBatchClientTest {
 		assertEquals(Arrays.asList(blob2), secondRequest.records());
 
 		verifyNoMoreInteractions(mockKinesisFirehoseClient);
+		// A batch delivered after a retry is not a failure
+		verifyNoInteractions(mockConsumer);
 	}
 
 	@Test
@@ -273,6 +295,65 @@ public class AwsKinesisFirehoseBatchClientTest {
 		assertEquals("Failed to deliver a batch of 1 kinesis records to stream someStream after 10 retries.", message);
 
 		verify(mockKinesisFirehoseClient, times(10)).putRecordBatch(any(PutRecordBatchRequest.class));
+		verifyDeliveryFailureMetric();
+	}
+
+	@Test
+	public void testSendBatchWithClientException() {
+		when(mockRecord.getRecord()).thenReturn(Record.builder().build());
+		List<AwsKinesisRecord> batch = Collections.singletonList(mockRecord);
+
+		FirehoseException clientException = (FirehoseException) FirehoseException.builder().message("Some failure").build();
+
+		when(mockKinesisFirehoseClient.putRecordBatch(any(PutRecordBatchRequest.class))).thenThrow(clientException);
+
+		FirehoseException result = assertThrows(FirehoseException.class, () -> {
+			// method under test
+			kinesisFirehoseBatchClient.sendBatch(streamName, batch);
+		});
+
+		assertSame(clientException, result);
+
+		verifyDeliveryFailureMetric();
+	}
+
+	@Test
+	public void testSendBatchWithMetricFailure() {
+		when(mockRecord.getRecord()).thenReturn(Record.builder().build());
+		List<AwsKinesisRecord> batch = Collections.singletonList(mockRecord);
+
+		FirehoseException clientException = (FirehoseException) FirehoseException.builder().message("Some failure").build();
+
+		when(mockKinesisFirehoseClient.putRecordBatch(any(PutRecordBatchRequest.class))).thenThrow(clientException);
+		doThrow(new IllegalStateException("Metric failure")).when(mockConsumer).addProfileData(anyList());
+
+		FirehoseException result = assertThrows(FirehoseException.class, () -> {
+			// method under test
+			kinesisFirehoseBatchClient.sendBatch(streamName, batch);
+		});
+
+		// The metric failure does not hide the original exception
+		assertSame(clientException, result);
+	}
+
+	private void verifyDeliveryFailureMetric() {
+		verify(mockConsumer).addProfileData(metricCaptor.capture());
+
+		List<ProfileData> metrics = metricCaptor.getValue();
+
+		assertEquals(2, metrics.size());
+
+		for (ProfileData metric : metrics) {
+			assertEquals("Kinesis Firehose - 123", metric.getNamespace());
+			assertEquals("DeliveryFailure", metric.getName());
+			assertEquals(1.0, metric.getValue());
+			assertEquals(StandardUnit.COUNT.toString(), metric.getUnit());
+			assertNotNull(metric.getTimestamp());
+		}
+
+		// The first one has no dimensions, so that a single alarm can cover all the streams
+		assertNull(metrics.get(0).getDimension());
+		assertEquals(Collections.singletonMap("streamName", streamName), metrics.get(1).getDimension());
 	}
 
 }

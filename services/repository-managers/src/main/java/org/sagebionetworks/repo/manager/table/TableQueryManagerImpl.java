@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.stream.Collectors;
@@ -24,6 +25,7 @@ import org.sagebionetworks.repo.manager.table.query.CohortCapture;
 import org.sagebionetworks.repo.manager.table.query.CohortQueryValidator;
 import org.sagebionetworks.repo.manager.table.query.CountQuery;
 import org.sagebionetworks.repo.manager.table.query.FacetQueries;
+import org.sagebionetworks.repo.manager.table.query.QidColumns;
 import org.sagebionetworks.repo.manager.table.query.QueryContext;
 import org.sagebionetworks.repo.manager.table.query.QueryExecutor;
 import org.sagebionetworks.repo.manager.table.query.QueryTranslations;
@@ -38,13 +40,16 @@ import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
 import org.sagebionetworks.repo.model.dao.table.RowHandler;
+import org.sagebionetworks.repo.model.dao.table.TableType;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.ActionsRequiredDao;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.EntityActionRequiredCallback;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.FilesBatchProvider;
 import org.sagebionetworks.repo.model.download.ActionRequiredCount;
 import org.sagebionetworks.repo.model.entity.IdAndVersion;
+import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.semaphore.LockContext;
 import org.sagebionetworks.repo.model.semaphore.LockContext.ContextType;
+import org.sagebionetworks.repo.model.table.AggregateResultSummary;
 import org.sagebionetworks.repo.model.table.CohortDefinition;
 import org.sagebionetworks.repo.model.table.ColumnCohortFilter;
 import org.sagebionetworks.repo.model.table.ColumnModel;
@@ -77,6 +82,7 @@ import org.sagebionetworks.table.cluster.CachedQueryRequest;
 import org.sagebionetworks.table.cluster.CohortExpander;
 import org.sagebionetworks.table.cluster.CombinedQuery;
 import org.sagebionetworks.table.cluster.ConnectionFactory;
+import org.sagebionetworks.table.cluster.CountPostProcessing;
 import org.sagebionetworks.table.cluster.QueryTranslator;
 import org.sagebionetworks.table.cluster.ResolvedCohort;
 import org.sagebionetworks.table.cluster.SchemaProvider;
@@ -90,12 +96,14 @@ import org.sagebionetworks.table.cluster.utils.TableModelUtils;
 import org.sagebionetworks.table.query.ParseException;
 import org.sagebionetworks.table.query.TableQueryParser;
 import org.sagebionetworks.table.query.model.ColumnReference;
+import org.sagebionetworks.table.query.model.HasAggregate;
 import org.sagebionetworks.table.query.model.InPredicate;
 import org.sagebionetworks.table.query.model.Pagination;
 import org.sagebionetworks.table.query.model.QueryExpression;
 import org.sagebionetworks.table.query.model.QuerySpecification;
 import org.sagebionetworks.table.query.model.TextMatchesPredicate;
 import org.sagebionetworks.table.query.model.WhereClause;
+import org.sagebionetworks.util.SerializationUtils;
 import org.sagebionetworks.util.ValidateArgument;
 import org.sagebionetworks.util.csv.CSVWriterStream;
 import org.sagebionetworks.util.progress.ProgressCallback;
@@ -110,6 +118,10 @@ public class TableQueryManagerImpl implements TableQueryManager {
 	public static final long MAX_ROWS_PER_CALL = 100;
 	public static final long ACTIONS_REQUIRED_BATCH_SIZE = 10_000;
 	public static final long MAX_ACTIONS_REQUIRED = 50;
+	public static final String ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED = "You have aggregate-only access to the source of this table,"
+			+ " so you may only query a VirtualTable approved for aggregate reads of that source, referenced without a version";
+	public static final String ERR_MSG_AGGREGATE_ONLY_CALLER_AGGREGATION = "You have aggregate-only access to the source of this table,"
+			+ " so your query may not use an aggregate function, GROUP BY or DISTINCT";
 
 	/**
 	 * Why a query runs. Package-private so that no request can select any mode but {@link #STANDARD}.
@@ -288,6 +300,12 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			// Aggregate-only access: the ACT-bound configuration governs the query. A
 			// request-supplied preview configuration is ignored for these users.
 			aggregateDataConfiguration = aggregateConfiguration.get();
+			// Binding enforces this; the source rules are keyed by it, so a mismatch fails closed.
+			String boundSourceId = readStatus.getAggregateDataSourceId().get();
+			if (!KeyFactory.stringToKey(boundSourceId).equals(KeyFactory.stringToKey(aggregateDataConfiguration.getSourceTableId()))) {
+				throw new IllegalStateException("The aggregate data configuration bound to " + boundSourceId
+						+ " names a different source table: " + aggregateDataConfiguration.getSourceTableId());
+			}
 		} else {
 			// Either fully authorized or denied with no aggregate fallback: this preserves
 			// the standard denial and is a no-op when the read is authorized.
@@ -300,7 +318,11 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			aggregateDataConfiguration = options.getAggregateDataPreview().orElse(null);
 			if (aggregateDataConfiguration != null) {
 				aggregateDataConfigurationValidator.validate(aggregateDataConfiguration);
+				validatePreviewSourceInLineage(indexDescription, aggregateDataConfiguration.getSourceTableId());
 			}
+		}
+		if (aggregateDataConfiguration != null) {
+			validateAggregateOnlyRead(model, mode, indexDescription, aggregateDataConfiguration);
 		}
 
 		// 3. Get the table's schema count from the as-built schema (the snapshot's pinned column id
@@ -333,8 +355,8 @@ public class TableQueryManagerImpl implements TableQueryManager {
 		// 5. When this request asks for rows against an aggregate-only source, decide whether any
 		// row-level results may be returned. A request that does not ask for rows always degrades to
 		// the aggregate-only response (gated count + obscured facets) and imposes no restriction.
-		Set<String> qidColumnIds = null;
-		Set<String> aggregateQidColumnIds = null;
+		QidColumns qidColumns = null;
+		QidColumns inlinedSourceQidColumns = null;
 		if (options.runQuery() && aggregateDataConfiguration != null) {
 			List<String> quasiIdentifierColumnNames = aggregateDataConfiguration.getQuasiIdentifierColumnNames();
 			if (quasiIdentifierColumnNames == null || quasiIdentifierColumnNames.isEmpty()) {
@@ -351,13 +373,19 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			// reaches a QID through renaming or a chain of objects is still recognized.
 			// A cohort's selected QID values are captured server-side and never returned, so a cohort
 			// is exempt; its distinct-value threshold gate takes the place of this restriction.
-			// A preview replaces every bound configuration, so the preview's own quasi-identifiers decide.
 			if (QueryMode.STANDARD.equals(mode)) {
-				qidColumnIds = aggregateConfiguration.isPresent() ? aggregateQidColumnResolver.resolve(indexDescription)
-						: aggregateQidColumnResolver.resolveWithPreview(indexDescription, aggregateDataConfiguration);
-				aggregateQidColumnIds = aggregateQidColumnResolver.resolveAggregates(indexDescription, qidColumnIds);
+				qidColumns = resolveQidColumns(indexDescription, aggregateConfiguration.isPresent(),
+						aggregateDataConfiguration);
+				inlinedSourceQidColumns = resolveInlinedSourceQidColumns(preprocessedModel,
+						aggregateConfiguration.isPresent(), aggregateDataConfiguration);
 			}
 		}
+		// The counts released in the rows, and the defining-SQL counts a facet reads as its values, are
+		// obscured the way the facets and the total count are.
+		boolean releasesCountsInSql = qidColumns != null || options.returnFacets();
+		CountPostProcessing countPostProcessing = aggregateDataConfiguration != null && releasesCountsInSql
+				? getCountPostProcessing(aggregateDataConfiguration)
+				: null;
 
 		QueryContext expansion = QueryContext.builder()
 			.setStartingSql(preprocessedModel.toSql())
@@ -374,12 +402,130 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			.setSort(query.getSort())
 			.setIncludeEntityEtag(query.getIncludeEntityEtag())
 			.setAggregateDataConfiguration(aggregateDataConfiguration)
-			.setQidColumnIds(qidColumnIds)
-			.setAggregateQidColumnIds(aggregateQidColumnIds)
+			.setQidColumns(qidColumns)
+			.setInlinedSourceQidColumns(inlinedSourceQidColumns)
 			.setCohorts(cohorts)
+			.setCountPostProcessing(countPostProcessing)
 		.build();
 
 		return new QueryTranslations(expansion, options);
+	}
+
+	/**
+	 * A preview stands in for the binding of its source table, so that table must be the queried object or one
+	 * of its dependencies, whatever the version.
+	 *
+	 * @throws IllegalArgumentException if the source table is not in the lineage of the queried object.
+	 */
+	static void validatePreviewSourceInLineage(QueryIndexDescription indexDescription, String sourceTableId) {
+		Long sourceId = KeyFactory.stringToKey(sourceTableId);
+		ValidateArgument.requirement(isInLineage(indexDescription, sourceId),
+				"aggregateDataConfiguration.sourceTableId must be the queried object or one of its dependencies: "
+						+ sourceTableId);
+	}
+
+	private static boolean isInLineage(QueryIndexDescription indexDescription, Long objectId) {
+		return objectId.equals(indexDescription.getIdAndVersion().getId())
+				|| indexDescription.getDependencies().stream().anyMatch(dependency -> isInLineage(dependency, objectId));
+	}
+
+	/**
+	 * An aggregate-only read, real or previewed, may only query an approved VirtualTable and may aggregate
+	 * only in that VirtualTable's defining SQL.
+	 *
+	 * @param callersQuery               the query as the caller wrote it, before any rewriting.
+	 * @param mode                       {@link QueryMode#COHORT_CAPTURE} when the query is a cohort definition.
+	 * @param indexDescription           the description of the queried object.
+	 * @param aggregateDataConfiguration the configuration of the read.
+	 * @throws UnauthorizedException if the read breaks either rule.
+	 */
+	void validateAggregateOnlyRead(QuerySpecification callersQuery, QueryMode mode, QueryIndexDescription indexDescription,
+			AggregateDataConfiguration aggregateDataConfiguration) {
+		// Checked on every option set and before any rewriting, so the server's own inlining of the defining
+		// SQL and its facet, count and sum queries are never mistaken for the caller's.
+		IdAndVersion queried = IdAndVersion.parse(
+				callersQuery.getSingleTableName().orElseThrow(TableConstants.JOIN_NOT_SUPPORTED_IN_THIS_CONTEXT));
+		validateAggregateOnlyTarget(queried, indexDescription.getTableType(), aggregateDataConfiguration);
+		validateNoCallerAggregation(callersQuery, mode);
+	}
+
+	/**
+	 * An aggregate-only read may only query a VirtualTable the ACT approved for aggregate reads of the
+	 * source, referenced without a version.
+	 *
+	 * @param queried                    the object named by the caller's query.
+	 * @param queriedType                the type of the queried object.
+	 * @param aggregateDataConfiguration the configuration of the read.
+	 * @throws UnauthorizedException if the queried object is versioned or not an approved VirtualTable.
+	 */
+	static void validateAggregateOnlyTarget(IdAndVersion queried, TableType queriedType,
+			AggregateDataConfiguration aggregateDataConfiguration) {
+		List<String> approvedIds = aggregateDataConfiguration.getApprovedVirtualTableIds();
+		// A missing or empty list approves nothing, so the source allows no aggregate-only read.
+		boolean approved = queried.getVersion().isEmpty() && TableType.virtualtable.equals(queriedType)
+				&& approvedIds != null && approvedIds.stream().map(IdAndVersion::parse)
+						.anyMatch(approvedId -> approvedId.getId().equals(queried.getId()));
+		if (!approved) {
+			throw new UnauthorizedException(ERR_MSG_AGGREGATE_ONLY_TARGET_NOT_APPROVED);
+		}
+	}
+
+	/**
+	 * An aggregate-only read may aggregate only in the defining SQL of an approved VirtualTable, never in
+	 * the caller's own query.
+	 *
+	 * @param callersQuery the query as the caller wrote it, before any rewriting.
+	 * @param mode         {@link QueryMode#COHORT_CAPTURE} when the query is a cohort definition.
+	 * @throws UnauthorizedException if the caller's query uses an aggregate function, GROUP BY or DISTINCT.
+	 */
+	static void validateNoCallerAggregation(QuerySpecification callersQuery, QueryMode mode) {
+		// A cohort definition reaches here with the DISTINCT the server adds to its single selected column;
+		// the cohort rules already reject any aggregate the caller wrote in it. The grammar has no HAVING,
+		// so only the server can add one.
+		boolean hasCallerAggregate = callersQuery.stream(HasAggregate.class)
+				.anyMatch(element -> element.isElementAggregate()
+						&& !(QueryMode.COHORT_CAPTURE.equals(mode) && element == callersQuery));
+		if (hasCallerAggregate) {
+			throw new UnauthorizedException(ERR_MSG_AGGREGATE_ONLY_CALLER_AGGREGATION);
+		}
+	}
+
+	/**
+	 * Resolve the queried object's columns that carry a quasi-identifier for an aggregate read.
+	 *
+	 * @param indexDescription           the as-built description of the queried object.
+	 * @param boundConfiguration         true when the configuration is bound to a source the caller has
+	 *                                   aggregate-only access to; false when it is a data manager's preview.
+	 * @param aggregateDataConfiguration the configuration of the read.
+	 */
+	QidColumns resolveQidColumns(QueryIndexDescription indexDescription, boolean boundConfiguration,
+			AggregateDataConfiguration aggregateDataConfiguration) {
+		// A bound configuration is read live from each source the lineage reaches. A preview replaces every
+		// bound configuration, so the preview's own quasi-identifiers decide.
+		return boundConfiguration ? aggregateQidColumnResolver.resolve(indexDescription)
+				: aggregateQidColumnResolver.resolveWithPreview(indexDescription, aggregateDataConfiguration);
+	}
+
+	/**
+	 * Resolve the columns that carry a quasi-identifier of the source read by an inlined VirtualTable's
+	 * defining SQL, since a defining condition filters that source rather than the queried object.
+	 *
+	 * @param preprocessedModel          the query with any VirtualTable inlined as a CTE.
+	 * @param boundConfiguration         true when the configuration is bound to a source the caller has
+	 *                                   aggregate-only access to; false when it is a data manager's preview.
+	 * @param aggregateDataConfiguration the configuration of the read.
+	 * @return the source's quasi-identifier columns, or {@link QidColumns#NONE} when nothing is inlined.
+	 */
+	QidColumns resolveInlinedSourceQidColumns(QueryExpression preprocessedModel, boolean boundConfiguration,
+			AggregateDataConfiguration aggregateDataConfiguration) {
+		Optional<QuerySpecification> inlined = preprocessedModel.getWithListElements()
+				.map(elements -> elements.get(0).getFirstElementOfType(QuerySpecification.class));
+		if (inlined.isEmpty()) {
+			return QidColumns.NONE;
+		}
+		IdAndVersion sourceId = IdAndVersion.parse(
+				inlined.get().getSingleTableName().orElseThrow(TableConstants.JOIN_NOT_SUPPORTED_IN_THIS_CONTEXT));
+		return resolveQidColumns(getQueryIndexDescription(sourceId), boundConfiguration, aggregateDataConfiguration);
 	}
 
 	/**
@@ -470,7 +616,7 @@ public class TableQueryManagerImpl implements TableQueryManager {
 					filtered.getSingleTableName().orElseThrow(TableConstants.JOIN_NOT_SUPPORTED_IN_THIS_CONTEXT));
 			Set<String> qidColumnIds = !aggregateOnly ? Collections.emptySet()
 					: aggregateQidColumnResolver.resolve(
-							filteredId.equals(queriedId) ? indexDescription : getQueryIndexDescription(filteredId));
+							filteredId.equals(queriedId) ? indexDescription : getQueryIndexDescription(filteredId)).all();
 			Optional<ColumnTranslationReference> column = predicate.getLeftHandSide()
 					.getChild() instanceof ColumnReference reference
 							? new TableAndColumnMapper(filtered, schemaProvider).lookupColumnReference(reference)
@@ -623,6 +769,15 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			throws TableUnavailableException, TableFailedException, LockUnavilableException {
 		// build up the response.
 		QueryResultBundle bundle = new QueryResultBundle();
+		// The caller needs the configuration to read the counts: a masked count is below its threshold, and every
+		// other count is post-processed as its facet post-processing describes. An aggregate-only read always
+		// post-processes the count, and fails rather than release an exact count, so post-processing is applied.
+		if (query.isAggregateOnly()) {
+			bundle.setAggregateResultSummary(new AggregateResultSummary()
+					.setAggregateDataConfiguration(SerializationUtils.cloneJSONEntity(query.getAggregateDataConfiguration()
+							.orElseThrow(() -> new IllegalStateException("An aggregate-only query requires an aggregate data configuration"))))
+					.setPostProcessingApplied(true));
+		}
 		if(options.returnColumnModels()) {
 			bundle.setColumnModels(query.getMainQuery().getTranslator().getTableSchema());
 		}
@@ -659,10 +814,7 @@ public class TableQueryManagerImpl implements TableQueryManager {
 				// never reach an aggregate-only caller.
 				FacetPostProcessingConfig config = requireFacetPostProcessingConfig(query);
 				count = facetPostProcessorProvider.getProcessor(config.getAlgorithm()).processCount(count,
-						config.getParameters());
-				bundle.setQueryCountPostProcessingApplied(true);
-			} else {
-				bundle.setQueryCountPostProcessingApplied(false);
+						facetPostProcessingContext(query));
 			}
 			bundle.setQueryCount(count);
 		}
@@ -732,10 +884,7 @@ public class TableQueryManagerImpl implements TableQueryManager {
 			facetResults = facetResults.stream().filter(facet -> !(facet instanceof FacetColumnResultRange))
 					.collect(Collectors.toList());
 			facetResults = facetPostProcessorProvider.getProcessor(config.getAlgorithm())
-					.process(facetResults, config.getParameters());
-			bundle.setFacetPostProcessingApplied(true);
-		} else {
-			bundle.setFacetPostProcessingApplied(false);
+					.process(facetResults, facetPostProcessingContext(query));
 		}
 
 		bundle.setFacets(facetResults);
@@ -746,10 +895,35 @@ public class TableQueryManagerImpl implements TableQueryManager {
 	 * post-processing configuration is a data leak, so throw rather than return exact counts.
 	 */
 	private static FacetPostProcessingConfig requireFacetPostProcessingConfig(QueryTranslations query) {
-		return query.getAggregateDataConfiguration()
-				.map(AggregateDataConfiguration::getFacetPostProcessingConfig)
-				.orElseThrow(() -> new IllegalStateException(
-						"An aggregate-only query requires a facet post-processing configuration"));
+		return requireFacetPostProcessingConfig(query.getAggregateDataConfiguration().orElse(null));
+	}
+
+	private static FacetPostProcessingConfig requireFacetPostProcessingConfig(
+			AggregateDataConfiguration aggregateDataConfiguration) {
+		if (aggregateDataConfiguration == null || aggregateDataConfiguration.getFacetPostProcessingConfig() == null) {
+			throw new IllegalStateException("An aggregate-only query requires a facet post-processing configuration");
+		}
+		return aggregateDataConfiguration.getFacetPostProcessingConfig();
+	}
+
+	/**
+	 * The SQL form of the configuration's facet post-processing. Fails closed like the facets and the total
+	 * count: without a post-processing configuration the row counts would be released exact.
+	 */
+	CountPostProcessing getCountPostProcessing(AggregateDataConfiguration aggregateDataConfiguration) {
+		FacetPostProcessingConfig config = requireFacetPostProcessingConfig(aggregateDataConfiguration);
+		return facetPostProcessorProvider.getProcessor(config.getAlgorithm())
+				.getCountPostProcessing(facetPostProcessingContext(aggregateDataConfiguration));
+	}
+
+	private static FacetPostProcessingContext facetPostProcessingContext(QueryTranslations query) {
+		return facetPostProcessingContext(query.getAggregateDataConfiguration().orElse(null));
+	}
+
+	private static FacetPostProcessingContext facetPostProcessingContext(
+			AggregateDataConfiguration aggregateDataConfiguration) {
+		FacetPostProcessingConfig config = requireFacetPostProcessingConfig(aggregateDataConfiguration);
+		return new FacetPostProcessingContext(config.getParameters(), aggregateDataConfiguration.getSuppressionThreshold());
 	}
 
 	/**
@@ -778,8 +952,16 @@ public class TableQueryManagerImpl implements TableQueryManager {
 		for (Future<FacetColumnResult> future : futures) {
 			try {
 				results.add(future.get());
-			} catch (Exception e) {
-				new IllegalStateException(e);
+			} catch (ExecutionException e) {
+				// Keep the facet query's own exception, so that it maps to the same response as it would have
+				// had it run on this thread.
+				if (e.getCause() instanceof RuntimeException cause) {
+					throw cause;
+				}
+				throw new IllegalStateException(e.getCause());
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException(e);
 			}
 		}
 		return results;

@@ -5,7 +5,7 @@ import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACC
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_CREATED_BY;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_CREATED_ON;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_DUC_FILE_HANDLE_ID;
-import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPES;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPE_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_ETAG;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_DATA_ACCESS_REQUEST_ID;
@@ -52,7 +52,7 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 			new FieldColumn("attachmentsJson", COL_DATA_ACCESS_REQUEST_ATTACHMENTS).withHasFileHandleRef(true).withIsFileHandleIdJsonList(true),
 			new FieldColumn("requestJson", COL_DATA_ACCESS_REQUEST_REQUEST_JSON),
 			new FieldColumn("eDucEnvelopeId", COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPE_ID),
-			new FieldColumn("eDucContentHash", COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH)
+			new FieldColumn("eDucEnvelopesJson", COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPES)
 		};
 
 	/**
@@ -89,7 +89,7 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 	private String attachmentsJson;
 	private String requestJson;
 	private String eDucEnvelopeId;
-	private String eDucContentHash;
+	private String eDucEnvelopesJson;
 
 	@Override
 	public String toString() {
@@ -101,14 +101,14 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 				+ ", irbFileHandleId=" + irbFileHandleId
 				+ ", attachmentsJson=" + attachmentsJson
 				+ ", requestJson=" + requestJson
-				+ ", eDucEnvelopeId=" + eDucEnvelopeId + ", eDucContentHash=" + eDucContentHash + "]";
+				+ ", eDucEnvelopeId=" + eDucEnvelopeId + ", eDucEnvelopesJson=" + eDucEnvelopesJson + "]";
 	}
 
 	@Override
 	public int hashCode() {
 		final int prime = 31;
 		int result = Arrays.hashCode(requestSerialized);
-		result = prime * result + Objects.hash(id, accessRequirementId, researchProjectId, createdBy, createdOn, modifiedBy, modifiedOn, etag, ducFileHandleId, irbFileHandleId, attachmentsJson, requestJson, eDucEnvelopeId, eDucContentHash);
+		result = prime * result + Objects.hash(id, accessRequirementId, researchProjectId, createdBy, createdOn, modifiedBy, modifiedOn, etag, ducFileHandleId, irbFileHandleId, attachmentsJson, requestJson, eDucEnvelopeId, eDucEnvelopesJson);
 		return result;
 	}
 
@@ -135,7 +135,7 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 				&& Objects.equals(attachmentsJson, other.attachmentsJson)
 				&& Objects.equals(requestJson, other.requestJson)
 				&& Objects.equals(eDucEnvelopeId, other.eDucEnvelopeId)
-				&& Objects.equals(eDucContentHash, other.eDucContentHash);
+				&& Objects.equals(eDucEnvelopesJson, other.eDucEnvelopesJson);
 	}
 
 	public Long getId() {
@@ -250,12 +250,12 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 		this.eDucEnvelopeId = eDucEnvelopeId;
 	}
 
-	public String getEDucContentHash() {
-		return eDucContentHash;
+	public String getEDucEnvelopesJson() {
+		return eDucEnvelopesJson;
 	}
 
-	public void setEDucContentHash(String eDucContentHash) {
-		this.eDucContentHash = eDucContentHash;
+	public void setEDucEnvelopesJson(String eDucEnvelopesJson) {
+		this.eDucEnvelopesJson = eDucEnvelopesJson;
 	}
 
 	@Override
@@ -278,7 +278,7 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 				dbo.setAttachmentsJson(rs.getString(COL_DATA_ACCESS_REQUEST_ATTACHMENTS));
 				dbo.setRequestJson(rs.getString(COL_DATA_ACCESS_REQUEST_REQUEST_JSON));
 				dbo.setEDucEnvelopeId(rs.getString(COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPE_ID));
-				dbo.setEDucContentHash(rs.getString(COL_DATA_ACCESS_REQUEST_EDUC_CONTENT_HASH));
+				dbo.setEDucEnvelopesJson(rs.getString(COL_DATA_ACCESS_REQUEST_EDUC_ENVELOPES));
 				return dbo;
 			}
 
@@ -373,7 +373,7 @@ public class DBORequest implements MigratableDatabaseObject<DBORequest, DBOReque
 		dbo.setModifiedOn(backup.getModifiedOn());
 		dbo.setEtag(backup.getEtag());
 		dbo.setEDucEnvelopeId(backup.getEDucEnvelopeId() != null ? backup.getEDucEnvelopeId() : blob.getEDucSignatureEnvelopeId());
-		dbo.setEDucContentHash(backup.getEDucContentHash());
+		dbo.setEDucEnvelopesJson(backup.getEDucEnvelopesJson());
 		dbo.setDucFileHandleId(RequestUtils.toLong(blob.getDucFileHandleId()));
 		dbo.setIrbFileHandleId(RequestUtils.toLong(blob.getIrbFileHandleId()));
 		dbo.setAttachmentsJson(JDOSecondaryPropertyUtils.writeStringListToJson(blob.getAttachments()));

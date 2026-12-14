@@ -619,6 +619,7 @@ public class UrlHelpers {
 	public static final String FORM_TEMPLATE = ACCESS_REQUIREMENT + "/formTemplate";
 	public static final String FORM_TEMPLATE_ID = FORM_TEMPLATE + "/{templateId}";
 	public static final String FORM_TEMPLATE_VERSION = FORM_TEMPLATE_ID + "/version/{versionNumber}";
+	public static final String FORM_TEMPLATE_VERSION_LIST = FORM_TEMPLATE_ID + "/version/list";
 	public static final String FORM_TEMPLATE_SEARCH = FORM_TEMPLATE + "/search";
 
 	public static final String ACCESS_APPROVAL = "/accessApproval";
@@ -1203,6 +1204,8 @@ public class UrlHelpers {
 			ACCESS_REQUIREMENT_WITH_REQUIREMENT_ID + "/submissions";
 	public static final String ACCESS_REQUIREMENT_ID_LIST_APPROVED_SUBMISISON_INFO =
 			ACCESS_REQUIREMENT_WITH_REQUIREMENT_ID + "/approvedSubmissionInfo";
+	public static final String ACCESS_REQUIREMENT_ID_PUBLIC_SUBMISSION_INFO =
+			ACCESS_REQUIREMENT_WITH_REQUIREMENT_ID + "/publicSubmissionInfo";
 	public static final String DATA_ACCESS_SUBMISSION_USER_REQUESTS = DATA_ACCESS_SUBMISSION + "/userRequests";
 	public static final String ACCESS_REQUIREMENT_ID_STATUS =
 			ACCESS_REQUIREMENT_WITH_REQUIREMENT_ID + "/status";
@@ -1239,6 +1242,7 @@ public class UrlHelpers {
 	public static final String AUTH_USER = "/user";
 	public static final String AUTH_USER_PASSWORD = AUTH_USER + "/password";
 	public static final String AUTH_USER_CHANGE_PASSWORD = AUTH_USER + "/changePassword";
+	public static final String AUTH_USER_REDACT_OWN_PROFILE = AUTH_USER + "/redactOwnProfile";
 
 	public static final String AUTH_USER_PASSWORD_EMAIL = AUTH_USER_PASSWORD + "/email";
 	public static final String AUTH_USER_PASSWORD_RESET = AUTH_USER_PASSWORD + "/reset";
@@ -1250,6 +1254,8 @@ public class UrlHelpers {
 	public static final String AUTH_PERSONAL_ACCESS_TOKEN_ID = AUTH_PERSONAL_ACCESS_TOKEN + ID;
 	
 	public static final String AUTH_SESSION_ACCESS_TOKEN = "/sessionAccessToken";
+
+	public static final String AUTH_USER_READ_ONLY_ACCESS_TOKEN = AUTH_USER + "/{targetUserId}/readOnlyAccessToken";
 
 	public static final String AUTH_OAUTH_2 = "/oauth2";
 	public static final String AUTH_OAUTH_2_AUTH_URL = AUTH_OAUTH_2+"/authurl";

@@ -81,7 +81,7 @@
 		},
 		"eDucSignatureEnvelopeId": {
 			"type": "string",
-			"description": "The envelope ID for the routed eDUC signature document."
+			"description": "Server-managed: the envelope ID of the request's current eDUC signature document, which every eDUC operation on the request acts on. When the collaborators of a completed eDUC are amended this is the amendment's envelope; cancelling the amendment reverts it to the envelope that was amended."
 		},
 		"schemaData": {
 			"type": "object",

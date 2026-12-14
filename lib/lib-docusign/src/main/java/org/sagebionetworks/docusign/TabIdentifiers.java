@@ -39,7 +39,7 @@ class TabIdentifiers {
 	// release of the DocuSign SDK is covered without this class having to change. Prefill tabs are
 	// excluded by the same rule: Tabs exposes them as a single container, and being filled in by the
 	// sender rather than by a recipient they have no recipient to be pointed at.
-	private static List<List<?>> tabLists(Tabs tabs) {
+	static List<List<?>> tabLists(Tabs tabs) {
 		List<List<?>> tabLists = new ArrayList<>();
 		for (Method method : Tabs.class.getMethods()) {
 			if (method.getParameterCount() != 0
@@ -66,7 +66,7 @@ class TabIdentifiers {
 		invoke(setter, tab, value);
 	}
 
-	private static Object invoke(Method method, Object target, Object... arguments) {
+	static Object invoke(Method method, Object target, Object... arguments) {
 		try {
 			return method.invoke(target, arguments);
 		} catch (IllegalAccessException | InvocationTargetException e) {

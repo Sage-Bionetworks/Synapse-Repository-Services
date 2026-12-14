@@ -4,7 +4,7 @@ import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
 
 public class AuthorizationUtils {
 
-	private static final String FILE_HANDLE_UNAUTHORIZED_TEMPLATE = "Only the creator of a FileHandle can access it directly by its ID.  FileHandleId = '%1$s', UserId = '%2$s'";
+	public static final String FILE_HANDLE_UNAUTHORIZED_TEMPLATE = "Only the creator of a FileHandle can access it directly by its ID.  FileHandleId = '%1$s', UserId = '%2$s'";
 
 	/**
 	 * returns true iff the user is a certified user
@@ -112,6 +112,18 @@ public class AuthorizationUtils {
 		
 		if (userInfo.getGroups() != null) {
 			return userInfo.getGroups().contains(AuthorizationConstants.BOOTSTRAP_PRINCIPAL.PORTAL_MANAGERS.getPrincipalId());
+		}
+		
+		return false;
+	}
+
+	/**
+	 * Is the given user a member of the read-only impersonators team? Note: there is
+	 * deliberately no administrator bypass.
+	 */
+	public static boolean isReadOnlyImpersonator(UserInfo userInfo) {
+		if (userInfo.getGroups() != null) {
+			return userInfo.getGroups().contains(AuthorizationConstants.BOOTSTRAP_PRINCIPAL.READ_ONLY_IMPERSONATORS.getPrincipalId());
 		}
 		
 		return false;

@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +33,7 @@ import org.sagebionetworks.repo.manager.grid.PatchRowHandler;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowData;
+import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowDataHash;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowMetadata;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowObject;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.RowValidation;
@@ -484,6 +486,64 @@ public class GridReplicaViewManagerImplAutowireTest {
 		assertEquals(validation, fourUpdated.getRowValidationResults());
 	}
 
+	@Test
+	public void testQuerySinglePageWithIncludeDataHash() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		List<RowView> allRows = gridViewManager.querySinglePage(header, 100L, 0L);
+
+		RowView four = allRows.get(4);
+		ValidationResults validation = new ValidationResults().setIsValid(true);
+		setValidationResult(four, JDOSecondaryPropertyUtils.createJSONObjectForEntity(validation)
+				.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+
+		// Select only "b", to show that the hash still covers the whole data vector.
+		QueryElement query = new QueryElement()
+				.setSelect(new SelectByNameElement(new SelectByName().setColumnName("b")))
+				.setIncludeDataHash(true).setLimit(100L).setOffset(0L);
+
+		// call under test
+		List<RowView> page = gridViewManager.querySinglePage(header, query);
+
+		assertEquals(allRows.size(), page.size());
+		for (int i = 0; i < page.size(); i++) {
+			assertEquals(expectedDataHash(allRows.get(i)), page.get(i).getRowObject().getData().getDataHash());
+		}
+		assertEquals("0123456789abcdef", page.get(4).getRowMetadata().getRowValidation().getDataHash());
+		assertEquals(validation, page.get(4).getRowValidationResults());
+		assertNull(page.get(3).getRowMetadata().getRowValidation().getDataHash());
+	}
+
+	@Test
+	public void testQuerySinglePageWithoutIncludeDataHash() throws IOException {
+		writeRowsAsPatches(rows, sessionId, replicaId, schema, MAX_ROW_SIZE_BYTES);
+		GridHeader header = gridViewManager.readHeader(sessionId, replicaId).get();
+		RowView four = gridViewManager.querySinglePage(header, 100L, 0L).get(4);
+		setValidationResult(four, JDOSecondaryPropertyUtils
+				.createJSONObjectForEntity(new ValidationResults().setIsValid(true))
+				.put(RowDataHash.DATA_HASH_KEY, "0123456789abcdef"));
+
+		// call under test
+		RowView fourUpdated = gridViewManager.querySinglePage(header, 100L, 0L).get(4);
+
+		assertNull(fourUpdated.getRowObject().getData().getDataHash());
+		assertNull(fourUpdated.getRowMetadata().getRowValidation().getDataHash());
+	}
+
+	/**
+	 * The hash of a row read with every column selected, in vector index order.
+	 */
+	static String expectedDataHash(RowView row) {
+		ConstantNode[] nodes = row.getRowObject().getData().getNodes();
+		Map<Integer, LogicalTimestamp> cellIds = new HashMap<>();
+		for (int i = 0; i < nodes.length; i++) {
+			if (nodes[i] != null) {
+				cellIds.put(i, nodes[i].getId());
+			}
+		}
+		return RowDataHash.of(cellIds);
+	}
+
 	/**
 	 * Helper to set the validation results for a row.
 	 * 
@@ -491,10 +551,19 @@ public class GridReplicaViewManagerImplAutowireTest {
 	 * @param validation
 	 */
 	void setValidationResult(RowView row, ValidationResults validation) {
+		setValidationResult(row, JDOSecondaryPropertyUtils.createJSONObjectForEntity(validation));
+	}
+
+	/**
+	 * Helper to set the validation result constant of a row.
+	 * 
+	 * @param row
+	 * @param validationJson
+	 */
+	void setValidationResult(RowView row, JSONObject validationJson) {
 		Patch patch = new Patch()
 				.setPatchId(LogicalTimestamp.newIncrement(gridIndexManger.getClock(sessionId, replicaId).get(0), 1));
 
-		JSONObject validationJson = JDOSecondaryPropertyUtils.createJSONObjectForEntity(validation);
 		LogicalTimestamp metadataRef = patch.addNewOperation(Operations.newObject());
 		LogicalTimestamp rowObjectRef = row.getRowObject().getObjectId();
 		patch.addNewOperation(

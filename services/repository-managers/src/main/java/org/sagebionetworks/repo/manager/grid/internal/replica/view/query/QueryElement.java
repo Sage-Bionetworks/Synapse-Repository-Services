@@ -33,6 +33,7 @@ public class QueryElement implements Element {
 	private Long limit;
 	private Long offset;
 	private Boolean includeValidationMessages;
+	private Boolean includeDataHash;
 
 	public QueryElement() {
 		select = List.of(new SelectAllElement());
@@ -60,6 +61,10 @@ public class QueryElement implements Element {
 			// For non-aggregate queries, always include all metadata columns that are needed to map a row into a RowView
 			sqlBuilder.append(" AN_REP, AN_SEQ, `INDEX`, RO_REP, RO_SEQ, VEC_REP, VEC_SEQ,");
 			sqlBuilder.append(" MO_REP, MO_SEQ, SRC_REP, SRC_SEQ, RVC_REP, RVC_SEQ, VAL_RES, SYN_ROW,");
+			if (Boolean.TRUE.equals(includeDataHash)) {
+				// The whole vector, because the hash covers every index of it, not only the selected columns.
+				sqlBuilder.append(" VEC_VAL, VAL_DATA_HASH,");
+			}
 		}
 			
 		// Build a SELECTED_VALS sub-array from the selected columns extracted directly from the CTE VALS array
@@ -162,9 +167,22 @@ public class QueryElement implements Element {
 		return this;
 	}
 
+	/**
+	 * @return true if each row's {@link org.sagebionetworks.repo.manager.grid.internal.replica.model.RowDataHash}
+	 *         and its validation result's stored hash are read. Ignored by aggregate queries.
+	 */
+	public Boolean getIncludeDataHash() {
+		return includeDataHash;
+	}
+
+	public QueryElement setIncludeDataHash(Boolean includeDataHash) {
+		this.includeDataHash = includeDataHash;
+		return this;
+	}
+
 	@Override
 	public int hashCode() {
-		return Objects.hash(groupBy, includeValidationMessages, limit, offset, orderBy, select, where);
+		return Objects.hash(groupBy, includeDataHash, includeValidationMessages, limit, offset, orderBy, select, where);
 	}
 
 	@Override
@@ -177,6 +195,7 @@ public class QueryElement implements Element {
 			return false;
 		QueryElement other = (QueryElement) obj;
 		return Objects.equals(groupBy, other.groupBy) && includeValidationMessages == other.includeValidationMessages
+				&& Objects.equals(includeDataHash, other.includeDataHash)
 				&& Objects.equals(limit, other.limit) && Objects.equals(offset, other.offset)
 				&& Objects.equals(orderBy, other.orderBy) && Objects.equals(select, other.select)
 				&& Objects.equals(where, other.where);
@@ -186,7 +205,7 @@ public class QueryElement implements Element {
 	public String toString() {
 		return "QueryElement [select=" + select + ", where=" + where + ", groupBy=" + groupBy + ", orderBy=" + orderBy
 				+ ", limit=" + limit + ", offset=" + offset + ", includeValidationMessages=" + includeValidationMessages
-				+ "]";
+				+ ", includeDataHash=" + includeDataHash + "]";
 	}
 
 	public boolean isAggregate() {

@@ -4,9 +4,7 @@
 	xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-3.0.xsd">
 
 	<import resource="classpath:private/managers-spb.xml" />
-	<!-- Load the single cloudwatch consumer -->
-	<import resource="classpath:cloudwatch-spb.xml" />
-	<!-- Markdown service beans are auto-wired via MarkdownClientConfiguration @Configuration class -->
+	<!-- Markdown, kinesis and the single cloudwatch consumer beans are imported by the ManagerConfiguration @Configuration class -->
 	<import resource="classpath:doi-spb.xml" />
 
 </beans>

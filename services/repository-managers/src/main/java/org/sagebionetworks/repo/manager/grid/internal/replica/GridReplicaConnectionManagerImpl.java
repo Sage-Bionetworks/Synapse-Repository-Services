@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.manager.grid.internal.replica;
 
 import java.util.UUID;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.repo.manager.grid.response.InternalReplicaToHubEventPublisher;
@@ -27,6 +28,14 @@ import software.amazon.awssdk.services.sns.model.PublishRequest;
 public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionManager {
 
 	private static final Logger log = LogManager.getLogger(GridReplicaConnectionManagerImpl.class);
+
+	/**
+	 * The most changed IDs in one change set message. At
+	 * {@link ReplicaChangeSet#MAX_ID_JSON_BYTES} each they fill at most 200 KiB;
+	 * SNS accepts 256 KiB per message, and the rest is room for the session,
+	 * replica, source and index type keys.
+	 */
+	public static final int MAX_IDS_PER_CHANGE_SET_MESSAGE = 200 * 1024 / ReplicaChangeSet.MAX_ID_JSON_BYTES;
 
 	private final GridDao gridDao;
 	private final InternalReplicaToHubEventPublisher publisher;
@@ -90,7 +99,11 @@ public class GridReplicaConnectionManagerImpl implements GridReplicaConnectionMa
 
 	@Override
 	public void sendChangesToTopic(ReplicaChangeSet changeSet) {
-		log.info("Publishing replica change set to topic: {} changeSet: {}", topicArn, changeSet);
-		snsClient.publish(PublishRequest.builder().targetArn(topicArn).message(changeSet.toJson()).build());
+		for (ReplicaChangeSet part : changeSet.split(MAX_IDS_PER_CHANGE_SET_MESSAGE)) {
+			String message = part.toJson();
+			log.info("Publishing replica change set to topic: {} changeSet: {}", topicArn,
+					StringUtils.truncate(message, 1000));
+			snsClient.publish(PublishRequest.builder().targetArn(topicArn).message(message).build());
+		}
 	}
 }

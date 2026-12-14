@@ -1,0 +1,24 @@
+{
+	"description": "Internal, persistence only (never part of the REST API): an eDUC signature envelope routed for a request, and the state of the eDUC document it carries.",
+	"properties": {
+		"envelopeId": {
+			"type": "string",
+			"description": "The DocuSign envelope."
+		},
+		"contentHash": {
+			"type": "string",
+			"description": "The hash of the request's eDUC-relevant content that the envelope reflects, as of when it was routed, corrected or amended."
+		},
+		"nonCollaboratorHash": {
+			"type": "string",
+			"description": "The same hash excluding the collaborators. A completed eDUC may only be amended while this is unchanged."
+		},
+		"collaboratorSlots": {
+			"type": "array",
+			"description": "Every collaborator role filled on the envelope's document, including those of the envelopes it amends, and the user each was given to.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.dataaccess.internal.EDucCollaboratorSlot"
+			}
+		}
+	}
+}

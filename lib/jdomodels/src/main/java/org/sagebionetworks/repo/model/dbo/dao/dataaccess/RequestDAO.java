@@ -4,8 +4,9 @@ import java.util.List;
 
 import org.sagebionetworks.repo.model.dataaccess.AccessRequestSortField;
 import org.sagebionetworks.repo.model.dataaccess.Request;
-import org.sagebionetworks.repo.model.dataaccess.SortDirection;
 import org.sagebionetworks.repo.model.dataaccess.RequestInterface;
+import org.sagebionetworks.repo.model.dataaccess.SortDirection;
+import org.sagebionetworks.repo.model.dataaccess.internal.EDucEnvelopeSnapshot;
 import org.sagebionetworks.repo.web.NotFoundException;
 
 public interface RequestDAO {
@@ -66,25 +67,21 @@ public interface RequestDAO {
 	String getAccessRequirementId(String requestId);
 
 	/**
-	 * Set the hash of the eDUC-relevant request content that was last applied to the routed
-	 * signature envelope. This is a server-managed value that is not part of the request DTO, so
-	 * it is not affected by a user editing their request. It is updated only when an envelope is
-	 * routed or corrected.
+	 * Set the eDUC signature envelopes routed for the request, oldest first; the last is the request's current
+	 * envelope, which becomes its {@link RequestInterface#getEDucSignatureEnvelopeId()}. These are server-managed:
+	 * {@link #update(RequestInterface)} never changes them, so they are not affected by a user editing their request.
 	 * <p>
-	 * The request's etag is rotated, so a client holding the previous etag must re-fetch the request
-	 * before updating it.
+	 * The request's etag is rotated, so a client holding the previous etag must re-fetch the request before updating
+	 * it.
 	 *
-	 * @param requestId the request whose hash to set
-	 * @param hash the content hash, or null to clear it
+	 * @param envelopes the envelopes, or null or empty when the request has none
 	 */
-	void setEDucContentHash(String requestId, String hash);
+	void setEDucEnvelopes(String requestId, List<EDucEnvelopeSnapshot> envelopes);
 
 	/**
-	 * @param requestId
-	 * @return The hash of the eDUC-relevant request content last applied to the routed envelope,
-	 *         or null if none has been recorded.
+	 * @return The envelopes set by {@link #setEDucEnvelopes(String, List)}, oldest first; empty if there are none
 	 */
-	String getEDucContentHash(String requestId);
+	List<EDucEnvelopeSnapshot> getEDucEnvelopes(String requestId);
 
 	/**
 	 * Returns requests associated with the given user (as creator, PI, or collaborator).

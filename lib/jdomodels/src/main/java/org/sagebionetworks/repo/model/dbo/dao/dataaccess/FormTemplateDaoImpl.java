@@ -1,19 +1,26 @@
 package org.sagebionetworks.repo.model.dbo.dao.dataaccess;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.sagebionetworks.ids.IdGenerator;
 import org.sagebionetworks.ids.IdType;
 import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplate;
+import org.sagebionetworks.repo.model.dataaccess.schema.FormTemplateVersionInfo;
 import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.transactions.MandatoryWriteTransaction;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
@@ -41,10 +48,13 @@ public class FormTemplateDaoImpl implements FormTemplateDao {
 
 	private final IdGenerator idGenerator;
 	private final JdbcTemplate jdbcTemplate;
+	private final NamedParameterJdbcTemplate namedJdbcTemplate;
 
-	public FormTemplateDaoImpl(IdGenerator idGenerator, JdbcTemplate jdbcTemplate) {
+	public FormTemplateDaoImpl(IdGenerator idGenerator, JdbcTemplate jdbcTemplate,
+			NamedParameterJdbcTemplate namedJdbcTemplate) {
 		this.idGenerator = idGenerator;
 		this.jdbcTemplate = jdbcTemplate;
+		this.namedJdbcTemplate = namedJdbcTemplate;
 	}
 
 	@WriteTransaction
@@ -133,6 +143,38 @@ public class FormTemplateDaoImpl implements FormTemplateDao {
 
 		return jdbcTemplate.query(SELECT_VERSION_JOIN + " WHERE " + String.join(" AND ", conditions)
 				+ " ORDER BY T.ID LIMIT ? OFFSET ?", TEMPLATE_MAPPER, parameters.toArray());
+	}
+
+	@Override
+	public List<FormTemplateVersionInfo> listVersions(Long id, long limit, long offset) {
+		ValidateArgument.required(id, "id");
+		return jdbcTemplate.query("SELECT OWNER_ID, NUMBER, DEPRECATED FROM FORM_TEMPLATE_REVISION"
+				+ " WHERE OWNER_ID = ? ORDER BY NUMBER DESC LIMIT ? OFFSET ?",
+				(rs, rowNum) -> new FormTemplateVersionInfo().setTemplateId(Long.toString(rs.getLong("OWNER_ID")))
+						.setVersionNumber(rs.getLong("NUMBER")).setDeprecated(rs.getBoolean("DEPRECATED")),
+				id, limit, offset);
+	}
+
+	@Override
+	public boolean exists(Long id) {
+		ValidateArgument.required(id, "id");
+		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM FORM_TEMPLATE WHERE ID = ?", Long.class, id) > 0;
+	}
+
+	@Override
+	public Set<String> getAttachmentFileHandleIds(Long id, Collection<String> fileHandleIds) {
+		ValidateArgument.required(id, "id");
+		ValidateArgument.required(fileHandleIds, "fileHandleIds");
+		if (fileHandleIds.isEmpty()) {
+			return Collections.emptySet();
+		}
+		// The attachments of every version are unnested, so a file stays associated after a newer
+		// version stops listing it. The owner id is the leading key column, so only the versions of
+		// the given template are read.
+		return new HashSet<>(namedJdbcTemplate.queryForList("SELECT DISTINCT A.FILE_HANDLE_ID FROM FORM_TEMPLATE_REVISION R"
+				+ " JOIN JSON_TABLE(R.TEMPLATE_JSON, '$.attachments[*]' COLUMNS (FILE_HANDLE_ID VARCHAR(30) PATH '$')) AS A"
+				+ " WHERE R.OWNER_ID = :id AND A.FILE_HANDLE_ID IN (:fileHandleIds)",
+				Map.of("id", id, "fileHandleIds", fileHandleIds), String.class));
 	}
 
 	@Override

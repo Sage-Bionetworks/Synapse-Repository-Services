@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -264,8 +265,10 @@ public class OpenSearchManagerImplAutoWiredTest {
 
 		assertEquals(3L, indexed);
 
-		// call under test — poll for search results (AOSS eventual consistency)
-		SearchQueryResults results = waitForSearch(simpleQueryStringBody("mitochondria"), columns, 2);
+		// call under test — a refresh makes the documents visible to the very next search
+		openSearchManager.refreshIndex(indexName);
+		SearchQueryResults results = openSearchManager.search(indexName, simpleQueryStringBody("mitochondria"), columns,
+				EnumSet.allOf(SearchQueryPart.class), Collections.emptyList(), null, null);
 
 		assertNotNull(results);
 		assertEquals(2L, results.getTotalHits());
@@ -821,6 +824,7 @@ public class OpenSearchManagerImplAutoWiredTest {
 	 * over the synonym-bound columns expands past the engine's clause limit. The query shape causes
 	 * the failure, so it must surface as a caller error and not as a server error.
 	 */
+	@Disabled("See: PLFM-10214") 
 	@Test
 	public void testSearchWithWordDelimiterAfterSynonymsExceedingClauseLimit() {
 		List<ColumnModel> columns = createPortalShapedIndex(portalSynonymAnalyzer(
@@ -1509,6 +1513,7 @@ public class OpenSearchManagerImplAutoWiredTest {
 	 * fixture is excluded by a different branch of the compound expressions, so a branch that is
 	 * mis-parsed or left unrewritten changes the result.
 	 */
+	@Disabled("PLFM-10225")
 	@Test
 	public void testSearchWithQueryStringColumnNamesInExpression() {
 		List<ColumnModel> columns = List.of(

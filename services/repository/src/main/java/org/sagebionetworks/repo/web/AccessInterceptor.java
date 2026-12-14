@@ -102,6 +102,10 @@ public class AccessInterceptor implements HandlerInterceptor, AccessIdListener{
 			data.setBasicAuthUsername(HttpAuthUtil.getBasicAuthenticationCredentials(request).get().getUserName());
 		}
 		data.setAuthenticationMethod(request.getHeader(AuthorizationConstants.SYNAPSE_AUTHENTICATION_METHOD_HEADER_NAME));
+		String impersonatingUserIdString = request.getHeader(AuthorizationConstants.SYNAPSE_IMPERSONATING_USER_ID_HEADER_NAME);
+		if (impersonatingUserIdString != null) {
+			data.setImpersonatingUserId(Long.parseLong(impersonatingUserIdString));
+		}
 		// Bind this record to this thread.
 		threadToRecordMap.put(Thread.currentThread().getId(), data);
 		return true;
