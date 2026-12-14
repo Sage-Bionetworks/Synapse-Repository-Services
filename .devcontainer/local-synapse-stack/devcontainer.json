@@ -1,0 +1,45 @@
+{
+  "name": "Synapse: local-synapse-stack (no AWS)",
+  "build": { "dockerfile": "../Dockerfile", "context": "..", "target": "local" },
+  // The container's own Docker engine needs a privileged container. Synapse's production hosts resolve to nothing,
+  // so a client left on its default endpoints fails at once rather than reaching synapse.org.
+  "runArgs": [
+    "--privileged",
+    "--add-host=repo-prod.prod.sagebase.org:0.0.0.0",
+    "--add-host=www.synapse.org:0.0.0.0",
+    "--add-host=synapse.org:0.0.0.0"
+  ],
+  "mounts": [
+    "source=synapse-local-docker,target=/var/lib/docker,type=volume",
+    "source=synapse-m2-repository,target=/home/dev/.m2/repository,type=volume"
+  ],
+  // The folder holding this checkout is mounted at its own path, so sibling checkouts (SynapseWebClient,
+  // synapse-web-monorepo) serve SYNAPSE_LOCAL_WEB and SYNAPSE_LOCAL_MONOREPO, and git worktrees resolve
+  "workspaceMount": "source=${localWorkspaceFolder}/..,target=${localWorkspaceFolder}/..,type=bind,consistency=cached",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "remoteUser": "dev",
+  "updateRemoteUserUID": true,
+  "hostRequirements": { "cpus": 4, "memory": "16gb" },
+  "postStartCommand": "start-docker",
+  "forwardPorts": [8080, 8888, 3000, 3010, 4566],
+  "portsAttributes": {
+    "8080": { "label": "Synapse REST API (./local/synapse)" },
+    "8888": { "label": "Web client (SYNAPSE_LOCAL_WEB)", "onAutoForward": "silent" },
+    "3000": { "label": "Sign-in app (SYNAPSE_LOCAL_MONOREPO)", "onAutoForward": "silent" },
+    "3010": { "label": "OAuth consent page (SYNAPSE_LOCAL_MONOREPO)", "onAutoForward": "silent" },
+    "4566": { "label": "LocalStack", "onAutoForward": "silent" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "redhat.java",
+        "vscjava.vscode-maven",
+        "vscjava.vscode-java-test",
+        "vscjava.vscode-java-debug",
+        "redhat.vscode-xml",
+        "anthropic.claude-code"
+      ]
+    },
+    "jetbrains": { "backend": "IntelliJ" }
+  }
+}

@@ -26,6 +26,8 @@ mvn test -pl <module-path> -Dtest=<TestClassName>        # Single test class
 ./local/synapse up                                       # Run the checkout as a local stack on MySQL and LocalStack (local/README.md)
 ```
 
+To get Docker and every tool without installing them, open the `local-synapse-stack` devcontainer (`.devcontainer/README.md`); it holds no AWS or Synapse credentials.
+
 ## Maven Dependency Management
 
 ALL dependency versions (including internal lib modules) are defined in the root `pom.xml` `<dependencyManagement>`. Sub-module poms declare dependencies **without** `<version>`. A new lib module is added to the root `<dependencyManagement>` with `<version>${project.version}</version>`.

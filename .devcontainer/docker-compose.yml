@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: workspace
     volumes:
       - ..:/workspaces/Synapse-Repository-Services:cached
       - maven-repo:/home/dev/.m2/repository

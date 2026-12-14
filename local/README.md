@@ -14,6 +14,7 @@ It is for trying a branch end to end before it reaches a real stack, from the RE
 - Internet access to Docker Hub, Maven Central and GitHub.
 
 No Java, Maven or AWS credentials are needed on the host.
+Or open the checkout in its `local-synapse-stack` devcontainer ("Reopen in Container" in VS Code or IntelliJ, `.devcontainer/README.md`): it brings Docker, the JDK, Node, Python with synapseclient, the GitHub CLI and Claude Code, holds no credentials, and runs every command on this page inside the container.
 If `~/.m2/repository` exists, the build reads it, read-only, so it downloads only what that cache lacks.
 
 ## First run
