@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
 # A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
 #
-#   ./local/synapse up        build the checkout, start the stack, seed the test user (first run about 15 minutes)
+#   ./local/synapse up        build the checkout and the frontends, start the stack, seed the test users (first run about 40 minutes)
 #   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
 #   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
 #   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
-#   ./local/synapse seed      seed the test user again, with a fresh access token
+#   ./local/synapse seed      seed the test users again, with fresh access tokens
 #   ./local/synapse status    what is running, and where
 #   ./local/synapse logs      follow the backend's log
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
 #
-# Needs Docker with 8 GB of memory. The host's ~/.m2/repository is read, never written.
+# The stack also serves the frontends, each built from a checkout: the synapse.org web client (SynapseWebClient) on
+# 127.0.0.1:8888, and synapse-web-monorepo's sign-in app on 127.0.0.1:3000 and Synapse's OAuth consent page on
+# 127.0.0.1:3010. For each, up takes the checkout its variable names (SYNAPSE_LOCAL_WEB, SYNAPSE_LOCAL_MONOREPO), or
+# leaves the frontend out when the variable is none; else a checkout of the repo beside this one; else a copy that it
+# fetches into local/.checkouts.
+#
+# Needs Docker with 10 GB of memory (8 GB with SYNAPSE_LOCAL_WEB=none). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
+# The frontends, each as its variable, the file of .state in which up records its checkout so that every later command
+# keeps it until down, its repo, and the ref of the copy that up fetches: the change the frontend needs to serve a
+# local stack, until that change merges
+FRONTENDS=(
+	SYNAPSE_LOCAL_WEB:web-checkout:SynapseWebClient:refs/pull/6125/head
+	SYNAPSE_LOCAL_MONOREPO:monorepo-checkout:synapse-web-monorepo:refs/pull/3599/head
+)
+for frontend in "${FRONTENDS[@]}"; do
+	name=${frontend%%:*}
+	if [ -n "${!name:-}" ] && [ "${!name}" != none ]; then
+		dir="$(cd "${!name}" && pwd)" || exit 1
+		export "$name=$dir"
+	fi
+done
 cd "$(dirname "$0")"
-DC=(docker compose -f compose.yml)
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 # Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
@@ -26,6 +45,7 @@ export SYNAPSE_LOCAL_SETTINGS=./.state/settings.xml
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+warn() { printf '\n\033[33mWARNING: %s\033[0m\n' "$*" >&2; }
 
 running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
 require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
@@ -55,10 +75,12 @@ port_holder() {
 
 preflight() {
 	docker info >/dev/null 2>&1 || die "Docker is not running."
-	local memory; memory=$(docker info --format '{{.MemTotal}}')
+	local memory need=8
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || need=10
+	memory=$(docker info --format '{{.MemTotal}}')
 	# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
-	[ "$memory" -ge 7500000000 ] \
-		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs 8 GB (Docker Desktop: Settings, Resources)."
+	[ "$memory" -ge $((need * 1000000000 - 500000000)) ] \
+		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs $need GB (Docker Desktop: Settings, Resources)."
 	# Every port the compose files publish, except those this stack already holds
 	local ours port
 	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)
@@ -68,7 +90,7 @@ preflight() {
 			die "Port $port is in use by $(port_holder "$port"). Stop it, and run up again."
 		fi
 	done
-	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2
+	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home .cache/monorepo-home
 	stack_settings
 }
 
@@ -90,7 +112,18 @@ stack_builder_config() {
 build() {
 	say "Building the checkout (first run about 10 minutes)"
 	"${DC[@]}" run --rm --no-deps backend bash local/backend.sh build
+	if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+		say "Building the web client in $SYNAPSE_LOCAL_WEB (first run about 15 minutes)"
+		"${DC[@]}" run --rm --no-deps web-build
+	fi
+	if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+		say "Building the sign-in app and the OAuth consent page in $SYNAPSE_LOCAL_MONOREPO (first run about 10 minutes)"
+		"${DC[@]}" run --rm --no-deps --build monorepo-build
+	fi
 }
+
+# The services that run beside the backend, in its network
+companions() { echo proxy markdown ${SYNAPSE_LOCAL_WEB:+web}; }
 
 # The backend's log since its container last started, in .state/backend.log. grep then reads a file, which never cuts
 # docker compose logs off mid-stream as an early-exiting grep in a pipe would (pipefail reads that as no match).
@@ -119,7 +152,7 @@ wait_backend() {
 }
 
 seed() {
-	say "Seeding the test user"
+	say "Seeding the test users"
 	"${DC[@]}" run --rm --no-deps tools python -u seed.py
 }
 
@@ -128,11 +161,70 @@ addresses() {
 
   REST API    $API/{repo,auth,file}/v1
   Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
-  Test user   local/.state/user.json (local-user)
+  Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
   Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (local/README.md says how to sign in)"
+	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
 }
+
+# The page at the URL answers, and has the text
+page_has() { local body; body=$(curl -sf -m 30 "$1") && grep -qF "$2" <<<"$body"; }
+
+# A frontend's checkout for up when its variable is unset and no checkout is recorded: a checkout of its repo beside
+# this one, else the copy in .checkouts, which up fetches at the ref, and updates to it after each down unless the copy's
+# files have changes
+find_frontend() {
+	local repo=$1 ref=$2 sibling copy=.checkouts/$1
+	sibling="$(cd ../.. && pwd)/$repo"
+	if [ -d "$sibling/.git" ]; then
+		warn "Building the $repo checkout beside this one, $sibling, on $(git -C "$sibling" rev-parse --abbrev-ref HEAD 2>/dev/null)."
+		echo "$sibling"
+		return
+	fi
+	if [ ! -d "$copy/.git" ]; then
+		git init -q "$copy" && git -C "$copy" remote add origin "https://github.com/Sage-Bionetworks/$repo.git"
+	fi
+	if [ -n "$(git -C "$copy" status --porcelain --untracked-files=no)" ]; then
+		warn "local/$copy has changes, so up builds it as it is instead of updating it to $ref."
+	elif ! { git -C "$copy" fetch -q --depth 1 origin "$ref" && git -C "$copy" -c advice.detachedHead=false checkout -q FETCH_HEAD; }; then
+		die "Could not fetch $repo at $ref; check it out beside this checkout, or name a checkout in its variable."
+	fi
+	warn "No $repo checkout is beside this one, so up builds its own copy, local/$copy, at $ref. To build your own changes, check out $repo beside this checkout, or name the checkout in its variable."
+	echo "$PWD/$copy"
+}
+
+# What a frontend's checkout lacks to serve a local stack, if anything: the change at the ref of up's own copy
+frontend_lacks() {
+	case $1 in
+		SYNAPSE_LOCAL_WEB) grep -rqF org.sagebionetworks.web.client.connect.src "$2/src/main/java" 2>/dev/null \
+			|| echo "org.sagebionetworks.web.client.connect.src property, without which the web client's policy blocks the local API" ;;
+		SYNAPSE_LOCAL_MONOREPO) [ -f "$2/apps/SageAccountWeb/.env.localhost" ] && [ -f "$2/apps/synapse-oauth-signin/.env.localhost" ] \
+			|| echo "localhost mode of SageAccountWeb and synapse-oauth-signin (their .env.localhost)" ;;
+	esac
+}
+
+# Each frontend's checkout: the one its variable names, else the one up recorded, else, for up, one that find_frontend
+# finds. up records it, or none, so that later commands keep it until down.
+for frontend in "${FRONTENDS[@]}"; do
+	IFS=: read -r name file repo ref <<<"$frontend"
+	value=${!name:-}
+	[ -n "$value" ] || [ ! -f ".state/$file" ] || value=$(cat ".state/$file")
+	if [ "${1:-}" = up ]; then
+		[ -n "$value" ] || value=$(find_frontend "$repo" "$ref")
+		if [ "$value" != none ]; then
+			lacks=$(frontend_lacks "$name" "$value")
+			[ -z "$lacks" ] || die "$value has no $lacks. Get it with: git -C $value fetch https://github.com/Sage-Bionetworks/$repo.git $ref && git -C $value checkout FETCH_HEAD. Or name another checkout in $name, or set $name=none to leave it out."
+		fi
+		mkdir -p .state && echo "$value" > ".state/$file"
+	fi
+	[ "$value" != none ] || value=
+	export "$name=$value"
+done
+DC=(docker compose -f compose.yml)
+if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
+if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
 
 case "${1:-}" in
 	up)
@@ -145,8 +237,10 @@ case "${1:-}" in
 			! running backend || "${DC[@]}" restart backend
 		fi
 		"${DC[@]}" up -d backend
-		# markdown shares the backend's network: recreate it with it, or it keeps the old one
-		"${DC[@]}" up -d --build --force-recreate --no-deps markdown
+		# The companions share the backend's network: recreate them with it, or they keep the old one
+		# shellcheck disable=SC2046
+		"${DC[@]}" up -d --build --force-recreate --no-deps $(companions)
+		[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || "${DC[@]}" up -d --no-deps signin
 		wait_backend
 		seed
 		addresses ;;
@@ -154,8 +248,9 @@ case "${1:-}" in
 		require_running
 		build
 		"${DC[@]}" restart backend
-		# markdown shares the backend's network, so it restarts with it
-		"${DC[@]}" up -d --force-recreate --no-deps markdown
+		# The companions share the backend's network, so they restart with it
+		# shellcheck disable=SC2046
+		"${DC[@]}" up -d --force-recreate --no-deps $(companions)
 		wait_backend ;;
 	verify)
 		require_running
@@ -168,7 +263,25 @@ case "${1:-}" in
 		if grep -m 5 -E "$SAGE_SERVICE_ERRORS" .state/backend.log; then
 			die "The backend called a Sage service instead of its local copy; see the lines above."
 		fi
-		echo "  OK    no call reached real AWS or a Sage service (checked the backend's log)" ;;
+		echo "  OK    no call reached real AWS or a Sage service (checked the backend's log)"
+		if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then
+			policy=$(curl -sfI -m 30 http://localhost:8888/ | grep -i '^content-security-policy:' || true)
+			case "$policy" in
+				*"http://localhost:8080"*) echo "  OK    the web client answers, and its page may call the local API" ;;
+				*) die "The web client does not answer on http://localhost:8888, or its policy blocks the local API." ;;
+			esac
+		fi
+		if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+			# A localhost-mode build names the local API in its page's policy
+			page_has http://127.0.0.1:3000/ http://localhost:8080 || die "The sign-in app does not answer on http://127.0.0.1:3000 as a build for this stack."
+			# Only a build that enforces two-factor enrollment, which a test user cannot complete, has the redirect to its page
+			! grep -rqF /authenticated/2faRequired "$SYNAPSE_LOCAL_MONOREPO/apps/SageAccountWeb/build/assets" \
+				|| die "The sign-in app makes users enroll in two-factor authentication: it was not built in its localhost mode."
+			page_has http://127.0.0.1:3010/ http://localhost:8080 || die "The OAuth consent page does not answer on http://127.0.0.1:3010 as a build for this stack."
+			page_has "$API/auth/v1/.well-known/openid-configuration" '"authorization_endpoint":"http://127.0.0.1:3010/"' \
+				|| die "The stack's OIDC discovery document does not name the consent page."
+			echo "  OK    the sign-in app and the OAuth consent page answer, the stack sends OAuth sign-ins to that page, and the sign-in app does not make test users enroll in two-factor authentication"
+		fi ;;
 	it)
 		require_running
 		shift
@@ -187,7 +300,7 @@ case "${1:-}" in
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
 		say "Stopping the stack and deleting its data"
-		"${DC[@]}" --profile tools down -v --remove-orphans
-		rm -f .state/admin-secret .state/settings.xml ;;
+		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml --profile tools down -v --remove-orphans
+		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout ;;
 	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

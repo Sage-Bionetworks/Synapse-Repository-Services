@@ -1022,4 +1022,10 @@ public interface StackConfiguration {
 	 *         real-time grid sessions are unavailable.
 	 */
 	boolean getGridWebsocketEnabled();
+
+	/**
+	 * @return false, only on a stack other than production whose property is "false" (trimmed, in any case), to turn
+	 *         off the per-user request throttles, for a stack with a single developer.
+	 */
+	boolean getRequestThrottleEnabled();
 }

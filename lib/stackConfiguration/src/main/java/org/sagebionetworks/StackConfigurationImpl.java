@@ -1452,4 +1452,12 @@ public class StackConfigurationImpl implements StackConfiguration {
 	public boolean getGridWebsocketEnabled() {
 		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.grid.websocket.enabled"));
 	}
+
+	@Override
+	public boolean getRequestThrottleEnabled() {
+		// A security control: only an explicit false turns it off, so a mistyped value keeps the throttles on, and
+		// production keeps them whatever the property says
+		return isProductionStack()
+				|| !"false".equalsIgnoreCase(configuration.getProperty("org.sagebionetworks.request.throttle.enabled").trim());
+	}
 }

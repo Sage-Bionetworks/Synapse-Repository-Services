@@ -1,0 +1,45 @@
+# The synapse.org web client, built from a SynapseWebClient checkout and served on 127.0.0.1:8888.
+# ./local/synapse adds this file unless SYNAPSE_LOCAL_WEB=none; see local/README.md.
+services:
+  backend:
+    ports:
+      # The web client runs in the backend's network, so its server-side calls to localhost:8080 reach Tomcat
+      - "127.0.0.1:8888:8888"
+
+  web-build:
+    # SynapseWebClient's own build image: its build installs Node, which needs this image's glibc
+    image: maven:3.9.16-amazoncorretto-21-al2023
+    user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
+    working_dir: /swc
+    # The Debug module compiles one browser permutation (Chrome, Edge, Safari), which keeps the build to minutes
+    command: [mvn, -B, -ntp, -Dmaven.repo.local=/m2, -Dmaven.repo.local.tail=/host-m2,
+              -Dmaven.repo.local.tail.ignoreAvailability=true, package, -DskipTests, -Dgwt.module.suffix=Debug]
+    environment:
+      # Node's and pnpm's caches, kept between builds
+      HOME: /home/web
+      # pnpm's store, which pnpm would otherwise put at the checkout's root, since it cannot hard-link across mounts
+      npm_config_store_dir: /home/web/.pnpm-store
+      # Lets pnpm replace, without asking, a node_modules that another store installed
+      CI: "true"
+      MAVEN_CONFIG: /home/web/.m2
+      MAVEN_OPTS: -Xms256m -Xmx3g
+    volumes:
+      - ${SYNAPSE_LOCAL_WEB:-/nonexistent}:/swc
+      - ./.cache/web-home:/home/web
+      - ./.m2:/m2
+      - ${SYNAPSE_LOCAL_HOST_M2:-~/.m2/repository}:/host-m2:ro
+    profiles: [tools]
+
+  web:
+    image: tomcat:10.1-jdk21-temurin
+    network_mode: service:backend
+    command: [sh, -c, 'sed -i -e "s/port=\"8080\"/port=\"8888\"/" -e "s/port=\"8005\"/port=\"-1\"/" conf/server.xml && exec catalina.sh run']
+    environment:
+      # The REST API the web client and its server call, and the plain-http origins its page may call: the API and
+      # LocalStack's S3, which uploads go to directly
+      CATALINA_OPTS: >-
+        -Dorg.sagebionetworks.repositoryservice.endpoint=http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1
+        '-Dorg.sagebionetworks.web.client.connect.src=http://localhost:8080 http://localhost.localstack.cloud:4566'
+    volumes:
+      - ${SYNAPSE_LOCAL_WEB:-/nonexistent}/target/portal-develop-SNAPSHOT.war:/usr/local/tomcat/webapps/ROOT.war:ro
+    depends_on: [backend]
