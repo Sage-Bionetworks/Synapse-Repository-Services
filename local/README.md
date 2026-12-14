@@ -43,6 +43,7 @@ Switches:
 | `SYNAPSE_LOCAL_WEB`, `SYNAPSE_LOCAL_MONOREPO` | `local/.env` or your shell | The path of your own checkout of that frontend, or `none` to leave it out (the backend alone needs 8 GB). The stack keeps the choice until `down` |
 | `STACK_BUILDER_DIR`, `STACK_BUILDER_REF` | `local/.env` or your shell | A Synapse-Stack-Builder checkout, or the GitHub ref to read (`develop`), for the buckets, topics and queues |
 | `SYNAPSE_LOCAL_HOST_M2` | `local/.env` or your shell | The Maven cache the build reads and never writes (`~/.m2/repository`) |
+| `SYNAPSE_LOCAL_LAMBDA` | `local/.env` or your shell | `1` runs Lambda functions on LocalStack ("Lambda functions on LocalStack"); changing it needs a `down` first |
 | `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` | `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
 | `org.sagebionetworks.request.throttle.enabled` | `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
 
