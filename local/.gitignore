@@ -3,3 +3,4 @@
 .stack-builder/
 .cache/
 .checkouts/
+.env

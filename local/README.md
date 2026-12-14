@@ -30,17 +30,21 @@ The other repositories:
 - The web client comes from [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient), and the sign-in app and the consent page from [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo). `up` builds each from a checkout beside this one (`../SynapseWebClient`, `../synapse-web-monorepo`) when there is one, and otherwise fetches its own copy into `local/.checkouts/`. To work on a frontend, clone its repo beside this checkout ("The frontends").
 - The buckets, topics and queues come from [Synapse-Stack-Builder](https://github.com/Sage-Bionetworks/Synapse-Stack-Builder), read from GitHub unless `STACK_BUILDER_DIR` names a checkout.
 
-The stack's configuration is `local/settings.xml`: every stack property the local stack sets, from the local databases and fake credentials to the integration switches below.
-Edit it and run `./local/synapse restart`; `local/.state/` holds what `up` generates, such as the test users and the admin secret.
+The stack's configuration:
 
-Switches, set on the command line (`SYNAPSE_LOCAL_WEB=none ./local/synapse up`) or in `local/settings.xml`:
+- `local/.env`, your environment file: `cp local/.env.example local/.env`, then set what you need there. `local/.env.example` lists every setting of `./local/synapse` with its default; git ignores `local/.env`, and a variable set in your shell overrides it ("Settings").
+- `local/settings.xml`: every stack property the local stack sets, from the local databases and fake credentials to the integration switches below. Edit it and run `./local/synapse restart`.
+- `local/.state/`: what `up` generates, such as the test users and the admin secret.
 
-| Switch | What it does |
-|---|---|
-| `SYNAPSE_LOCAL_WEB`, `SYNAPSE_LOCAL_MONOREPO` | The path of your own checkout of that frontend, or `none` to leave it out (the backend alone needs 8 GB). The stack keeps the choice until `down` |
-| `STACK_BUILDER_DIR`, `STACK_BUILDER_REF` | A Synapse-Stack-Builder checkout, or the GitHub ref to read (`develop`), for the buckets, topics and queues |
-| `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` in `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
-| `org.sagebionetworks.request.throttle.enabled` in `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
+Switches:
+
+| Switch | Set in | What it does |
+|---|---|---|
+| `SYNAPSE_LOCAL_WEB`, `SYNAPSE_LOCAL_MONOREPO` | `local/.env` or your shell | The path of your own checkout of that frontend, or `none` to leave it out (the backend alone needs 8 GB). The stack keeps the choice until `down` |
+| `STACK_BUILDER_DIR`, `STACK_BUILDER_REF` | `local/.env` or your shell | A Synapse-Stack-Builder checkout, or the GitHub ref to read (`develop`), for the buckets, topics and queues |
+| `SYNAPSE_LOCAL_HOST_M2` | `local/.env` or your shell | The Maven cache the build reads and never writes (`~/.m2/repository`) |
+| `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` | `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
+| `org.sagebionetworks.request.throttle.enabled` | `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
 
 ## What you need
 
@@ -71,11 +75,23 @@ Or open the checkout in its `local-synapse-stack` devcontainer (`.devcontainer/l
 To run another branch, check it out and run `./local/synapse restart`, or `down` then `up` for an empty stack.
 A branch that changes a table's columns needs `down` and `up`, since the stack creates a missing table but never alters one.
 
+## Settings
+
+Every setting of `./local/synapse` is in [`local/.env.example`](.env.example), with its default and what it does.
+Copy it to `local/.env`, which git ignores, and set what you need there:
+
+```bash
+cp local/.env.example local/.env
+```
+
+A variable set in your shell, such as `SYNAPSE_LOCAL_WEB=none ./local/synapse up`, overrides the file.
+In the file, relative paths are relative to `local/`, and a leading `~/` is your home directory.
+
 ## The frontends
 
 `up` builds each frontend from a checkout of its repo, and takes the first of these:
 
-1. The checkout its variable names: `SYNAPSE_LOCAL_WEB` for [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient), `SYNAPSE_LOCAL_MONOREPO` for [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo). The value `none` leaves that frontend out.
+1. The checkout its variable names, in your shell or in `local/.env`: `SYNAPSE_LOCAL_WEB` for [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient), `SYNAPSE_LOCAL_MONOREPO` for [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo). The value `none` leaves that frontend out.
 2. A checkout of the repo beside this one: `../SynapseWebClient` or `../synapse-web-monorepo`. `up` warns that it builds it, and names its branch.
 3. Its own copy, which `up` fetches into `local/.checkouts/` at the change the frontend needs to serve a local stack, and warns that it does: SynapseWebClient's `refs/pull/6125/head` and synapse-web-monorepo's `refs/pull/3599/head`.
 
