@@ -35,10 +35,13 @@
   "postStartCommand": "start-docker",
   "waitFor": "postStartCommand",
   // The stack's URLs name these ports, so a port taken on the host fails the forward instead of moving it
-  "forwardPorts": [8080, 4566],
+  "forwardPorts": [8080, 4566, 8888, 3000, 3010],
   "portsAttributes": {
     "8080": { "label": "Synapse REST API (./local/synapse)", "requireLocalPort": true },
-    "4566": { "label": "LocalStack", "onAutoForward": "silent", "requireLocalPort": true }
+    "4566": { "label": "LocalStack", "onAutoForward": "silent", "requireLocalPort": true },
+    "8888": { "label": "synapse.org web client", "requireLocalPort": true },
+    "3000": { "label": "Sign-in app", "requireLocalPort": true },
+    "3010": { "label": "OAuth consent page", "onAutoForward": "silent", "requireLocalPort": true }
   },
   "customizations": {
     "vscode": {

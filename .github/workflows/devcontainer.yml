@@ -51,7 +51,7 @@ jobs:
 
   local-synapse-stack:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       # The container's own Docker engine holds the stack's images and build, which the runner's default free disk
       # cannot hold

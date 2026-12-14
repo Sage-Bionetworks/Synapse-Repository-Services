@@ -8,11 +8,11 @@ It is the workspace image of the other configuration (`../README.md`), plus:
 
 ## What you need
 
-- Docker on the host with 4 CPUs and 16 GB of memory, and about 12 GB of free disk: the image takes 2.8 GB, the engine's images and the stack's data 3.2 GB, and the build with its Maven cache 2.5 GB.
+- Docker on the host with 4 CPUs and 16 GB of memory, and about 22 GB of free disk: the image takes 2.8 GB, the engine's images and the stack's data 3.2 GB, the build with its Maven cache 2.5 GB, and the frontends' checkouts and builds about 10 GB.
 - VS Code with the Dev Containers extension, IntelliJ IDEA with Dev Containers support, or the Dev Containers CLI.
 - Linux or macOS. On Windows, open it from WSL2, with the checkout in WSL2's own file system: the container uses the host's paths, which must be Linux paths.
 - The checkout in a folder of checkouts, such as `~/src`. The container mounts the folder that holds the checkout at its own path, so a git worktree whose main checkout is in the same folder works; a worktree inside the main checkout, such as `.claude/worktrees/<name>`, does not. Before the container is created, `check-folder.sh` refuses a home directory or a system folder.
-- Ports 8080 and 4566 free on the host, where the editor forwards the stack's; stop a host `./local/synapse` first.
+- Ports 8080, 4566, 8888, 3000 and 3010 free on the host, where the editor forwards the stack's; stop a host `./local/synapse` first.
 
 ## First start
 
@@ -20,12 +20,12 @@ It is the workspace image of the other configuration (`../README.md`), plus:
 The container's Docker engine starts with it, and then:
 
 ```
-./local/synapse up        # about 15 minutes the first time
+./local/synapse up        # about 40 minutes the first time
 ./local/synapse verify
 .devcontainer/local-synapse-stack/check.sh    # the tools, and what the container keeps out
 ```
 
-The editor forwards 8080 (the REST API) and 4566 (LocalStack) to your machine.
+The editor forwards 8080 (the REST API), 4566 (LocalStack), 8888 (the web client), 3000 (the sign-in app) and 3010 (the OAuth consent page) to your machine.
 The Dev Containers CLI forwards no ports, so without an editor the stack answers only inside the container:
 
 ```
