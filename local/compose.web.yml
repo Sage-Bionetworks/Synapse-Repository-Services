@@ -1,5 +1,5 @@
-# Opt-in: the synapse.org web client, built from a SynapseWebClient checkout and served on 127.0.0.1:8888.
-# ./local/synapse adds this file when SYNAPSE_LOCAL_WEB names the checkout; see local/README.md.
+# The synapse.org web client, built from a SynapseWebClient checkout and served on 127.0.0.1:8888.
+# ./local/synapse adds this file unless SYNAPSE_LOCAL_WEB=none; see local/README.md.
 services:
   backend:
     ports:
