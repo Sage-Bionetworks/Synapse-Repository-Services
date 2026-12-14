@@ -68,3 +68,7 @@ RUN curl -fsSL https://cli.github.com/packages/rpm/gh-cli.repo -o /etc/yum.repos
 ENV PATH=/opt/synapse-tools/bin:$PATH
 COPY local-synapse-stack/start-docker.sh /usr/local/bin/start-docker
 USER dev
+
+# The last stage is what a build with no target makes: the AWS dev stack configuration (docker-compose.yml) builds
+# the workspace alone.
+FROM workspace

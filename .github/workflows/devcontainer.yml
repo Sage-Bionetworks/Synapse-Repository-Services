@@ -12,6 +12,9 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    # Compose's bake builds refuse the Dockerfile the Dev Containers CLI writes outside the build context
+    env:
+      COMPOSE_BAKE: 'false'
     steps:
       - name: checkout
         uses: actions/checkout@v5
