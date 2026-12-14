@@ -11,10 +11,13 @@ services:
     image: maven:3.9.16-amazoncorretto-21-al2023
     user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
     working_dir: /swc
-    # The Debug module compiles one browser permutation (Chrome, Edge, Safari), which keeps the build to minutes
-    command: [mvn, -B, -ntp, -Dmaven.repo.local=/m2, -Dmaven.repo.local.tail=/host-m2,
-              -Dmaven.repo.local.tail.ignoreAvailability=true, package, -DskipTests, -Dgwt.module.suffix=Debug]
+    command: [mvn, package, -DskipTests]
     environment:
+      # Every Maven run here takes these. The Debug module compiles one browser permutation (Chrome, Edge, Safari),
+      # which keeps the build to minutes, and GWT's compile report (several hundred MB in target/extra) is left out.
+      MAVEN_ARGS: >-
+        -B -ntp -Dmaven.repo.local=/m2 -Dmaven.repo.local.tail=/host-m2 -Dmaven.repo.local.tail.ignoreAvailability=true
+        -Dgwt.module.suffix=Debug -Dgwt.compiler.compileReport=false
       # Node's and pnpm's caches, kept between builds
       HOME: /home/web
       # pnpm's store, which pnpm would otherwise put at the checkout's root, since it cannot hard-link across mounts
