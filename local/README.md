@@ -3,7 +3,7 @@
 `./local/synapse up` builds this checkout and runs it as a complete Synapse backend on your machine: the repo, auth and file services and every worker, including the timer workers.
 MySQL runs in a container, and LocalStack stands in for AWS, so the stack needs and calls no AWS account.
 The few outside systems it still reaches, all public and read-only, are listed under "How each integration point is set".
-It is for trying a branch end to end before it reaches a real stack: from the REST API, a client, a web app or an executor.
+It is for trying a branch end to end before it reaches a real stack, from the REST API, the Python or Java client, or the integration tests.
 
 ## What you need
 
