@@ -25,6 +25,23 @@ Then:
   ```
 - After a code change, run `./local/synapse restart`; to start over with an empty stack, `./local/synapse down`, then `up`.
 
+The other repositories:
+
+- The web client comes from [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient), and the sign-in app and the consent page from [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo). `up` builds each from a checkout beside this one (`../SynapseWebClient`, `../synapse-web-monorepo`) when there is one, and otherwise fetches its own copy into `local/.checkouts/`. To work on a frontend, clone its repo beside this checkout ("The frontends").
+- The buckets, topics and queues come from [Synapse-Stack-Builder](https://github.com/Sage-Bionetworks/Synapse-Stack-Builder), read from GitHub unless `STACK_BUILDER_DIR` names a checkout.
+
+The stack's configuration is `local/settings.xml`: every stack property the local stack sets, from the local databases and fake credentials to the integration switches below.
+Edit it and run `./local/synapse restart`; `local/.state/` holds what `up` generates, such as the test users and the admin secret.
+
+Switches, set on the command line (`SYNAPSE_LOCAL_WEB=none ./local/synapse up`) or in `local/settings.xml`:
+
+| Switch | What it does |
+|---|---|
+| `SYNAPSE_LOCAL_WEB`, `SYNAPSE_LOCAL_MONOREPO` | The path of your own checkout of that frontend, or `none` to leave it out (the backend alone needs 8 GB). The stack keeps the choice until `down` |
+| `STACK_BUILDER_DIR`, `STACK_BUILDER_REF` | A Synapse-Stack-Builder checkout, or the GitHub ref to read (`develop`), for the buckets, topics and queues |
+| `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` in `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
+| `org.sagebionetworks.request.throttle.enabled` in `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
+
 ## What you need
 
 - Linux or macOS. On Windows, run it inside WSL2, from a checkout in WSL2's own file system.
