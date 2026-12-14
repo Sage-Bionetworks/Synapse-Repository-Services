@@ -6,7 +6,7 @@ services:
     build: ./monorepo
     user: "${SYNAPSE_LOCAL_UID:-1000}:${SYNAPSE_LOCAL_GID:-1000}"
     working_dir: /monorepo
-    # The install covers the apps and portals-e2e, which records the RAPID executor flow from this checkout. Nx builds
+    # The install covers the apps and portals-e2e, whose Playwright tests run against the stack. Nx builds
     # the apps' workspace packages, and the apps; each app's own build then runs again in its localhost mode, since Nx
     # puts the app's .env in the environment, where Vite never lets .env.localhost override it
     command:
