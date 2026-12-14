@@ -23,7 +23,9 @@ Then:
   TOKEN=$(python3 -c 'import json; print(json.load(open("local/.state/user.json"))["accessToken"])')
   curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1/userProfile
   ```
-- After a code change, run `./local/synapse restart`; to start over with an empty stack, `./local/synapse down`, then `up`.
+- After a code change, run `./local/synapse restart`, or `restart backend` to rebuild only the backend; to start over with an empty stack, `./local/synapse down`, then `up`.
+- For access tiers, access requirements and committee queues to try, run `./local/synapse seed --demo` ("The governance demo").
+- To set breakpoints in the backend from your IDE, set `SYNAPSE_LOCAL_DEBUG=1` and attach to `127.0.0.1:8989` ("Debugging from your IDE").
 
 The other repositories:
 
@@ -44,6 +46,8 @@ Switches:
 | `STACK_BUILDER_DIR`, `STACK_BUILDER_REF` | `local/.env` or your shell | A Synapse-Stack-Builder checkout, or the GitHub ref to read (`develop`), for the buckets, topics and queues |
 | `SYNAPSE_LOCAL_HOST_M2` | `local/.env` or your shell | The Maven cache the build reads and never writes (`~/.m2/repository`) |
 | `SYNAPSE_LOCAL_LAMBDA` | `local/.env` or your shell | `1` runs Lambda functions on LocalStack ("Lambda functions on LocalStack"); changing it needs a `down` first |
+| `SYNAPSE_LOCAL_REACT_CLIENT` | `local/.env` or your shell | `1` builds the web client with synapse-react-client from your synapse-web-monorepo checkout, in place of its release ("Your synapse-react-client in the web client") |
+| `SYNAPSE_LOCAL_DEBUG` | `local/.env` or your shell | `1` lets a debugger attach to the backend on `127.0.0.1:8989`, and to `it --debug`'s tests on `127.0.0.1:5005` ("Debugging from your IDE"); it takes effect on `up` |
 | `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` | `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
 | `org.sagebionetworks.request.throttle.enabled` | `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
 
@@ -51,7 +55,7 @@ Switches:
 
 - Linux or macOS. On Windows, run it inside WSL2, from a checkout in WSL2's own file system.
 - Docker with Compose v2 (`docker compose`), and at least 10 GB of memory for Docker, or 8 GB with `SYNAPSE_LOCAL_WEB=none`, since a rebuild runs beside the running stack. Docker Desktop sets it under Settings, Resources.
-- About 20 GB of free disk: about 10 GB for the backend's images, build and Maven cache, and about 10 GB for the frontends' checkouts and builds.
+- About 20 GB of free disk: about 10 GB for the backend's images, build and Maven cache, and about 10 GB for the frontends' checkouts and builds. `up` checks for it before a first build, and for 5 GB before a later one.
 - Ports 8080 and 4566 free on 127.0.0.1, and 8888 for the web client, 3000 and 3010 for the sign-in app and the consent page.
 - Internet access to Docker Hub, Maven Central and GitHub.
 
@@ -62,15 +66,21 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 
 | Command | What it does |
 |---|---|
-| `./local/synapse up` | Builds the checkout and the frontends, starts the stack, and seeds the test users. The first run takes about 40 minutes. On a running stack it rebuilds and restarts the backend, keeping the data |
+| `./local/synapse up` | Builds the checkout and the frontends, starts the stack, and seeds the test users. The first run takes about 40 minutes. On a running stack it rebuilds and restarts the backend, keeping the data, and creates any bucket, topic, queue or stream that Synapse-Stack-Builder has named since the stack started |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
-| `./local/synapse restart` | Rebuilds the checkout and restarts the backend. The stack's data is kept |
-| `./local/synapse verify` | Proves the stack works: a file up and down through S3, a table through the workers, the local markdown service, every queue with its dead-letter queue, and no call to real AWS or a Sage service |
-| `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off |
+| `./local/synapse restart` | Rebuilds the checkout and the frontends, and restarts the backend. The stack's data is kept |
+| `./local/synapse restart backend` | Rebuilds and restarts only what you name: `backend`, `web` (the web client) or `monorepo` (the sign-in app and the consent page), or several |
+| `./local/synapse verify` | Proves the stack works: each test user signs in with its password, a CSV file goes up and down through S3 and the workers make its preview, a table goes through the workers, the local markdown service answers, every queue has its dead-letter queue, and no call reached real AWS or a Sage service. With the governance demo seeded, it checks the demo too |
+| `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off. `it --debug` waits for a debugger first ("Debugging from your IDE") |
 | `./local/synapse seed` | Seeds the test users again, with fresh access tokens |
+| `./local/synapse seed --demo` | Seeds them, and adds the governance demo ("The governance demo") |
 | `./local/synapse status` | What is running, and the addresses |
 | `./local/synapse logs` | Follows the backend's log |
 | `./local/synapse down` | Stops the stack and deletes its data. The build and the Maven cache in `local/.m2` are kept |
+
+Each progress line starts with the time since the command started.
+When Docker has 16 GB of memory or more, `up` and `restart` build the backend, the web client and the monorepo at once, which saves several minutes, and keep each one's output in `local/.state/build-<part>.log`, which they show the end of if it fails.
+With less, they build one after another.
 
 To run another branch, check it out and run `./local/synapse restart`, or `down` then `up` for an empty stack.
 A branch that changes a table's columns needs `down` and `up`, since the stack creates a missing table but never alters one.
@@ -112,11 +122,25 @@ The copies stay in `local/.checkouts/` after `down`.
 Its checkout needs the `org.sagebionetworks.web.client.connect.src` property, without which the web client's policy blocks the plain-http local API and `verify` fails.
 
 The web client is built in a container (about 15 minutes the first time, 4 after that), so the build writes only its usual `target/`, `node/` and `node_modules/` into that checkout, and keeps pnpm's store in `local/.cache`.
+It leaves out GWT's compile report (`-Dgwt.compiler.compileReport=false`), several hundred MB that nothing here reads.
 The build compiles one browser permutation, so open it in Chrome, Edge or Safari; Firefox cannot load it.
 It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and LocalStack through `org.sagebionetworks.web.client.connect.src`.
 Later commands, such as `restart` or `verify`, keep the web client until `down`.
 
 To sign in, use the sign-in app (below), which the web client sends a user to. With `SYNAPSE_LOCAL_MONOREPO=none`, set the cookie `org.sagebionetworks.security.user.login.token` on `localhost:8888` to a test user's access token instead.
+
+### Your synapse-react-client in the web client
+
+Most of the web client's newer pages come from synapse-react-client, which is in synapse-web-monorepo (`packages/synapse-react-client`), and the web client otherwise builds with the release that its `package.json` names.
+With `SYNAPSE_LOCAL_REACT_CLIENT=1`, `up` and `restart` build the monorepo first, which builds your synapse-react-client too, and then build the web client with that build laid over the release's files in its `node_modules/`:
+
+```bash
+SYNAPSE_LOCAL_REACT_CLIENT=1 ./local/synapse restart monorepo web
+```
+
+`restart web` alone takes the monorepo's last build of it.
+A build without the setting installs the release's packages again.
+The web client imports your build as it does the release, so a synapse-react-client that needs a package the release does not have fails the web client's build with that package's name; add the package to the web client's `package.json`.
 
 ## Sign-in and the OAuth consent page
 
@@ -182,6 +206,49 @@ Other repositories' local modes read that file, so its shape stays as it is.
 Every password is made on the first `up` and kept until you delete `local/.state`.
 All of them are fake and exist only in this stack.
 
+## The governance demo
+
+`./local/synapse seed --demo` adds fake data with each kind of access control, and data access requests in each state, for trying governance features in the web client or through the API:
+
+| Project | Who may download its files and query its `clinical` table |
+|---|---|
+| Tier 1 - Open Data | Anyone, signed in or not (`OPEN_DATA`) |
+| Tier 2 - Registered Users | Any signed-in user |
+| Tier 3 - Click-through Terms | A certified user who accepts its terms (a `SelfSignAccessRequirement`) |
+| Tier 4 - Controlled Access | A user the ACT approves (a `ManagedACTAccessRequirement`); its data has DUO codes |
+| Tier 5 - Second Committee | A user the Second Committee team approves, through the requirement's own ACL, in the ACT's place |
+
+Each project has a wiki and a `data` folder of two CSV files, owned by `steward`.
+The demo's users, with their names, IDs and passwords, are in `local/.state/demo.json`; `act` (above) reviews Tier 4's requests:
+
+| User | State |
+|---|---|
+| `researcher` | Accepted Tier 3's terms; approved for Tier 4 by the ACT and for Tier 5 by the Second Committee |
+| `newuser` | Not certified, so it cannot accept Tier 3's terms |
+| `dana` | Requests for Tier 4 and Tier 5 submitted, in each committee's queue |
+| `eve`, `frank`, `grace` | Tier 4 requests rejected, cancelled, and begun but never submitted |
+| `reviewer2` | Validated, and in the Second Committee, which reviews Tier 5's requests |
+
+Each tier project is in each demo user's favorites, since search is off.
+`seed --demo` keeps a finished demo, and makes one that stopped partway again; `down` deletes it with the rest of the data.
+`verify` then also checks who may download and query each tier, each committee's queue, and that the notifications the requests send are in LocalStack's S3 (`devdata.sagebase.org`, one `<recipient>.json` each), each to a test user.
+
+## Debugging from your IDE
+
+With `SYNAPSE_LOCAL_DEBUG=1` in `local/.env`, the next `up` starts the backend's JVM, the Tomcat that serves the repo and workers WARs, with a debugger's agent on `127.0.0.1:8989`.
+Attach your IDE to it, with this checkout open, and set breakpoints in its code:
+
+- IntelliJ IDEA: Run, Edit Configurations, add Remote JVM Debug, host `localhost`, port `8989`.
+- VS Code, with the Java debugger (the devcontainer has it): a launch configuration of `"type": "java", "request": "attach", "hostName": "localhost", "port": 8989`.
+
+The JVM runs the code that `up` or `restart backend` built, so a breakpoint holds where your sources match that build.
+Your IDE can reload a method body that you change in it (IntelliJ's Run, Debugging Actions, Reload Changed Classes); any other change takes `restart backend`.
+`./local/synapse it --debug -Dit.test=ITSomeTest` starts the integration tests' JVM waiting for a debugger on `127.0.0.1:5005`, and runs the tests once one attaches.
+
+The JVMs run in the stack's containers, with its fake credentials, rather than in your IDE, whose JVM would read your own `~/.m2/settings.xml` and `~/.aws`.
+The ports are on `127.0.0.1` only, and only with the setting, since anything that reaches a debugger's port can run code in its JVM.
+Outside the local stack, `mvn cargo:run -Dorg.sagebionetworks.integration.jvmargs=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=8989` in `integration-test` does the same for a Tomcat on your machine.
+
 ## How each integration point is set
 
 Each AWS service or outside system the backend uses is either emulated by LocalStack or turned off by a stack property in `local/settings.xml`.
@@ -210,8 +277,8 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 Every property defaults to what a real stack uses, so none of this changes a stack that does not set it.
 A feature that is off fails when it is called, and the rest of the stack works without it.
 
-LocalStack's state is in memory.
-After a Docker restart, run `./local/synapse down` and then `up`, so that the database and S3 start empty together.
+LocalStack's state is in memory, so a LocalStack that stops, as on a Docker restart, or that compose recreates for a change to its configuration, comes back empty under a database that still names its files.
+`up` then stops, and says to run `./local/synapse down` and then `up`, so that the database and S3 start empty together.
 
 ## Troubleshooting
 
@@ -219,6 +286,10 @@ After a Docker restart, run `./local/synapse down` and then `up`, so that the da
 |---|---|
 | `up` says a port is in use | It names the port and the container or process that holds it. Stop that, and run `up` again |
 | `up` says LocalStack is unhealthy | Provisioning failed: `docker compose -f local/compose.yml logs localstack` names the error |
+| `up` says LocalStack stopped, or was recreated, and lost the stack's files | LocalStack keeps its state in memory, and the database outlived it: `./local/synapse down`, then `up` |
+| `up` says a directory has too little free disk | Free space there, or in Docker's data root, which `docker system df` shows the use of |
+| A build fails while others run at once | The end of its log is above, and all of it is in `local/.state/build-<part>.log` |
+| The web client's build cannot resolve a package, with `SYNAPSE_LOCAL_REACT_CLIENT=1` | Your synapse-react-client needs a package its release does not: add it to the web client's `package.json` |
 | The backend stops during start | `./local/synapse logs`, and look for the first `Caused by:` |
 | `verify` says the backend called real AWS | A client ignored `AWS_ENDPOINT_URL`. The fake key means nothing happened there; the log lines name the client |
 | `verify` says the backend called a Sage service | A URL in `local/settings.xml` no longer covers what the backend calls; the log lines name it |

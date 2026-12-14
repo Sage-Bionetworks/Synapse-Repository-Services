@@ -1,7 +1,7 @@
 ---
 #
 # Builds the checkout as a local stack on MySQL and LocalStack, with the frontends that up fetches (local/README.md), proves it works with
-# ./local/synapse verify, runs up and verify again on the running stack, and tears it down. It needs no AWS account
+# ./local/synapse verify, seeds the governance demo, runs up and verify again on the running stack, and tears it down. It needs no AWS account
 # and no secret, so it runs on any pull request, a fork's included. It runs on every pull request that changes more
 # than documentation, since a startup AWS lookup added anywhere in the backend breaks the local stack.
 #
@@ -47,7 +47,9 @@ jobs:
           restore-keys: local-stack-m2-
       - run: ./local/synapse up
       - run: ./local/synapse verify
-      # A second up on the running stack keeps it, and seeds it again
+      - run: ./local/synapse seed --demo
+      # A second up on the running stack keeps it, provisions LocalStack again, and seeds it again; verify then checks
+      # the governance demo too
       - run: |
           kept() { docker compose -f local/compose.yml ps -q mysql localstack backend | sort; }
           before=$(kept)
