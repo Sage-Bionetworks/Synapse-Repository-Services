@@ -4,6 +4,8 @@
 #
 # Usage: bash .devcontainer/setup.sh [--reset-db]
 set -euo pipefail
+# bash 5.2 reads an unquoted & in a ${var//pattern/replacement} as the matched text, which xml_escape's &lt; would hit
+shopt -u patsub_replacement 2>/dev/null || :
 
 usage() {
   echo "Usage: bash .devcontainer/setup.sh [--reset-db]" >&2

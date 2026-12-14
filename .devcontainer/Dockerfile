@@ -44,31 +44,36 @@ FROM workspace AS local
 USER root
 ARG COMPOSE_VERSION=2.28.1
 ARG NODE_VERSION=22.12.0
-# Docker's compose plugin is not in the Amazon Linux 2023 repositories; the browser libraries are what Playwright's
-# Chromium needs, for the monorepo's end-to-end tests and recordings. Node's bundled corepack is updated because older
-# ones cannot verify pnpm's current signing keys.
+# The engine, the GitHub CLI, lsof (with which ./local/synapse names a busy port's holder) and Python; the libraries
+# and the font are what Playwright's Chromium needs, for the monorepo's end-to-end tests and recordings
 RUN curl -fsSL https://cli.github.com/packages/rpm/gh-cli.repo -o /etc/yum.repos.d/gh-cli.repo \
-    && dnf install -y docker gh xz python3.11 python3.11-pip \
+    && dnf install -y docker gh xz lsof python3.11 python3.11-pip \
         nss atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXrandr mesa-libgbm pango alsa-lib \
+        dejavu-sans-fonts \
     && dnf clean all \
-    && ARCH="$(uname -m)" \
-    && mkdir -p /usr/local/lib/docker/cli-plugins \
-    && curl -fsSL "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-${ARCH}" \
-        -o /usr/local/lib/docker/cli-plugins/docker-compose \
-    && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose \
-    && NODE_ARCH="$([ "$ARCH" = aarch64 ] && echo arm64 || echo x64)" \
-    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
-        | tar -xJ -C /usr/local --strip-components=1 \
-    && npm install -g corepack@latest \
-    && corepack enable \
-    && npm install -g @anthropic-ai/claude-code \
-    && python3.11 -m venv /opt/synapse-tools \
-    && /opt/synapse-tools/bin/pip install --no-cache-dir synapseclient boto3 \
     && usermod -aG docker dev
-ENV PATH=/opt/synapse-tools/bin:$PATH
+# Docker's compose plugin, which the Amazon Linux 2023 repositories lack, checked against its published checksum
+RUN BIN="docker-compose-linux-$(uname -m)" \
+    && mkdir -p /usr/local/lib/docker/cli-plugins && cd /usr/local/lib/docker/cli-plugins \
+    && curl -fsSLO "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/${BIN}" \
+    && curl -fsSL "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/${BIN}.sha256" | sha256sum -c - \
+    && mv "$BIN" docker-compose && chmod +x docker-compose
+# Node, checked against nodejs.org's SHASUMS256.txt. Its bundled corepack is replaced because older ones cannot verify
+# pnpm's current signing keys; corepack and Claude Code take their latest release at each build.
+RUN TAR="node-v${NODE_VERSION}-linux-$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x64).tar.xz" \
+    && cd /tmp && curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${TAR}" \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" | grep " ${TAR}\$" | sha256sum -c - \
+    && tar -xJf "$TAR" -C /usr/local --strip-components=1 && rm "$TAR" \
+    && npm install -g corepack@latest @anthropic-ai/claude-code \
+    && corepack enable \
+    && npm cache clean --force
 COPY local-synapse-stack/start-docker.sh /usr/local/bin/start-docker
 USER dev
+# A venv dev owns, so pip can install into it; synapseclient and boto3 take their latest release at each build
+RUN python3.11 -m venv /home/dev/.synapse-tools \
+    && /home/dev/.synapse-tools/bin/pip install --no-cache-dir synapseclient boto3
+ENV PATH=/home/dev/.synapse-tools/bin:$PATH
 
-# The last stage is what a build with no target makes: the AWS dev stack configuration (docker-compose.yml) builds
-# the workspace alone.
+# The last stage is what a build with no target makes, so it must stay last: the AWS dev stack configuration
+# (docker-compose.yml) builds the workspace alone.
 FROM workspace

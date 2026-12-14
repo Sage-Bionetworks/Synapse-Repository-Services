@@ -26,7 +26,7 @@ mvn test -pl <module-path> -Dtest=<TestClassName>        # Single test class
 ./local/synapse up                                       # Run the checkout as a local stack on MySQL and LocalStack (local/README.md)
 ```
 
-To get Docker and every tool without installing them, open the `local-synapse-stack` devcontainer (`.devcontainer/README.md`); it holds no AWS or Synapse credentials.
+To get every tool but Docker itself without installing it, open the `local-synapse-stack` devcontainer (`.devcontainer/local-synapse-stack/README.md`).
 
 ## Maven Dependency Management
 

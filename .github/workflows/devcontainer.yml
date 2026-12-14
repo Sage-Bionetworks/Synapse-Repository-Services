@@ -1,17 +1,33 @@
 name: devcontainer
 
+# A pull request's run is the one its reviewers see; a push runs in the pusher's own repository, a fork's included
 on:
   push:
     paths:
       - '.devcontainer/**'
+      - 'local/**'
       - '.github/workflows/devcontainer.yml'
+      - '!**/*.md'
+  pull_request:
+    branches: [develop]
+    paths:
+      - '.devcontainer/**'
+      - 'local/**'
+      - '.github/workflows/devcontainer.yml'
+      - '!**/*.md'
 
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request replaces a run in progress
+concurrency:
+  group: devcontainer-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Compose builds through bake, whose file-system entitlement check refuses the Dockerfile the Dev Containers CLI
     # writes outside the build context
     env:
@@ -23,29 +39,41 @@ jobs:
       - name: Configure developer name
         run: echo "DEVELOPER_NAME=ci" > .devcontainer/.env
 
+      # The workspace alone has no Docker CLI; the test report proves the test ran
       - name: Build container and run DB smoke test
         uses: devcontainers/ci@v0.3
         with:
           push: never
-          runCmd: mvn -B -pl lib/id-generator -am install -Dtest=IdGeneratorImplTest -Dsurefire.failIfNoSpecifiedTests=false
+          runCmd: >-
+            ! command -v docker
+            && mvn -B -pl lib/id-generator -am install -Dtest=IdGeneratorImplTest -Dsurefire.failIfNoSpecifiedTests=false
+            && test -s lib/id-generator/target/surefire-reports/TEST-org.sagebionetworks.ids.IdGeneratorImplTest.xml
 
   local-synapse-stack:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
-      # The container's own Docker engine holds the stack's images and build, which the runner's free disk can't
+      # The container's own Docker engine holds the stack's images and build, which the runner's default free disk
+      # cannot hold
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
       - name: checkout
         uses: actions/checkout@v5
 
-      - name: Run the local stack inside the local-synapse-stack devcontainer
+      # The local-stack workflow's Maven cache, which develop's runs save; the nested build reads local/.m2 in the checkout
+      - uses: actions/cache/restore@v4
+        with:
+          path: local/.m2
+          key: local-stack-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: local-stack-m2-
+
+      - name: Check the container, then run the local stack and verify it inside the container
         uses: devcontainers/ci@v0.3
         with:
           configFile: .devcontainer/local-synapse-stack/devcontainer.json
           push: never
           runCmd: >-
-            ./local/synapse up
-            && ./local/synapse verify
-            && ! curl -sf -m 5 https://repo-prod.prod.sagebase.org/repo/v1/version
+            .devcontainer/local-synapse-stack/check.sh
+            && { ./local/synapse up && ./local/synapse verify
+            || { docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend localstack; exit 1; }; }

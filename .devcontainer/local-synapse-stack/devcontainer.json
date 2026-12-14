@@ -1,33 +1,44 @@
 {
   "name": "Synapse: local-synapse-stack (no AWS)",
   "build": { "dockerfile": "../Dockerfile", "context": "..", "target": "local" },
-  // The container's own Docker engine needs a privileged container. Synapse's production hosts resolve to nothing,
-  // so a client left on its default endpoints fails at once rather than reaching synapse.org.
+  // The container's own Docker engine needs a privileged container, which is root-equivalent on its Docker host.
+  // Synapse's production and staging hosts resolve to nothing for the processes in this container (not for the
+  // containers its engine runs), so a client left on its default endpoints cannot reach them.
   "runArgs": [
     "--privileged",
     "--add-host=repo-prod.prod.sagebase.org:0.0.0.0",
+    "--add-host=auth-prod.prod.sagebase.org:0.0.0.0",
+    "--add-host=file-prod.prod.sagebase.org:0.0.0.0",
+    "--add-host=repo-staging.prod.sagebase.org:0.0.0.0",
+    "--add-host=auth-staging.prod.sagebase.org:0.0.0.0",
+    "--add-host=file-staging.prod.sagebase.org:0.0.0.0",
     "--add-host=www.synapse.org:0.0.0.0",
-    "--add-host=synapse.org:0.0.0.0"
+    "--add-host=synapse.org:0.0.0.0",
+    "--add-host=accounts.synapse.org:0.0.0.0"
   ],
+  // With no credentials in the image, the AWS SDKs would otherwise ask an EC2 host's instance metadata for its role
+  "containerEnv": { "AWS_EC2_METADATA_DISABLED": "true" },
   "mounts": [
-    "source=synapse-local-docker,target=/var/lib/docker,type=volume",
-    "source=synapse-m2-repository,target=/home/dev/.m2/repository,type=volume"
+    // One engine data root per container, since two engines cannot share one
+    "source=synapse-local-docker-${devcontainerId},target=/var/lib/docker,type=volume",
+    // A Maven cache of its own: the AWS dev stack configuration's cache is used by builds that hold an AWS session
+    "source=synapse-local-m2-repository,target=/home/dev/.m2/repository,type=volume"
   ],
-  // The folder holding this checkout is mounted at its own path, so sibling checkouts (SynapseWebClient,
-  // synapse-web-monorepo) serve SYNAPSE_LOCAL_WEB and SYNAPSE_LOCAL_MONOREPO, and git worktrees resolve
+  // The folder holding this checkout is mounted at its own path, so a git worktree whose main checkout is in the same
+  // folder resolves; check-folder.sh refuses a folder such as the home directory, whose whole contents that would expose
+  "initializeCommand": "sh .devcontainer/local-synapse-stack/check-folder.sh",
   "workspaceMount": "source=${localWorkspaceFolder}/..,target=${localWorkspaceFolder}/..,type=bind,consistency=cached",
   "workspaceFolder": "${localWorkspaceFolder}",
   "remoteUser": "dev",
   "updateRemoteUserUID": true,
   "hostRequirements": { "cpus": 4, "memory": "16gb" },
   "postStartCommand": "start-docker",
-  "forwardPorts": [8080, 8888, 3000, 3010, 4566],
+  "waitFor": "postStartCommand",
+  // The stack's URLs name these ports, so a port taken on the host fails the forward instead of moving it
+  "forwardPorts": [8080, 4566],
   "portsAttributes": {
-    "8080": { "label": "Synapse REST API (./local/synapse)" },
-    "8888": { "label": "Web client (SYNAPSE_LOCAL_WEB)", "onAutoForward": "silent" },
-    "3000": { "label": "Sign-in app (SYNAPSE_LOCAL_MONOREPO)", "onAutoForward": "silent" },
-    "3010": { "label": "OAuth consent page (SYNAPSE_LOCAL_MONOREPO)", "onAutoForward": "silent" },
-    "4566": { "label": "LocalStack", "onAutoForward": "silent" }
+    "8080": { "label": "Synapse REST API (./local/synapse)", "requireLocalPort": true },
+    "4566": { "label": "LocalStack", "onAutoForward": "silent", "requireLocalPort": true }
   },
   "customizations": {
     "vscode": {
