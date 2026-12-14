@@ -70,11 +70,23 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 To run another branch, check it out and run `./local/synapse restart`, or `down` then `up` for an empty stack.
 A branch that changes a table's columns needs `down` and `up`, since the stack creates a missing table but never alters one.
 
+## Settings
+
+Every setting of `./local/synapse` is in [`local/.env.example`](.env.example), with its default and what it does.
+Copy it to `local/.env`, which git ignores, and set what you need there:
+
+```bash
+cp local/.env.example local/.env
+```
+
+A variable set in your shell, such as `SYNAPSE_LOCAL_WEB=none ./local/synapse up`, overrides the file.
+In the file, relative paths are relative to `local/`, and a leading `~/` is your home directory.
+
 ## The frontends
 
 `up` builds each frontend from a checkout of its repo, and takes the first of these:
 
-1. The checkout its variable names: `SYNAPSE_LOCAL_WEB` for [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient), `SYNAPSE_LOCAL_MONOREPO` for [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo). The value `none` leaves that frontend out.
+1. The checkout its variable names, in your shell or in `local/.env`: `SYNAPSE_LOCAL_WEB` for [SynapseWebClient](https://github.com/Sage-Bionetworks/SynapseWebClient), `SYNAPSE_LOCAL_MONOREPO` for [synapse-web-monorepo](https://github.com/Sage-Bionetworks/synapse-web-monorepo). The value `none` leaves that frontend out.
 2. A checkout of the repo beside this one: `../SynapseWebClient` or `../synapse-web-monorepo`. `up` warns that it builds it, and names its branch.
 3. Its own copy, which `up` fetches into `local/.checkouts/` at the change the frontend needs to serve a local stack, and warns that it does: SynapseWebClient's `refs/pull/6125/head` and synapse-web-monorepo's `refs/pull/3599/head`.
 

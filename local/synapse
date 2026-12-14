@@ -16,6 +16,9 @@
 # leaves the frontend out when the variable is none; else a checkout of the repo beside this one; else a copy that it
 # fetches into local/.checkouts.
 #
+# Every setting is in local/.env.example: copy it to local/.env, which git ignores, and set what you need there. A
+# variable set in the environment overrides the file.
+#
 # Needs Docker with 10 GB of memory (8 GB with SYNAPSE_LOCAL_WEB=none). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
 # The frontends, each as its variable, the file of .state in which up records its checkout so that every later command
@@ -25,14 +28,33 @@ FRONTENDS=(
 	SYNAPSE_LOCAL_WEB:web-checkout:SynapseWebClient:refs/pull/6125/head
 	SYNAPSE_LOCAL_MONOREPO:monorepo-checkout:synapse-web-monorepo:refs/pull/3599/head
 )
-for frontend in "${FRONTENDS[@]}"; do
-	name=${frontend%%:*}
-	if [ -n "${!name:-}" ] && [ "${!name}" != none ]; then
-		dir="$(cd "${!name}" && pwd)" || exit 1
-		export "$name=$dir"
-	fi
-done
+# Each frontend variable that names a checkout, as an absolute path, from the directory it is relative to
+absolute_frontends() {
+	local frontend name dir
+	for frontend in "${FRONTENDS[@]}"; do
+		name=${frontend%%:*}
+		if [ -n "${!name:-}" ] && [ "${!name}" != none ]; then
+			dir="$(cd "${!name}" && pwd)" || exit 1
+			export "$name=$dir"
+		fi
+	done
+}
+# The environment's paths are relative to the caller's directory, and local/.env's to local/
+absolute_frontends
 cd "$(dirname "$0")"
+# local/.env, in the form of .env.example: each NAME=value line that names a variable the environment does not set.
+# One pair of quotes around a value is dropped, and a leading ~/ is the home directory.
+if [ -f .env ]; then
+	while IFS= read -r line || [ -n "$line" ]; do
+		[[ $line =~ ^[[:space:]]*([A-Z_][A-Z0-9_]*)=(.*)$ ]] || continue
+		key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+		! declare -p "$key" >/dev/null 2>&1 || continue
+		[[ $value != \"*\" && $value != \'*\' ]] || value=${value:1:${#value}-2}
+		[[ $value != \~/* ]] || value=$HOME/${value#\~/}
+		export "$key=$value"
+	done < .env
+fi
+absolute_frontends
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 # Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
