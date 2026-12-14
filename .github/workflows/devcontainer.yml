@@ -12,9 +12,10 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    # Compose's bake builds refuse the Dockerfile the Dev Containers CLI writes outside the build context
+    # Compose builds through bake, whose file-system entitlement check refuses the Dockerfile the Dev Containers CLI
+    # writes outside the build context
     env:
-      COMPOSE_BAKE: 'false'
+      BUILDX_BAKE_ENTITLEMENTS_FS: '0'
     steps:
       - name: checkout
         uses: actions/checkout@v5
