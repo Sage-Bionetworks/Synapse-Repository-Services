@@ -4,7 +4,8 @@ The lists come from Synapse-Stack-Builder, which creates the same resources for 
 src/main/resources/templates/repo/sns-and-sqs-config.json and kinesis-log-streams.json, and
 templates/s3/s3-buckets-config.json, copied into /stack-builder by ./local/synapse. The queues and subscriptions are
 the template's (repo/sns-and-sqs-template.json.vpt): SNS envelopes, and a dead-letter queue where a queue names a
-failure count. LocalStack runs this on every start, since its state is in memory.
+failure count. LocalStack runs this on every start, since its state is in memory, and ./local/synapse up runs it again
+on a running LocalStack, so it creates what is missing and gives what exists the config's attributes.
 """
 import json
 import xml.etree.ElementTree as ElementTree
@@ -38,7 +39,10 @@ with open("/stack-builder/kinesis-log-streams.json") as f:
 
 
 def bucket(name):
-    s3.create_bucket(Bucket=name)
+    try:
+        s3.create_bucket(Bucket=name)
+    except s3.exceptions.BucketAlreadyOwnedByYou:
+        pass  # made by an earlier run
     s3.put_bucket_cors(Bucket=name, CORSConfiguration=CORS)
 
 
@@ -48,6 +52,16 @@ def topic(name):
 
 def queue_arn(url):
     return sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+
+
+def create_queue(name, attributes):
+    try:
+        return sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"]
+    except sqs.exceptions.QueueNameExists:
+        # Made by an earlier run, with attributes the config has changed since
+        url = sqs.get_queue_url(QueueName=name)["QueueUrl"]
+        sqs.set_queue_attributes(QueueUrl=url, Attributes={k: v for k, v in attributes.items() if k != "FifoQueue"})
+        return url
 
 
 def queue(descriptor):
@@ -61,10 +75,10 @@ def queue(descriptor):
         # SQS lets a FIFO queue send its dead letters only to a FIFO queue, whose name, as Stack-Builder's
         # SqsQueueDescriptor makes it, ends in .fifo too
         dead_letter_name = name.removesuffix(".fifo") + "-dead-letter" + (".fifo" if fifo else "")
-        dead_letter = sqs.create_queue(QueueName=dead_letter_name, Attributes=fifo)["QueueUrl"]
+        dead_letter = create_queue(dead_letter_name, fifo)
         attributes["RedrivePolicy"] = json.dumps({"deadLetterTargetArn": queue_arn(dead_letter),
                                                   "maxReceiveCount": str(descriptor["deadLetterQueueMaxFailureCount"])})
-    arn = queue_arn(sqs.create_queue(QueueName=name, Attributes=attributes)["QueueUrl"])
+    arn = queue_arn(create_queue(name, attributes))
     for topic_name in descriptor.get("subscribedTopicNames", []):
         sns.subscribe(TopicArn=topics[topic_name], Protocol="sqs", Endpoint=arn)
 
@@ -72,11 +86,14 @@ def queue(descriptor):
 def stream(name):
     # The access records and snapshots that the workers send, as files in the log bucket
     prefix = f"{STACK}{INSTANCE}{name}"
-    firehose.create_delivery_stream(DeliveryStreamName=prefix, DeliveryStreamType="DirectPut",
-                                    ExtendedS3DestinationConfiguration={
-                                        "BucketARN": f"arn:aws:s3:::{STACK}.log.sagebase.org",
-                                        "RoleARN": "arn:aws:iam::000000000000:role/firehose",
-                                        "Prefix": f"{prefix}/records/"})
+    try:
+        firehose.create_delivery_stream(DeliveryStreamName=prefix, DeliveryStreamType="DirectPut",
+                                        ExtendedS3DestinationConfiguration={
+                                            "BucketARN": f"arn:aws:s3:::{STACK}.log.sagebase.org",
+                                            "RoleARN": "arn:aws:iam::000000000000:role/firehose",
+                                            "Prefix": f"{prefix}/records/"})
+    except firehose.exceptions.ResourceInUseException:
+        pass  # made by an earlier run
 
 
 with ThreadPoolExecutor(8) as pool:
