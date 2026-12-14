@@ -25,6 +25,9 @@
 			applications and then wait for shutdown (ctrl-c) This is useful for debugging
 			the deployed applications. -->
 		<org.sagebionetworks.integration.debug>false</org.sagebionetworks.integration.debug>
+		<!-- More arguments for the Tomcat JVM that Cargo starts, such as a debugger's agent:
+			-Dorg.sagebionetworks.integration.jvmargs=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=8989 -->
+		<org.sagebionetworks.integration.jvmargs></org.sagebionetworks.integration.jvmargs>
 	</properties>
 
 	<build>
@@ -131,6 +134,7 @@
 								<!-- -Xdebug -->
 								<!-- -Xrunjdwp:transport=dt_socket,server=y,suspend=y,address=8989 -->
 								<!-- -Xnoagent -->
+								${org.sagebionetworks.integration.jvmargs}
 								-Xmx2048m
 								-Xms1024m
 								<!--This paramter is need to get XStream to work on Java 17+ and can be removed when we remove XStream -->
