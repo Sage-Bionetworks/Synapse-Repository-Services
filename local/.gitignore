@@ -2,3 +2,4 @@
 .state/
 .stack-builder/
 .cache/
+.checkouts/

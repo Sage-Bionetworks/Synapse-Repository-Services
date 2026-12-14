@@ -1,6 +1,6 @@
-# Opt-in: synapse-web-monorepo's sign-in app (SageAccountWeb) on 127.0.0.1:3000 and Synapse's OAuth consent page
+# synapse-web-monorepo's sign-in app (SageAccountWeb) on 127.0.0.1:3000 and Synapse's OAuth consent page
 # (synapse-oauth-signin) on 127.0.0.1:3010, built from a synapse-web-monorepo checkout in their localhost mode.
-# ./local/synapse adds this file when SYNAPSE_LOCAL_MONOREPO names the checkout; see local/README.md.
+# ./local/synapse adds this file unless SYNAPSE_LOCAL_MONOREPO=none; see local/README.md.
 services:
   monorepo-build:
     build: ./monorepo

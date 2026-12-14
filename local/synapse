@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
 #
-#   ./local/synapse up        build the checkout, start the stack, seed the test users (first run about 15 minutes)
+#   ./local/synapse up        build the checkout and the frontends, start the stack, seed the test users (first run about 40 minutes)
 #   ./local/synapse restart   rebuild the checkout and restart the backend, keeping the stack's data
 #   ./local/synapse verify    prove it works: a file through S3, a table through the workers, no call to real AWS
 #   ./local/synapse it        run the integration tests against it (pass -Dit.test=ITSomeTest to pick classes)
@@ -10,35 +10,33 @@
 #   ./local/synapse logs      follow the backend's log
 #   ./local/synapse down      stop the stack and delete its data (the build and the Maven cache are kept)
 #
-# SYNAPSE_LOCAL_WEB=<a SynapseWebClient checkout> adds the synapse.org web client, built from it, on 127.0.0.1:8888.
-# SYNAPSE_LOCAL_MONOREPO=<a synapse-web-monorepo checkout> adds its sign-in app on 127.0.0.1:3000 and the OAuth consent
-# page on 127.0.0.1:3010, built from it.
+# The stack also serves the frontends, each built from a checkout: the synapse.org web client (SynapseWebClient) on
+# 127.0.0.1:8888, and synapse-web-monorepo's sign-in app on 127.0.0.1:3000 and Synapse's OAuth consent page on
+# 127.0.0.1:3010. For each, up takes the checkout its variable names (SYNAPSE_LOCAL_WEB, SYNAPSE_LOCAL_MONOREPO), or
+# leaves the frontend out when the variable is none; else a checkout of the repo beside this one; else a copy that it
+# fetches into local/.checkouts.
 # SYNAPSE_LOCAL_LAMBDA=1 lets LocalStack run Lambda functions on this stack's network.
 #
-# Needs Docker with 8 GB of memory (10 GB with the web client). The host's ~/.m2/repository is read, never written.
+# Needs Docker with 10 GB of memory (8 GB with SYNAPSE_LOCAL_WEB=none). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
-# The opt-in parts that name a checkout, each as its variable and the file of .state in which up records the checkout,
-# so that every later command keeps it until down
-CHECKOUTS=(SYNAPSE_LOCAL_WEB:web-checkout SYNAPSE_LOCAL_MONOREPO:monorepo-checkout)
-for checkout in "${CHECKOUTS[@]}"; do
-	name=${checkout%%:*}
-	if [ -n "${!name:-}" ]; then
+# The frontends, each as its variable, the file of .state in which up records its checkout so that every later command
+# keeps it until down, its repo, and the ref of the copy that up fetches: the change the frontend needs to serve a
+# local stack, until that change merges
+FRONTENDS=(
+	SYNAPSE_LOCAL_WEB:web-checkout:SynapseWebClient:refs/pull/6125/head
+	SYNAPSE_LOCAL_MONOREPO:monorepo-checkout:synapse-web-monorepo:refs/pull/3599/head
+)
+for frontend in "${FRONTENDS[@]}"; do
+	name=${frontend%%:*}
+	if [ -n "${!name:-}" ] && [ "${!name}" != none ]; then
 		dir="$(cd "${!name}" && pwd)" || exit 1
 		export "$name=$dir"
 	fi
 done
 cd "$(dirname "$0")"
-for checkout in "${CHECKOUTS[@]}"; do
-	name=${checkout%%:*} file=.state/${checkout#*:}
-	if [ -z "${!name:-}" ] && [ -f "$file" ]; then export "$name=$(cat "$file")"; fi
-done
 # The Lambda mode, 1 or 0: SYNAPSE_LOCAL_LAMBDA, or else the mode up started LocalStack with, kept until down
 LAMBDA=0
 if [ "${SYNAPSE_LOCAL_LAMBDA:-}" = 1 ] || { [ -z "${SYNAPSE_LOCAL_LAMBDA:-}" ] && [ -f .state/lambda ]; }; then LAMBDA=1; fi
-DC=(docker compose -f compose.yml)
-[ "$LAMBDA" = 0 ] || DC+=(-f compose.lambda.yml)
-if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
-if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 # Real AWS answers LocalStack's fake key with these errors; LocalStack never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
@@ -51,6 +49,7 @@ export SYNAPSE_LOCAL_SETTINGS=./.state/settings.xml
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+warn() { printf '\n\033[33mWARNING: %s\033[0m\n' "$*" >&2; }
 
 running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
 require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
@@ -170,20 +169,71 @@ addresses() {
   Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
   LocalStack  http://localhost.localstack.cloud:4566
 EOF
-	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (sign in with the test user's token cookie; see local/README.md)"
+	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (local/README.md says how to sign in)"
 	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
 }
 
 # The page at the URL answers, and has the text
 page_has() { local body; body=$(curl -sf -m 30 "$1") && grep -qF "$2" <<<"$body"; }
 
+# A frontend's checkout for up when its variable is unset and no checkout is recorded: a checkout of its repo beside
+# this one, else the copy in .checkouts, which up fetches at the ref, and updates to it after each down unless the copy's
+# files have changes
+find_frontend() {
+	local repo=$1 ref=$2 sibling copy=.checkouts/$1
+	sibling="$(cd ../.. && pwd)/$repo"
+	if [ -d "$sibling/.git" ]; then
+		warn "Building the $repo checkout beside this one, $sibling, on $(git -C "$sibling" rev-parse --abbrev-ref HEAD 2>/dev/null)."
+		echo "$sibling"
+		return
+	fi
+	if [ ! -d "$copy/.git" ]; then
+		git init -q "$copy" && git -C "$copy" remote add origin "https://github.com/Sage-Bionetworks/$repo.git"
+	fi
+	if [ -n "$(git -C "$copy" status --porcelain --untracked-files=no)" ]; then
+		warn "local/$copy has changes, so up builds it as it is instead of updating it to $ref."
+	elif ! { git -C "$copy" fetch -q --depth 1 origin "$ref" && git -C "$copy" -c advice.detachedHead=false checkout -q FETCH_HEAD; }; then
+		die "Could not fetch $repo at $ref; check it out beside this checkout, or name a checkout in its variable."
+	fi
+	warn "No $repo checkout is beside this one, so up builds its own copy, local/$copy, at $ref. To build your own changes, check out $repo beside this checkout, or name the checkout in its variable."
+	echo "$PWD/$copy"
+}
+
+# What a frontend's checkout lacks to serve a local stack, if anything: the change at the ref of up's own copy
+frontend_lacks() {
+	case $1 in
+		SYNAPSE_LOCAL_WEB) grep -rqF org.sagebionetworks.web.client.connect.src "$2/src/main/java" 2>/dev/null \
+			|| echo "org.sagebionetworks.web.client.connect.src property, without which the web client's policy blocks the local API" ;;
+		SYNAPSE_LOCAL_MONOREPO) [ -f "$2/apps/SageAccountWeb/.env.localhost" ] && [ -f "$2/apps/synapse-oauth-signin/.env.localhost" ] \
+			|| echo "localhost mode of SageAccountWeb and synapse-oauth-signin (their .env.localhost)" ;;
+	esac
+}
+
+# Each frontend's checkout: the one its variable names, else the one up recorded, else, for up, one that find_frontend
+# finds. up records it, or none, so that later commands keep it until down.
+for frontend in "${FRONTENDS[@]}"; do
+	IFS=: read -r name file repo ref <<<"$frontend"
+	value=${!name:-}
+	[ -n "$value" ] || [ ! -f ".state/$file" ] || value=$(cat ".state/$file")
+	if [ "${1:-}" = up ]; then
+		[ -n "$value" ] || value=$(find_frontend "$repo" "$ref")
+		if [ "$value" != none ]; then
+			lacks=$(frontend_lacks "$name" "$value")
+			[ -z "$lacks" ] || die "$value has no $lacks. Get it with: git -C $value fetch https://github.com/Sage-Bionetworks/$repo.git $ref && git -C $value checkout FETCH_HEAD. Or name another checkout in $name, or set $name=none to leave it out."
+		fi
+		mkdir -p .state && echo "$value" > ".state/$file"
+	fi
+	[ "$value" != none ] || value=
+	export "$name=$value"
+done
+DC=(docker compose -f compose.yml)
+[ "$LAMBDA" = 0 ] || DC+=(-f compose.lambda.yml)
+if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
+if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
+
 case "${1:-}" in
 	up)
 		preflight
-		for checkout in "${CHECKOUTS[@]}"; do
-			name=${checkout%%:*}
-			[ -z "${!name:-}" ] || echo "${!name}" > ".state/${checkout#*:}"
-		done
 		# Another Lambda mode recreates LocalStack, whose state is in memory only, and MySQL would then name objects and
 		# messages that are gone
 		lambda_was=0
