@@ -34,7 +34,7 @@ npx @devcontainers/cli exec --workspace-folder . --config .devcontainer/local-sy
 ```
 
 Closing the editor's window stops the container, and with it the engine.
-LocalStack keeps nothing across that, so after the container starts again run `./local/synapse down`, then `up`.
+LocalStack keeps nothing across that, so after the container starts again run `./local/synapse down`, then `up`; until then `up` stops and says so.
 
 ## What it holds and what it keeps out
 
@@ -57,4 +57,5 @@ For an agent working alone, use a throwaway machine, such as a scratch VM or a C
 
 - Each container has its own engine volume, `synapse-local-docker-<devcontainerId>`, so its images and MySQL's data outlast a rebuild of that container, and two checkouts never share an engine.
 - The Maven cache volume, `synapse-local-m2-repository`, is this configuration's own. `./local/synapse` downloads into each checkout's `local/.m2` and reads the cache only as a read-only fallback.
+- With `SYNAPSE_LOCAL_DEBUG=1` in `local/.env`, the editor's Java debugger, which the container installs, attaches to the backend on `localhost:8989` ("Debugging from your IDE" in `local/README.md`). The editor runs inside the container, so the port needs no forwarding.
 - The `devcontainer` workflow brings this configuration up, runs `check.sh`, then `./local/synapse up` and `verify` inside it.
