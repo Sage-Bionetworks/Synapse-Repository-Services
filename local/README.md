@@ -6,6 +6,25 @@ MySQL runs in a container, and LocalStack stands in for AWS, so the stack needs 
 The few outside systems it still reaches, all public and read-only, are listed under "How each integration point is set".
 It is for trying a branch end to end before it reaches a real stack, from the REST API, the Python or Java client, or the integration tests.
 
+## Getting started
+
+With Docker running, with 10 GB of memory and about 20 GB of free disk (see "What you need"), from this checkout:
+
+```bash
+./local/synapse up        # about 40 minutes the first time
+./local/synapse verify
+```
+
+Then:
+
+- Open the web client at `http://localhost:8888` in Chrome, Edge or Safari, and sign in with a test user's name and password from `local/.state/users.json` (see "Test users").
+- Call the REST API as `local-user`, with the access token in `local/.state/user.json`, or from Python with `synapseclient.Synapse(configPath="local/.state/synapseConfig")`:
+  ```bash
+  TOKEN=$(python3 -c 'import json; print(json.load(open("local/.state/user.json"))["accessToken"])')
+  curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1/userProfile
+  ```
+- After a code change, run `./local/synapse restart`; to start over with an empty stack, `./local/synapse down`, then `up`.
+
 ## What you need
 
 - Linux or macOS. On Windows, run it inside WSL2, from a checkout in WSL2's own file system.
@@ -17,15 +36,6 @@ It is for trying a branch end to end before it reaches a real stack, from the RE
 No Java, Maven or AWS credentials are needed on the host.
 If `~/.m2/repository` exists, the build reads it, read-only, so it downloads only what that cache lacks.
 Or open the checkout in its `local-synapse-stack` devcontainer (`.devcontainer/local-synapse-stack/README.md`), which brings every tool but Docker itself, holds no credentials of its own, and runs every command on this page inside the container.
-
-## First run
-
-```bash
-./local/synapse up        # about 40 minutes the first time
-./local/synapse verify
-TOKEN=$(python3 -c 'import json; print(json.load(open("local/.state/user.json"))["accessToken"])')
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1/userProfile
-```
 
 ## Commands
 
