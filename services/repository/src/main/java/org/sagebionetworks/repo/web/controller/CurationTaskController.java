@@ -365,7 +365,8 @@ public class CurationTaskController {
      * whole, is validated on its own and must be at most 1 MiB, as must the rest of the sidecar. A batchId whose next
      * task's dataType differs only by case from that of a task in the project is refused. A valid sidecar is stored as
      * a FileEntity, named by the sidecar's file name, in the task's submissions folder; a sidecar with the same name is
-     * stored as a new version. A valid submission creates a PENDING
+     * stored as a new version. When the task has an attestationTextVersion, the attestation must accept that version.
+     * A valid submission creates a PENDING
      * <a href="${org.sagebionetworks.repo.model.curation.execution.TaskRun}">TaskRun</a> of the task's executor,
      * which Synapse then invokes. A submission that fails any check creates no run. The run's traceparent is the start
      * request's <a href="https://www.w3.org/TR/trace-context/#traceparent-header">W3C traceparent</a> header,

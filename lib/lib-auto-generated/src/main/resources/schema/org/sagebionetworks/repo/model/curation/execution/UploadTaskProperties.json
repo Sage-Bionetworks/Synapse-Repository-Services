@@ -34,6 +34,10 @@
       "type": "string",
       "description": "The $id of the JSON schema bound to each batch's report."
     },
+    "attestationTextVersion": {
+      "type": "string",
+      "description": "Optional. The version of the attestation text a contributor must accept with each submission. When omitted, a submission may accept any version."
+    },
     "executorId": {
       "type": "string",
       "description": "The ID of the TaskExecutorRegistration that runs this task."

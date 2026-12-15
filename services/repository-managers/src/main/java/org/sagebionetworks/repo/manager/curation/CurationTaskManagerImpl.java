@@ -319,6 +319,8 @@ public class CurationTaskManagerImpl implements CurationTaskManager {
             ValidateArgument.required(uploadProperties.getSubmissionsFolderId(), "submissionsFolderId");
             ValidateArgument.required(uploadProperties.getReportFolderId(), "reportFolderId");
             ValidateArgument.required(uploadProperties.getSidecarSchemaId(), "sidecarSchemaId");
+            ValidateArgument.requirement(uploadProperties.getAttestationTextVersion() == null
+                    || !uploadProperties.getAttestationTextVersion().isBlank(), "attestationTextVersion must not be blank.");
             validateRunAs(userInfo, uploadProperties.getRunAsPrincipalId());
             validateErrorContact(userInfo, uploadProperties.getOnErrorNotifyPrincipalId(), "onErrorNotifyPrincipalId");
             validateHeartbeatSeconds(uploadProperties.getHeartbeatSeconds(), "heartbeatSeconds");

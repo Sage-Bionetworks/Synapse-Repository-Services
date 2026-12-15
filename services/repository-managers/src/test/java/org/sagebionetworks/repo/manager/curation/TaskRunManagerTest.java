@@ -441,6 +441,38 @@ public class TaskRunManagerTest {
 	}
 
 	@Test
+	public void testSubmitWithTasksAttestationTextVersion() {
+		((UploadTaskProperties) uploadTask.getTaskProperties()).setAttestationTextVersion("v1");
+		stubSidecar("batch-1");
+		stubTransactionToRunCallback();
+		EntityLookupRequest lookup = new EntityLookupRequest().setParentId("syn12").setEntityName("batch-1.sidecar.json");
+		when(mockEntityManager.lookupChild(contributor, lookup)).thenThrow(new NotFoundException("no child"));
+		FileEntity toCreate = new FileEntity().setName("batch-1.sidecar.json").setParentId("syn12").setDataFileHandleId("fh-1");
+		when(mockEntityManager.createEntity(contributor, toCreate, null)).thenReturn("syn99");
+		when(mockEntityManager.getEntity(contributor, "syn99", FileEntity.class))
+				.thenReturn(new FileEntity().setId("syn99").setVersionNumber(1L));
+		TaskRun created = expectedSubmissionRun(1L).setRunId(RUN_ID).setState(TaskRunState.PENDING);
+		when(mockTaskRunDao.create(expectedSubmissionRun(1L))).thenReturn(created);
+
+		// call under test
+		TaskRun result = manager.submit(contributor, submission());
+
+		assertEquals(created, result);
+	}
+
+	@Test
+	public void testSubmitWithOtherAttestationTextVersion() {
+		((UploadTaskProperties) uploadTask.getTaskProperties()).setAttestationTextVersion("v2");
+		when(mockCurationTaskDao.getCurationTask(TASK_ID)).thenReturn(Optional.of(uploadTask));
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> manager.submit(contributor, submission())).getMessage();
+
+		assertEquals("The attestation must accept version v2 of the attestation text.", message);
+		verifyNoInteractions(mockFileHandleManager, mockSidecarValidator, mockEntityManager, mockTaskRunDao, mockTransactionTemplate);
+	}
+
+	@Test
 	public void testSubmitWithNotUploadTask() {
 		CurationTask qcTask = new CurationTask().setTaskId(TASK_ID).setProjectId("syn123")
 				.setAssigneePrincipalId(ASSIGNEE_TEAM_ID.toString())

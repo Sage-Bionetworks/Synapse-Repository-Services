@@ -1331,6 +1331,20 @@ public class CurationTaskManagerImplUnitTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = { "", " " })
+    public void testCreateCurationTaskWithUploadTaskAndBlankAttestationTextVersion(String version) {
+        CurationTask toCreate = createUploadTask();
+        ((UploadTaskProperties) toCreate.getTaskProperties()).setAttestationTextVersion(version);
+
+        // call under test
+        String message = assertThrows(IllegalArgumentException.class, () -> curationTaskManager.createCurationTask(userInfo, toCreate)).getMessage();
+
+        assertEquals("attestationTextVersion must not be blank.", message);
+        verifyNoInteractions(mockTaskExecutorDao, mockOpenIDConnectManager, mockAuthorizationManager);
+        verify(mockCurationTaskDao, never()).createCurationTask(any(), any());
+    }
+
+    @ParameterizedTest
     @ValueSource(longs = { 0L, 599L, 86_401L })
     public void testCreateCurationTaskWithUploadTaskAndHeartbeatOutOfBounds(long heartbeatSeconds) {
         CurationTask toCreate = createUploadTask();
