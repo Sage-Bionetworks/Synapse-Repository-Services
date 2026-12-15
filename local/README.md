@@ -11,6 +11,7 @@ It is for trying a branch end to end before it reaches a real stack, from the RE
 With Docker running, with 10 GB of memory and about 20 GB of free disk (see "What you need"), from this checkout:
 
 ```bash
+./local/synapse plan      # checks this machine and says what up will do, changing nothing
 ./local/synapse up        # about 40 minutes the first time
 ./local/synapse verify
 ```
@@ -65,9 +66,10 @@ If `~/.m2/repository` exists, the build reads it, read-only, so it downloads onl
 
 | Command | What it does |
 |---|---|
-| `./local/synapse up` | Builds the checkout and the frontends, starts the stack, and seeds the test users. The first run takes about 40 minutes. On a running stack it rebuilds and restarts the backend, keeping the data, and creates any bucket, topic, queue or stream that Synapse-Stack-Builder has named since the stack started |
+| `./local/synapse plan` | Changes nothing: lists everything `up` would stop on (Docker's memory, the disk, ports in use, a frontend checkout without the change it needs), then what `up` will build (and which frontend builds it keeps), download and start, how long it takes, and how to remove it all. It exits non-zero while anything needs fixing |
+| `./local/synapse up` | Builds the checkout and the frontends, starts the stack, and seeds the test users. The first run takes about 40 minutes. A frontend whose checkout has not changed since `up` last built it (its commit, uncommitted changes and new files) is not built again. On a running stack it rebuilds and restarts the backend, keeping the data, and creates any bucket, topic, queue or stream that Synapse-Stack-Builder has named since the stack started |
 | `./local/synapse up --no-build` | Starts the stack from the last build |
-| `./local/synapse restart` | Rebuilds the checkout and the frontends, and restarts the backend. The stack's data is kept |
+| `./local/synapse restart` | Rebuilds the checkout and the frontends, changed or not, and restarts the backend. The stack's data is kept |
 | `./local/synapse restart backend` | Rebuilds and restarts only what you name: `backend`, `web` (the web client) or `monorepo` (the sign-in app and the consent page), or several |
 | `./local/synapse verify` | Proves the stack works: each test user signs in with its password, a CSV file goes up and down through S3 and the workers make its preview, a table goes through the workers, the local markdown service answers, every queue has its dead-letter queue, and no call reached real AWS or a Sage service. With the governance demo seeded, it checks the demo too |
 | `./local/synapse it -Dit.test=ITSomeTest` | Runs the backend's integration tests against the running stack, in its network, so a server a test starts on `localhost` is reachable. Without `-Dit.test` it runs them all, and skips the tests of a feature that is off. `it --debug` waits for a debugger first ("Debugging from your IDE") |

@@ -40,9 +40,9 @@
 					consent page (synapse-web-monorepo's synapse-oauth-signin) that the OIDC discovery document names -->
 				<org.sagebionetworks.markdown.service.endpoint.template>http://localhost:8089/md2html</org.sagebionetworks.markdown.service.endpoint.template>
 				<org.sagebionetworks.repositoryservice.endpoint.prod>http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1</org.sagebionetworks.repositoryservice.endpoint.prod>
-				<org.sagebionetworks.synapse.base.url>http://127.0.0.1:8888/</org.sagebionetworks.synapse.base.url>
-				<org.sagebionetworks.notification.portal.endpoint>http://127.0.0.1:8888/#!SignedToken:Settings/</org.sagebionetworks.notification.portal.endpoint>
-				<org.sagebionetworks.profile.setting.portal.endpoint>http://127.0.0.1:8888/#!Profile:edit</org.sagebionetworks.profile.setting.portal.endpoint>
+				<org.sagebionetworks.synapse.base.url>http://localhost:8888/</org.sagebionetworks.synapse.base.url>
+				<org.sagebionetworks.notification.portal.endpoint>http://localhost:8888/#!SignedToken:Settings/</org.sagebionetworks.notification.portal.endpoint>
+				<org.sagebionetworks.profile.setting.portal.endpoint>http://localhost:8888/#!Profile:edit</org.sagebionetworks.profile.setting.portal.endpoint>
 				<org.sagebionetworks.oauth.authorization.endpoint>http://127.0.0.1:3010/</org.sagebionetworks.oauth.authorization.endpoint>
 			</properties>
 		</profile>

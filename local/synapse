@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
 #
+#   ./local/synapse plan      check this machine and say what up will do, changing nothing
 #   ./local/synapse up        build the checkout and the frontends, start the stack, seed the test users (first run about 40 minutes)
 #   ./local/synapse restart   rebuild and restart, keeping the stack's data: everything, or the parts named (backend, web,
 #                             monorepo)
@@ -23,6 +24,7 @@
 #
 # Needs Docker with 10 GB of memory (8 GB with SYNAPSE_LOCAL_WEB=none). The host's ~/.m2/repository is read, never written.
 set -euo pipefail
+cmd=${1:-}
 # The frontends, each as its variable, the file of .state in which up records its checkout so that every later command
 # keeps it until down, its repo, and the ref of the copy that up fetches: the change the frontend needs to serve a
 # local stack, until that change merges
@@ -77,6 +79,9 @@ warn() { printf '\n\033[33mWARNING: %s\033[0m\n' "$*" >&2; }
 running() { [ -n "$("${DC[@]}" ps -q "$@" 2>/dev/null)" ]; }
 require_running() { curl -sf -m 5 "$API/repo/v1/version" >/dev/null || die "The stack is not running: ./local/synapse up"; }
 
+# plan reports what up would do, and changes nothing
+planning() { [ "$cmd" = plan ]; }
+
 # The stack's settings, .state/settings.xml: settings.xml plus a basic-auth secret, made once per stack (until down), for
 # the admin and the docker-registry and CloudMailIn listeners, so that no web page can use their public defaults
 stack_settings() {
@@ -88,8 +93,8 @@ stack_settings() {
 	done
 	(umask 077 && sed "s#</properties>#$properties</properties>#" settings.xml > .state/settings.xml)
 }
-# Every later command sees an edit of settings.xml
-[ ! -f .state/admin-secret ] || stack_settings
+# Every later command sees an edit of settings.xml; plan changes nothing
+planning || [ ! -f .state/admin-secret ] || stack_settings
 
 # What listens on a port: a container, or else a process this user may see
 port_holder() {
@@ -100,35 +105,47 @@ port_holder() {
 	echo "${holder:-a program this user cannot see (sudo lsof -nP -iTCP:$1 -sTCP:LISTEN names it)}"
 }
 
+
+# A check that up must pass: up stops at the first that fails, and plan lists every one
+need() {
+	planning || die "$*"
+	printf '  \033[31mFIX\033[0m   %s\n' "$*"
+	unmet=1
+}
+
 preflight() {
-	docker info >/dev/null 2>&1 || die "Docker is not running."
-	local memory need=8
-	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || need=10
-	memory=$(docker info --format '{{.MemTotal}}')
-	# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
-	[ "$memory" -ge $((need * 1000000000 - 500000000)) ] \
-		|| die "Docker has $((memory / 1000000000)) GB of memory; the stack needs $need GB (Docker Desktop: Settings, Resources)."
+	local memory gb=8 root=""
+	if docker info >/dev/null 2>&1; then
+		[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || gb=10
+		memory=$(docker info --format '{{.MemTotal}}')
+		root=$(docker info --format '{{.DockerRootDir}}')
+		# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
+		[ "$memory" -ge $((gb * 1000000000 - 500000000)) ] \
+			|| need "Docker has $((memory / 1000000000)) GB of memory; the stack needs $gb GB (Docker Desktop: Settings, Resources)."
+	else
+		need "Docker is not running."
+	fi
 	# Disk, here for the builds and local/'s caches and copies, and in Docker's data root for its images, when that is on
 	# this machine (Docker Desktop's is in its VM): about 20 GB for a first build, and room to rebuild after it
 	local disk=5 dir free
 	[ -d .m2/org ] || disk=20
-	for dir in "$PWD" "$(docker info --format '{{.DockerRootDir}}')"; do
+	for dir in "$PWD" "$root"; do
 		[ -d "$dir" ] || continue
 		free=$(df -Pk "$dir" | awk 'NR == 2 { print int($4 / 1000000) }')
-		[ "$free" -ge "$disk" ] || die "$dir has $free GB of free disk; up needs $disk GB."
+		[ "$free" -ge "$disk" ] || need "$dir has $free GB of free disk; up needs $disk GB."
 	done
 	# Every port the compose files publish, except those this stack already holds
 	local ours port
 	ours=$("${DC[@]}" ps --format '{{.Ports}}' 2>/dev/null)
-	for port in $("${DC[@]}" config | sed -n 's/^ *published: "\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p'); do
+	for port in $(published_ports); do
 		[[ $ours != *":$port->"* ]] || continue
 		if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-			die "Port $port is in use by $(port_holder "$port"). Stop it, and run up again."
+			need "Port $port is in use by $(port_holder "$port"). Stop it, and run up again."
 		fi
 	done
-	mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home .cache/monorepo-home
-	stack_settings
 }
+
+published_ports() { "${DC[@]}" config | sed -n 's/^ *published: "\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p'; }
 
 # Synapse-Stack-Builder names the buckets, topics and queues of a stack: from a checkout when STACK_BUILDER_DIR is
 # set, otherwise from GitHub at STACK_BUILDER_REF.
@@ -169,8 +186,75 @@ parts() {
 
 react_client() { [ "${SYNAPSE_LOCAL_REACT_CLIENT:-0}" = 1 ]; }
 
-# Builds one part. A second argument, -T, runs its container without a terminal, for a build in the background.
+# What a frontend's build is made of: its checkout's commit, its uncommitted changes, and its new files by name and
+# content; the files here that build it; and, for a web client with SYNAPSE_LOCAL_REACT_CLIENT=1, what the monorepo's
+# build is made of. Nothing for a checkout outside git, which keeps no record of its files.
+build_id() {
+	local dir=$SYNAPSE_LOCAL_WEB monorepo=""
+	[ "$1" = web ] || dir=$SYNAPSE_LOCAL_MONOREPO
+	git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+	if [ "$1" = web ] && react_client; then
+		monorepo=$(build_id monorepo)
+		[ -n "$monorepo" ] || return 0
+	fi
+	{
+		echo "$dir" "$monorepo"
+		git -C "$dir" rev-parse HEAD
+		git -C "$dir" diff HEAD
+		git -C "$dir" ls-files -o --exclude-standard
+		git -C "$dir" ls-files -o --exclude-standard -z | (cd "$dir" && xargs -0 cat 2>/dev/null) || true
+		cat compose.web.yml compose.monorepo.yml compose.react-client.yml monorepo/Dockerfile
+	} | git hash-object --stdin
+}
+
+# Where a frontend's build records what it was made of: in its output, which git ignores, so that the record goes
+# with the output however the checkout is built next
+build_record() {
+	case $1 in
+		web) echo "$SYNAPSE_LOCAL_WEB/target/.local-synapse-build" ;;
+		monorepo) echo "$SYNAPSE_LOCAL_MONOREPO/apps/SageAccountWeb/build/.local-synapse-build" ;;
+	esac
+}
+
+# The files a frontend's build makes that the stack serves, one per line
+build_outputs() {
+	case $1 in
+		web) echo "$SYNAPSE_LOCAL_WEB/target/portal-develop-SNAPSHOT.war" ;;
+		monorepo)
+			echo "$SYNAPSE_LOCAL_MONOREPO/apps/SageAccountWeb/build/index.html"
+			echo "$SYNAPSE_LOCAL_MONOREPO/apps/synapse-oauth-signin/build/index.html"
+			! react_client || echo "$SYNAPSE_LOCAL_MONOREPO/packages/synapse-react-client/dist/SWC.index.js" ;;
+	esac
+}
+
+# The frontend's last build was up's, of the same files, and nothing has rebuilt its output since
+up_to_date() {
+	local id record output
+	id=$(build_id "$1") record=$(build_record "$1")
+	[ -n "$id" ] && [ "$(cat "$record" 2>/dev/null)" = "$id" ] || return 1
+	while IFS= read -r output; do
+		[ -f "$output" ] && [ ! "$output" -nt "$record" ] || return 1
+	done < <(build_outputs "$1")
+}
+
+# Builds one part, except a frontend that up finds up to date (restart always builds what it names), and records what
+# a frontend's build was made of. A second argument, -T, runs its container without a terminal, for a build in the
+# background.
 build_part() {
+	local id=""
+	if [ "$1" != backend ]; then
+		if [ "${skip_unchanged:-0}" = 1 ] && up_to_date "$1"; then
+			say "The $1 build is up to date; up keeps it (./local/synapse restart $1 builds it again)"
+			return
+		fi
+		id=$(build_id "$1")
+		rm -f "$(build_record "$1")"
+	fi
+	run_build "$@" || return
+	[ -z "$id" ] || echo "$id" > "$(build_record "$1")"
+}
+
+run_build() {
 	case $1 in
 		backend)
 			say "Building the checkout (first run about 10 minutes)"
@@ -219,7 +303,7 @@ build() {
 					printf '\n\033[31mERROR: The %s build failed; see above, and local/.state/build-%s.log.\033[0m\n' "$part" "$part" >&2
 					exit 1
 				fi
-				echo "    built $part in $(((SECONDS - start) / 60))m$(printf %02d $(((SECONDS - start) % 60)))s"
+				echo "    $part done in $(((SECONDS - start) / 60))m$(printf %02d $(((SECONDS - start) % 60)))s"
 			done
 		) &
 		pids+=($!)
@@ -239,21 +323,27 @@ backend_log() {
 		|| die "Could not read the backend's log."
 }
 
+# Stops when a web application failed to start, with the lines that say why
+die_if_startup_failed() {
+	grep -q 'startup failed due to previous errors' .state/backend.log || return 0
+	grep -m 3 'Caused by' .state/backend.log || true
+	# The stack creates a missing table but never alters one, so a kept database lacks the columns a branch adds
+	! grep -q 'Unknown column' .state/backend.log \
+		|| die "The stack's database has a table without a column this checkout uses: ./local/synapse down, then up."
+	die "A web application failed to start; see ./local/synapse logs."
+}
+
 wait_backend() {
 	say "Starting the backend (about 3 minutes)"
 	until curl -sf -m 3 "$API/repo/v1/version" >/dev/null; do
 		running backend || { "${DC[@]}" logs --tail 60 backend; die "The backend stopped; see its log above."; }
 		backend_log
-		if grep -q 'startup failed due to previous errors' .state/backend.log; then
-			grep -m 3 'Caused by' .state/backend.log || true
-			die "A web application failed to start; see ./local/synapse logs."
-		fi
+		die_if_startup_failed
 		sleep 5
 	done
 	# Tomcat opens its port once every WAR has deployed or failed, so the repo WAR answering says nothing of the workers'
 	backend_log
-	! grep -q 'startup failed due to previous errors' .state/backend.log \
-		|| die "A web application failed to start; see ./local/synapse logs."
+	die_if_startup_failed
 	echo "    up: $(curl -sf "$API/repo/v1/version")"
 }
 
@@ -275,18 +365,54 @@ EOF
 	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
 }
 
+# What up will do, for plan
+plan_steps() {
+	local parts services minutes="about 40 minutes" frontend name part kept
+	[ ! -d .m2/org ] || minutes="minutes when the checkouts have not changed since their last build, more for what has"
+	parts=$(parts) services=$("${DC[@]}" config --services 2>/dev/null)
+	echo "  1. Build ${parts//$'\n'/, } inside containers, so this machine needs no Java, Maven or Node:"
+	echo "       backend   $(cd .. && pwd)"
+	for frontend in "${FRONTENDS[@]}"; do
+		name=${frontend%%:*}
+		[ -n "${!name:-}" ] || continue
+		part=$(tr '[:upper:]' '[:lower:]' <<<"${name#SYNAPSE_LOCAL_}")
+		kept=""
+		! up_to_date "$part" || kept=" (unchanged since up built it, so up keeps that build)"
+		printf '       %-9s %s%s\n' "$part" "${!name}" "$kept"
+	done
+	cat <<EOF
+  2. Download the stack's Docker images ($("${DC[@]}" --profile tools config --images 2>/dev/null | grep : | sort -u | paste -sd' ' -),
+     and the base images of those it builds),
+     what the builds need (the Maven repositories the poms name: Maven Central, Sage's sagebionetworks.jfrog.io and
+     others; Node and npm packages), and Synapse-Stack-Builder's names for queues and buckets (raw.githubusercontent.com).
+  3. Start ${services//$'\n'/, } on 127.0.0.1, ports $(published_ports | sort -n | paste -sd' ' -).
+  4. Seed the test users (local/.state/users.json); seed --demo adds the governance demo.
+
+  It writes to local/ (git ignores what it writes there), to the frontend checkouts' build folders, and to Docker, and
+  reads ~/.m2/repository without writing it. The stack's AWS credentials are fake, and verify checks that nothing
+  reached real AWS or a Sage service.
+  Time: $minutes. ./local/synapse down deletes the stack's data and keeps the builds and caches; to remove those too,
+  delete local/.m2, local/.cache and local/.checkouts, and the images above.
+EOF
+}
+
 # The page at the URL answers, and has the text
 page_has() { local body; body=$(curl -sf -m 30 "$1") && grep -qF "$2" <<<"$body"; }
 
 # A frontend's checkout for up when its variable is unset and no checkout is recorded: a checkout of its repo beside
 # this one, else the copy in .checkouts, which up fetches at the ref, and updates to it after each down unless the copy's
-# files have changes
+# files have changes. For plan, it says which, and fetches nothing.
 find_frontend() {
 	local repo=$1 ref=$2 sibling copy=.checkouts/$1
 	sibling="$(cd ../.. && pwd)/$repo"
 	if [ -d "$sibling/.git" ]; then
 		warn "Building the $repo checkout beside this one, $sibling, on $(git -C "$sibling" rev-parse --abbrev-ref HEAD 2>/dev/null)."
 		echo "$sibling"
+		return
+	fi
+	if planning; then
+		warn "No $repo checkout is beside this one, so up fetches $ref from GitHub into local/$copy and builds that copy. To build your own changes, check out $repo beside this checkout, or name the checkout in its variable."
+		echo "$PWD/$copy"
 		return
 	fi
 	if [ ! -d "$copy/.git" ]; then
@@ -311,19 +437,21 @@ frontend_lacks() {
 	esac
 }
 
+! planning || say "Choosing the frontends' checkouts"
 # Each frontend's checkout: the one its variable names, else the one up recorded, else, for up, one that find_frontend
 # finds. up records it, or none, so that later commands keep it until down.
 for frontend in "${FRONTENDS[@]}"; do
 	IFS=: read -r name file repo ref <<<"$frontend"
 	value=${!name:-}
 	[ -n "$value" ] || [ ! -f ".state/$file" ] || value=$(cat ".state/$file")
-	if [ "${1:-}" = up ]; then
+	if [ "$cmd" = up ] || planning; then
 		[ -n "$value" ] || value=$(find_frontend "$repo" "$ref")
-		if [ "$value" != none ]; then
+		# The copy that plan says up will fetch is not there yet
+		if [ "$value" != none ] && { [ "$cmd" = up ] || [ "$value" != "$PWD/.checkouts/$repo" ] || [ -d "$value" ]; }; then
 			lacks=$(frontend_lacks "$name" "$value")
-			[ -z "$lacks" ] || die "$value has no $lacks. Get it with: git -C $value fetch https://github.com/Sage-Bionetworks/$repo.git $ref && git -C $value checkout FETCH_HEAD. Or name another checkout in $name, or set $name=none to leave it out."
+			[ -z "$lacks" ] || need "$value has no $lacks. Get it with: git -C $value fetch https://github.com/Sage-Bionetworks/$repo.git $ref && git -C $value checkout FETCH_HEAD. Or name another checkout in $name, or set $name=none to leave it out."
 		fi
-		mkdir -p .state && echo "$value" > ".state/$file"
+		planning || { mkdir -p .state && echo "$value" > ".state/$file"; }
 	fi
 	[ "$value" != none ] || value=
 	export "$name=$value"
@@ -332,15 +460,19 @@ DC=(docker compose -f compose.yml)
 if [ -n "${SYNAPSE_LOCAL_WEB:-}" ]; then DC+=(-f compose.web.yml); fi
 if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then DC+=(-f compose.monorepo.yml); fi
 if react_client; then
-	[ -n "${SYNAPSE_LOCAL_WEB:-}" ] && [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ] \
-		|| die "SYNAPSE_LOCAL_REACT_CLIENT=1 builds the web client with the monorepo's synapse-react-client, so the stack needs both."
-	DC+=(-f compose.react-client.yml)
+	if [ -n "${SYNAPSE_LOCAL_WEB:-}" ] && [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
+		DC+=(-f compose.react-client.yml)
+	else
+		need "SYNAPSE_LOCAL_REACT_CLIENT=1 builds the web client with the monorepo's synapse-react-client, so the stack needs both."
+	fi
 fi
 if [ "${SYNAPSE_LOCAL_DEBUG:-0}" = 1 ]; then DC+=(-f compose.debug.yml); fi
 
 case "${1:-}" in
 	up)
 		preflight
+		mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home .cache/monorepo-home
+		stack_settings
 		stack_builder_config
 		if running localstack; then
 			localstack=$("${DC[@]}" ps -q localstack)
@@ -363,7 +495,7 @@ case "${1:-}" in
 			"${DC[@]}" up -d mysql localstack
 		fi
 		if [ "${2:-}" != --no-build ]; then
-			build
+			skip_unchanged=1 build
 			# A running backend keeps serving the WARs it deployed when it started
 			! running backend || "${DC[@]}" restart backend
 		fi
@@ -375,6 +507,16 @@ case "${1:-}" in
 		wait_backend
 		seed
 		addresses ;;
+	plan)
+		say "Checking this machine"
+		frontends=${unmet:-0} unmet=0
+		preflight
+		[ "$unmet" = 1 ] || echo "  OK    Docker runs, with the memory, the disk and the free ports up needs"
+		[ "$frontends" = 0 ] || unmet=1
+		say "What ./local/synapse up will do"
+		plan_steps
+		[ "${unmet:-0}" = 0 ] || { say "Fix each item marked FIX, then run ./local/synapse plan again"; exit 1; }
+		say "Ready: ./local/synapse up" ;;
 	restart)
 		require_running
 		shift

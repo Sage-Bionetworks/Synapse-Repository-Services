@@ -95,7 +95,7 @@ authtoken = {user["accessToken"]}
 repoEndpoint = {BASE}/repo/v1
 authEndpoint = {BASE}/auth/v1
 fileHandleEndpoint = {BASE}/file/v1
-portalEndpoint = http://127.0.0.1:8888/
+portalEndpoint = http://localhost:8888/
 """)
 
     passwords = {role: entry.get("password") for role, entry in read_json(USERS_STATE).items()}

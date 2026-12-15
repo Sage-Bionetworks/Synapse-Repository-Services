@@ -36,6 +36,20 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@v5
+      - run: ./local/test.sh
+      # plan passes on a machine that can run the stack and writes nothing; this runs before the Maven cache fills
+      # local/.m2, so anything in local/ newer than the mark is plan's
+      - run: |
+          touch "$RUNNER_TEMP/mark" && ./local/synapse plan
+          [ -z "$(find local -newer "$RUNNER_TEMP/mark")" ] || { find local -newer "$RUNNER_TEMP/mark"; echo "plan changed local/"; exit 1; }
+      # plan lists every check up would stop on, not just the first, and fails while any needs fixing
+      - run: |
+          python3 -m http.server -b 127.0.0.1 8080 >/dev/null 2>&1 & api=$!
+          python3 -m http.server -b 127.0.0.1 8888 >/dev/null 2>&1 & web=$!
+          sleep 2
+          if out=$(./local/synapse plan 2>&1); then echo "plan passed with ports 8080 and 8888 in use"; exit 1; fi
+          kill "$api" "$web"
+          grep -F 'Port 8080 is in use' <<<"$out" && grep -F 'Port 8888 is in use' <<<"$out"
       # What the build downloads and installs; the stack's own artifacts are rebuilt every run
       - uses: actions/cache@v4
         with:
@@ -44,7 +58,17 @@ jobs:
           restore-keys: local-stack-m2-
       - run: ./local/synapse up
       - run: ./local/synapse verify
-      - run: ./local/synapse seed --demo
+      # The frontends' builds leave their checkouts as they were, so that the next up keeps them; plan on the running
+      # stack still writes nothing (the running backend's Maven may touch local/.m2)
+      - run: |
+          for checkout in local/.checkouts/*/; do
+            [ -z "$(git -C "$checkout" status --porcelain)" ] || { git -C "$checkout" status --porcelain; echo "the build changed $checkout"; exit 1; }
+          done
+          touch "$RUNNER_TEMP/mark" && ./local/synapse plan
+          changed=$(find local -newer "$RUNNER_TEMP/mark" -not -path 'local/.m2*')
+          [ -z "$changed" ] || { echo "$changed"; echo "plan changed local/"; exit 1; }
+      # The second seed finds the demo seeded and keeps it
+      - run: ./local/synapse seed --demo && ./local/synapse seed --demo
       # A second up on the running stack keeps it, provisions LocalStack again, and seeds it again; verify then checks
       # the governance demo too
       - run: |
