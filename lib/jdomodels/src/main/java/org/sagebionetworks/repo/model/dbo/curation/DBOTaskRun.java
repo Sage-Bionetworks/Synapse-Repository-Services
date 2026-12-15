@@ -45,8 +45,8 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 					.setState(rs.getString(SqlConstants.COL_CURATION_TASK_RUN_STATE))
 					.setAttempts(rs.getLong(SqlConstants.COL_CURATION_TASK_RUN_ATTEMPTS))
 					.setNextAttemptOn(rs.getTimestamp(SqlConstants.COL_CURATION_TASK_RUN_NEXT_ATTEMPT_ON))
-					.setRefreshTokenId(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID, Long.class))
-					.setResultFileHandleId(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID, Long.class))
+					.setRefreshTokenId(getNullableLong(rs, SqlConstants.COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID))
+					.setResultFileHandleId(getNullableLong(rs, SqlConstants.COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID))
 					.setModifiedOn(rs.getTimestamp(SqlConstants.COL_CURATION_TASK_RUN_MODIFIED_ON))
 					.setHeartbeatSeconds(rs.getLong(SqlConstants.COL_CURATION_TASK_RUN_HEARTBEAT_SECONDS))
 					.setRunJson(rs.getString(SqlConstants.COL_CURATION_TASK_RUN_RUN));
@@ -234,6 +234,11 @@ public class DBOTaskRun implements MigratableDatabaseObject<DBOTaskRun, DBOTaskR
 				&& Objects.equals(refreshTokenId, other.refreshTokenId)
 				&& Objects.equals(resultFileHandleId, other.resultFileHandleId) && Objects.equals(runJson, other.runJson)
 				&& Objects.equals(state, other.state) && Objects.equals(taskId, other.taskId);
+	}
+
+	static Long getNullableLong(ResultSet rs, String columnName) throws SQLException {
+		long value = rs.getLong(columnName);
+		return rs.wasNull() ? null : value;
 	}
 
 }

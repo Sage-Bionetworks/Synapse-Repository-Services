@@ -40,9 +40,9 @@ public class DBOTaskRunEvent implements MigratableDatabaseObject<DBOTaskRunEvent
 					.setId(rs.getLong(SqlConstants.COL_CURATION_TASK_RUN_EVENT_ID))
 					.setEventType(rs.getString(SqlConstants.COL_CURATION_TASK_RUN_EVENT_EVENT_TYPE))
 					.setCreatedOn(rs.getTimestamp(SqlConstants.COL_CURATION_TASK_RUN_EVENT_CREATED_ON))
-					.setPrincipalId(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_EVENT_PRINCIPAL_ID, Long.class))
-					.setAttempt(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_EVENT_ATTEMPT, Long.class))
-					.setHttpStatus(rs.getObject(SqlConstants.COL_CURATION_TASK_RUN_EVENT_HTTP_STATUS, Long.class))
+					.setPrincipalId(DBOTaskRun.getNullableLong(rs, SqlConstants.COL_CURATION_TASK_RUN_EVENT_PRINCIPAL_ID))
+					.setAttempt(DBOTaskRun.getNullableLong(rs, SqlConstants.COL_CURATION_TASK_RUN_EVENT_ATTEMPT))
+					.setHttpStatus(DBOTaskRun.getNullableLong(rs, SqlConstants.COL_CURATION_TASK_RUN_EVENT_HTTP_STATUS))
 					.setMessage(rs.getString(SqlConstants.COL_CURATION_TASK_RUN_EVENT_MESSAGE));
 		}
 
