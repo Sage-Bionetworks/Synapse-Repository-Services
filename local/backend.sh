@@ -26,9 +26,10 @@ case "${1:-}" in
 		# The stack's own basic-auth secrets, which ./local/synapse writes; without them it would take the public defaults
 		grep -q '<org.sagebionetworks.admin.auth.secret>' /home/synapse/.m2/settings.xml \
 			|| { echo "Start the stack with ./local/synapse up, which gives it its own secrets." >&2; exit 1; }
-		# SYNAPSE_LOCAL_DEBUG_JVMARGS (compose.debug.yml) is the debugger's agent, for Tomcat's JVM alone
-		cd integration-test && exec "${MVN[@]}" cargo:run \
-			${SYNAPSE_LOCAL_DEBUG_JVMARGS:+"-Dorg.sagebionetworks.integration.jvmargs=$SYNAPSE_LOCAL_DEBUG_JVMARGS"} ;;
+		# The debugger's agent (compose.debug.yml) and the OpenTelemetry agent (compose.otel.yml), for Tomcat's JVM alone
+		jvmargs="${SYNAPSE_LOCAL_DEBUG_JVMARGS:-} ${SYNAPSE_LOCAL_OTEL_JVMARGS:-}"
+		jvmargs=${jvmargs# } && jvmargs=${jvmargs% }
+		cd integration-test && exec "${MVN[@]}" cargo:run ${jvmargs:+"-Dorg.sagebionetworks.integration.jvmargs=$jvmargs"} ;;
 	# failsafe's goals alone, so the tests use the running stack in place of a Tomcat of their own
 	it) shift; cd integration-test && exec "${MVN[@]}" test-compile failsafe:integration-test failsafe:verify "$@" ;;
 	*) echo "usage: backend.sh build|run|it" >&2; exit 2 ;;

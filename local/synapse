@@ -68,6 +68,9 @@ STACK_BUILDER_REF=${STACK_BUILDER_REF:-develop}
 export SYNAPSE_LOCAL_UID="$(id -u)" SYNAPSE_LOCAL_GID="$(id -g)"
 export SYNAPSE_LOCAL_HOST_M2="${SYNAPSE_LOCAL_HOST_M2:-$HOME/.m2/repository}"
 export SYNAPSE_LOCAL_SETTINGS=./.state/settings.xml
+# The OpenTelemetry Java agent that SYNAPSE_LOCAL_OTEL=1 loads, and the SHA-256 of the release's jar
+OTEL_AGENT_VERSION=2.32.0
+OTEL_AGENT_SHA256=f787eb6c7f3d18e69a431e108a15278d25ee37f83d68b678f621e063f3988f82
 # The memory with which Docker builds the parts at once, beside a running stack: they peaked at 10 GB together
 PARALLEL_GB=16
 
@@ -117,6 +120,7 @@ preflight() {
 	local memory gb=8 root=""
 	if docker info >/dev/null 2>&1; then
 		[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || gb=10
+		! otel || gb=$((gb + 1))
 		memory=$(docker info --format '{{.MemTotal}}')
 		root=$(docker info --format '{{.DockerRootDir}}')
 		# Docker reports a little less than the memory it is given. A rebuild runs beside the running stack.
@@ -185,6 +189,44 @@ parts() {
 }
 
 react_client() { [ "${SYNAPSE_LOCAL_REACT_CLIENT:-0}" = 1 ]; }
+otel() { [ "${SYNAPSE_LOCAL_OTEL:-0}" = 1 ]; }
+
+# The file's SHA-256, with the tool each platform has
+sha256() {
+	{ sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1
+}
+
+# The OpenTelemetry Java agent in .cache/otel, which compose.otel.yml mounts: downloaded from the release once, and
+# checked against the SHA-256 pinned here, which holds wherever the download comes from
+otel_agent() {
+	local jar=.cache/otel/opentelemetry-javaagent.jar
+	if [ -f "$jar" ] && [ "$(sha256 "$jar")" = "$OTEL_AGENT_SHA256" ]; then return 0; fi
+	say "Downloading the OpenTelemetry Java agent $OTEL_AGENT_VERSION"
+	mkdir -p .cache/otel
+	curl -fsSL -o "$jar.part" \
+		"https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v$OTEL_AGENT_VERSION/opentelemetry-javaagent.jar" \
+		|| die "Could not download the OpenTelemetry Java agent."
+	[ "$(sha256 "$jar.part")" = "$OTEL_AGENT_SHA256" ] \
+		|| { rm -f "$jar.part"; die "The OpenTelemetry Java agent's download does not match its checksum."; }
+	mv "$jar.part" "$jar"
+}
+
+# Tempo, through Grafana's data source for it
+TEMPO=http://127.0.0.1:3020/api/datasources/proxy/uid/tempo/api
+# Tempo has a trace of a request the backend served: its ID is then in $trace
+backend_traced() {
+	trace=$(curl -sf -m 10 -G "$TEMPO/search" --data-urlencode limit=1 \
+		--data-urlencode 'q={resource.service.name="synapse-repository-services" && kind=server}' \
+		| grep -o '"traceID":"[0-9a-f]*"' | head -1 | cut -d'"' -f4) || true
+	[ -n "$trace" ]
+}
+
+# The HTTP status of an MCP initialize request to Grafana's MCP server, with any extra curl arguments
+mcp_initialize() {
+	curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST http://127.0.0.1:3021/mcp -H 'Content-Type: application/json' \
+		-H 'Accept: application/json, text/event-stream' "$@" \
+		-d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"verify","version":"0"}}}'
+}
 
 # What a frontend's build is made of: its checkout's commit, its uncommitted changes, and its new files by name and
 # content; the files here that build it; and, for a web client with SYNAPSE_LOCAL_REACT_CLIENT=1, what the monorepo's
@@ -363,6 +405,7 @@ addresses() {
 EOF
 	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (local/README.md says how to sign in)"
 	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
+	! otel || echo "  Grafana     http://127.0.0.1:3020 (the backend's traces, metrics and logs), and its MCP server on http://127.0.0.1:3021/mcp"
 }
 
 # What up will do, for plan
@@ -385,6 +428,9 @@ plan_steps() {
      and the base images of those it builds),
      what the builds need (the Maven repositories the poms name: Maven Central, Sage's sagebionetworks.jfrog.io and
      others; Node and npm packages), and Synapse-Stack-Builder's names for queues and buckets (raw.githubusercontent.com).
+EOF
+	! otel || echo "     With SYNAPSE_LOCAL_OTEL=1, also the OpenTelemetry Java agent $OTEL_AGENT_VERSION from GitHub, checked against its checksum."
+	cat <<EOF
   3. Start ${services//$'\n'/, } on 127.0.0.1, ports $(published_ports | sort -n | paste -sd' ' -).
   4. Seed the test users (local/.state/users.json); seed --demo adds the governance demo.
 
@@ -467,12 +513,18 @@ if react_client; then
 	fi
 fi
 if [ "${SYNAPSE_LOCAL_DEBUG:-0}" = 1 ]; then DC+=(-f compose.debug.yml); fi
+if otel; then
+	DC+=(-f compose.otel.yml)
+	# A folder that does not exist when Docker first mounts it, Docker makes as root
+	planning || mkdir -p .cache/otel
+fi
 
 case "${1:-}" in
 	up)
 		preflight
 		mkdir -p "$SYNAPSE_LOCAL_HOST_M2" .state .stack-builder .m2 .cache/web-home .cache/monorepo-home
 		stack_settings
+		! otel || otel_agent
 		stack_builder_config
 		if running localstack; then
 			localstack=$("${DC[@]}" ps -q localstack)
@@ -500,6 +552,12 @@ case "${1:-}" in
 			! running backend || "${DC[@]}" restart backend
 		fi
 		"${DC[@]}" up -d backend
+		if otel; then
+			"${DC[@]}" up -d grafana-mcp
+		else
+			# Grafana's containers from an up with the setting go, with their telemetry
+			docker compose -f compose.yml -f compose.otel.yml rm -sf otel-lgtm grafana-mcp >/dev/null 2>&1 || true
+		fi
 		# The companions share the backend's network: recreate them with it, or they keep the old one
 		# shellcheck disable=SC2046
 		"${DC[@]}" up -d --build --force-recreate --no-deps $(companions)
@@ -561,6 +619,20 @@ case "${1:-}" in
 			page_has "$API/auth/v1/.well-known/openid-configuration" '"authorization_endpoint":"http://127.0.0.1:3010/"' \
 				|| die "The stack's OIDC discovery document does not name the consent page."
 			echo "  OK    the sign-in app and the OAuth consent page answer, the stack sends OAuth sign-ins to that page, and the sign-in app does not make test users enroll in two-factor authentication"
+		fi
+		if otel; then
+			# verify's own requests are traces by now, which the agent exports every few seconds
+			for _ in {1..12}; do backend_traced && break; sleep 5; done
+			backend_traced \
+				|| die "Grafana on http://127.0.0.1:3020 has no trace of a request to the backend; SYNAPSE_LOCAL_OTEL=1 takes effect on up."
+			body=$(curl -sf -m 10 "$TEMPO/traces/$trace") || die "Could not read the trace $trace from Grafana."
+			[[ $body != *'process.command'* ]] || die "The backend's traces carry its command line."
+			page_has http://127.0.0.1:3020/api/dashboards/home synapse-backend \
+				|| die "Grafana does not open on the Synapse backend dashboard (local/otel/synapse-backend.json)."
+			[ "$(mcp_initialize)" = 200 ] || die "Grafana's MCP server does not answer on http://127.0.0.1:3021/mcp."
+			[ "$(mcp_initialize -H 'Host: rebind.example:3021')" != 200 ] \
+				|| die "Grafana's MCP server answers requests addressed to another host."
+			echo "  OK    the backend's requests reach Grafana as traces, without its command line; Grafana opens on the Synapse backend dashboard; its MCP server answers, for this machine's names only"
 		fi ;;
 	it)
 		require_running
@@ -593,7 +665,7 @@ case "${1:-}" in
 	logs) "${DC[@]}" logs -f backend ;;
 	down)
 		say "Stopping the stack and deleting its data"
-		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml --profile tools down -v --remove-orphans
+		docker compose -f compose.yml -f compose.web.yml -f compose.monorepo.yml -f compose.otel.yml --profile tools down -v --remove-orphans
 		rm -f .state/admin-secret .state/settings.xml .state/web-checkout .state/monorepo-checkout .state/demo.json ;;
 	*) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

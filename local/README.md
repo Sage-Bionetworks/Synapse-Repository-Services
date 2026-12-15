@@ -48,15 +48,16 @@ Switches:
 | `SYNAPSE_LOCAL_HOST_M2` | `local/.env` or your shell | The Maven cache the build reads and never writes (`~/.m2/repository`) |
 | `SYNAPSE_LOCAL_REACT_CLIENT` | `local/.env` or your shell | `1` builds the web client with synapse-react-client from your synapse-web-monorepo checkout, in place of its release ("Your synapse-react-client in the web client") |
 | `SYNAPSE_LOCAL_DEBUG` | `local/.env` or your shell | `1` lets a debugger attach to the backend on `127.0.0.1:8989`, and to `it --debug`'s tests on `127.0.0.1:5005` ("Debugging from your IDE"); it takes effect on `up` |
+| `SYNAPSE_LOCAL_OTEL` | `local/.env` or your shell | `1` sends the backend's traces, metrics and logs to Grafana on `127.0.0.1:3020`, with its MCP server on `127.0.0.1:3021` ("Traces, metrics and logs"); it takes effect on `up` |
 | `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` | `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
 | `org.sagebionetworks.request.throttle.enabled` | `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
 
 ## What you need
 
 - Linux or macOS. On Windows, run it inside WSL2, from a checkout in WSL2's own file system.
-- Docker with Compose v2 (`docker compose`), and at least 10 GB of memory for Docker, or 8 GB with `SYNAPSE_LOCAL_WEB=none`, since a rebuild runs beside the running stack. Docker Desktop sets it under Settings, Resources.
+- Docker with Compose v2 (`docker compose`), and at least 10 GB of memory for Docker, or 8 GB with `SYNAPSE_LOCAL_WEB=none`, since a rebuild runs beside the running stack; 1 GB more with `SYNAPSE_LOCAL_OTEL=1`. Docker Desktop sets it under Settings, Resources.
 - About 20 GB of free disk: about 10 GB for the backend's images, build and Maven cache, and about 10 GB for the frontends' checkouts and builds. `up` checks for it before a first build, and for 5 GB before a later one.
-- Ports 8080 and 4566 free on 127.0.0.1, and 8888 for the web client, 3000 and 3010 for the sign-in app and the consent page.
+- Ports 8080 and 4566 free on 127.0.0.1, and 8888 for the web client, 3000 and 3010 for the sign-in app and the consent page, 3020 and 3021 for Grafana with `SYNAPSE_LOCAL_OTEL=1`.
 - Internet access to Docker Hub, Maven Central and GitHub.
 
 No Java, Maven or AWS credentials are needed on the host.
@@ -170,6 +171,7 @@ Later commands keep them until `down`.
 | LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 | Web client | `http://localhost:8888` |
 | Sign-in app and OAuth consent page | `http://127.0.0.1:3000` and `http://127.0.0.1:3010` |
+| Grafana, with `SYNAPSE_LOCAL_OTEL=1` | `http://127.0.0.1:3020`, and its MCP server on `http://127.0.0.1:3021/mcp` ("Traces, metrics and logs") |
 
 The context path `/services-repository-develop-SNAPSHOT` is part of the stack's own address: the stack builds its endpoints and its OAuth issuer from it.
 
@@ -234,6 +236,21 @@ Your IDE can reload a method body that you change in it (IntelliJ's Run, Debuggi
 The JVMs run in the stack's containers, with its fake credentials, rather than in your IDE, whose JVM would read your own `~/.m2/settings.xml` and `~/.aws`.
 The ports are on `127.0.0.1` only, and only with the setting, since anything that reaches a debugger's port can run code in its JVM.
 Outside the local stack, `mvn cargo:run -Dorg.sagebionetworks.integration.jvmargs=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=8989` in `integration-test` does the same for a Tomcat on your machine.
+
+## Traces, metrics and logs
+
+With `SYNAPSE_LOCAL_OTEL=1` in `local/.env`, the next `up` loads the OpenTelemetry Java agent into the backend's JVM, which sends the traces, metrics and logs of both WARs to Grafana's all-in-one OpenTelemetry backend (otel-lgtm) in the stack.
+`up` downloads the agent once into `local/.cache/otel`, checked against a pinned SHA-256, and Docker needs about 1 GB more memory.
+`verify` then checks that its own requests reach Grafana as traces, without the backend's command line, that Grafana opens on the Synapse backend dashboard, and that the MCP server answers.
+
+- Grafana, on `http://127.0.0.1:3020`, opens on the Synapse backend dashboard: requests per second, server errors, and p95 and p99 latency, overall and by route; the slowest MySQL statements and the connections in use by pool; requests slower than 500 ms, and warnings and errors.
+  A trace's logs sit under its spans, and Explore queries traces (Tempo), metrics (Prometheus) and logs (Loki).
+- Grafana's MCP server, read-only, lets a coding agent do the same, for example to check a change's latency or errors while it works: `claude mcp add --transport http grafana http://127.0.0.1:3021/mcp`.
+
+The spans leave out the backend's command line, which carries the stack's settings as `-D` arguments, the values of query parameters that carry a secret, such as OAuth's `code` and `refresh_token`, and everything outside a request: only a request starts a trace, so the workers' scheduled SQL and queue calls, hundreds a second, are left out.
+Grafana has no sign-in and gives anyone who reaches it the Admin role, so any program on this machine can read and change it.
+Its ports are on `127.0.0.1` only, it and the MCP server have a network of their own that only the backend joins, and the MCP server answers only requests addressed to `127.0.0.1:3021` or `localhost:3021`.
+The telemetry stays in the otel-lgtm container until `down`, or until an `up` without the setting, which removes Grafana's containers.
 
 ## How each integration point is set
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks ./local/synapse's own logic without Docker, against throwaway git repositories: up's skip of a frontend build
-# made of the same files, and the cause up names when the backend fails to start.
+# made of the same files, the cause up names when the backend fails to start, and the OpenTelemetry agent's download.
 # The stand-ins below are called by the functions this takes from local/synapse
 # shellcheck disable=SC2329,SC2034
 set -euo pipefail
@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cp -R "$here/compose.web.yml" "$here/compose.monorepo.yml" "$here/compose.react-client.yml" "$here/monorepo" "$work/"
 cd "$work" && mkdir .state
-for f in build_id build_record build_outputs up_to_date build_part die_if_startup_failed; do
+for f in build_id build_record build_outputs up_to_date build_part die_if_startup_failed sha256 otel_agent; do
 	awk "/^$f\(\) \{/,/^}/" "$here/synapse"
 done > functions.sh
 say() { :; }
@@ -64,4 +64,13 @@ check "a missing column says down, then up" "$(startup | tail -1)" "The stack's 
 printf 'startup failed due to previous errors\nCaused by: java.lang.IllegalStateException: boom\n' > .state/backend.log
 check "another failure shows its cause" "$(startup | head -1)" "Caused by: java.lang.IllegalStateException: boom"
 check "and does not say down, then up" "$(startup | tail -1)" "A web application failed to start; see ./local/synapse logs."
+
+downloads=0
+curl() { downloads=$((downloads + 1)); echo "$agent" > "$3"; }
+printf 'good\n' > good && OTEL_AGENT_SHA256=$(sha256 good) OTEL_AGENT_VERSION=1
+agent=bad; (otel_agent) >/dev/null || true
+check "an agent whose download fails its checksum is not kept" "$(ls .cache/otel)" ""
+agent=good; otel_agent; otel_agent; check "the agent is downloaded once" $downloads 1
+echo changed > .cache/otel/opentelemetry-javaagent.jar; otel_agent
+check "a kept agent that no longer matches its checksum is downloaded again" $downloads 2
 exit $failed

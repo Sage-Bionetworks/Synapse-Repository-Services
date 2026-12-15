@@ -76,6 +76,9 @@ jobs:
           before=$(kept)
           ./local/synapse up --no-build && ./local/synapse verify
           [ "$before" = "$(kept)" ] || { echo "up recreated the running stack"; exit 1; }
+      # With OpenTelemetry, up restarts the backend with the agent, and verify checks that its traces reach Grafana
+      - env: {SYNAPSE_LOCAL_OTEL: "1"}
+        run: ./local/synapse up --no-build && ./local/synapse verify
       - if: failure()
         run: docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend localstack
       - if: always()

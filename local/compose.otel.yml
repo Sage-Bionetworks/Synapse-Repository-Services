@@ -1,0 +1,73 @@
+# OpenTelemetry for the backend: the Java agent in Tomcat's JVM sends the traces, metrics and logs of both WARs to
+# Grafana's all-in-one OpenTelemetry backend (otel-lgtm), with Grafana on 127.0.0.1:3020 and Grafana's MCP server,
+# read-only, for coding agents, on 127.0.0.1:3021. The telemetry lives in the otel-lgtm container until down.
+# Grafana gives anyone who reaches it the Admin role, so it and its MCP server have a network of their own, which only
+# the backend also joins: they never reach MySQL or LocalStack.
+# ./local/synapse adds this file when SYNAPSE_LOCAL_OTEL=1, and downloads the agent; see local/README.md.
+services:
+  backend:
+    networks: [default, otel]
+    environment:
+      # Tomcat's JVM alone (backend.sh), so Maven runs without the agent. The spans leave out:
+      # - the process's command line, which carries the stack's settings as -D arguments;
+      # - Quartz job runs, about 270 a second (the memory logger runs every 10 ms in each WAR), so that the SQL and
+      #   queue calls the workers make outside a request start no trace either (otel/otelcol-config.yaml drops them);
+      # - the values of query parameters that carry a secret: OAuth's, beside the agent's own list of signatures.
+      SYNAPSE_LOCAL_OTEL_JVMARGS: >-
+        -javaagent:/otel/opentelemetry-javaagent.jar
+        -Dotel.service.name=synapse-repository-services
+        -Dotel.resource.attributes=service.namespace=synapse,deployment.environment.name=local
+        -Dotel.exporter.otlp.endpoint=http://otel-lgtm:4318
+        -Dotel.metric.export.interval=10000
+        -Dotel.semconv-stability.opt-in=database
+        -Dotel.java.disabled.resource.providers=io.opentelemetry.instrumentation.resources.ProcessResourceProvider
+        -Dotel.instrumentation.quartz.enabled=false
+        -Dotel.instrumentation.sanitization.url.experimental.sensitive-query-parameters=AWSAccessKeyId,Signature,sig,X-Goog-Signature,X-Amz-Signature,X-Amz-Credential,X-Amz-Security-Token,code,refresh_token,access_token,id_token,client_secret
+    volumes:
+      - ./.cache/otel:/otel:ro
+    depends_on:
+      otel-lgtm: {condition: service_healthy}
+
+  otel-lgtm:
+    # A collector (OTLP), Tempo (traces), Prometheus (metrics), Loki (logs) and Grafana, in one container
+    networks: [otel]
+    image: grafana/otel-lgtm:0.38.0@sha256:75cdf892daffadf3763ef61c16a6d7f8586216fce0b40bba7874a0b053121084
+    environment:
+      GF_SERVER_ROOT_URL: http://127.0.0.1:3020
+      # No usage reports to grafana.com from Grafana, Tempo, Loki or Pyroscope, which each send them unless told not to
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      TEMPO_EXTRA_ARGS: -reporting.enabled=false
+      LOKI_EXTRA_ARGS: -reporting.enabled=false
+      PYROSCOPE_EXTRA_ARGS: -usage-stats.enabled=false
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/grafana/conf/provisioning/dashboards/synapse/synapse-backend.json
+    volumes:
+      - ./otel/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/synapse.yaml:ro
+      - ./otel/synapse-backend.json:/otel-lgtm/grafana/conf/provisioning/dashboards/synapse/synapse-backend.json:ro
+      # Only requests start traces (otel/otelcol-config.yaml)
+      - ./otel/otelcol-config.yaml:/otel-lgtm/otelcol-config.yaml:ro
+    ports:
+      - "127.0.0.1:3020:3000"
+    healthcheck:
+      test: [CMD, test, -f, /tmp/ready]
+      interval: 5s
+      start_period: 60s
+      retries: 30
+
+  grafana-mcp:
+    # Answers only Host headers of this machine (against DNS rebinding), and changes nothing in Grafana
+    networks: [otel]
+    image: grafana/mcp-grafana:2.1.1@sha256:71a3f4e6f412d253611314233df709ec2571fb50e39742d23fa2940f670646dc
+    command: [-t, streamable-http, -address, "0.0.0.0:8000", -allowed-hosts, "127.0.0.1:3021,localhost:3021",
+              --disable-write, --disable-oncall, --disable-incident, --disable-asserts, --usage-stats=disabled]
+    environment:
+      GRAFANA_URL: http://otel-lgtm:3000
+      GRAFANA_USERNAME: admin
+      GRAFANA_PASSWORD: admin
+    ports:
+      - "127.0.0.1:3021:8000"
+    depends_on: [otel-lgtm]
+
+networks:
+  otel:
