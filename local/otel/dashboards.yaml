@@ -1,0 +1,7 @@
+# Grafana provisioning for compose.otel.yml's otel-lgtm: the dashboards of this folder, beside the image's own
+apiVersion: 1
+providers:
+  - name: Synapse
+    type: file
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/synapse
