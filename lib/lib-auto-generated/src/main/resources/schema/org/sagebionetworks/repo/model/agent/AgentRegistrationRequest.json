@@ -1,13 +1,51 @@
 {
-	"description": "Request to register a custom AWS agent with Synapse.  Currently, only internal users are authorized to register custom agents.",
+	"description": "Request to register a custom agent with Synapse. Only internal users are authorized to register custom agents. For a SUPERVISOR, provide 'agentType', 'name', 'instructions', and 'delegatedSpecialists', and omit 'awsAgentId' and 'awsAliasId'. For a V1 CUSTOM agent, provide only 'awsAgentId' and optionally 'awsAliasId'.",
 	"properties": {
+		"agentType": {
+			"$ref": "org.sagebionetworks.repo.model.agent.AgentType",
+			"description": "Optional. SUPERVISOR or CUSTOM. When omitted, CUSTOM is assumed so existing V1 requests keep working. BASELINE cannot be registered."
+		},
+		"name": {
+			"type": "string",
+			"description": "SUPERVISOR only. Required. A short name for your agent (1-256 characters)."
+		},
+		"description": {
+			"type": "string",
+			"description": "SUPERVISOR only. Optional. What the agent is for (up to 1,000 characters). Not shown to the model."
+		},
+		"instructions": {
+			"type": "string",
+			"description": "SUPERVISOR only. Required. Your agent's instructions: its role, domain knowledge, response format, and when to use each specialist and the response metadata (1-50,000 characters). Synapse adds its own platform rules around these instructions; your instructions cannot change the behavior of the specialists."
+		},
+		"model": {
+			"$ref": "org.sagebionetworks.repo.model.agent.AgentModel",
+			"description": "SUPERVISOR only. Optional. The model family to run on. Defaults to CLAUDE_SONNET."
+		},
+		"delegatedSpecialists": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.DelegatedSpecialist"
+			},
+			"description": "SUPERVISOR only. Required. The specialists this agent may delegate to (1 or more, no duplicates). Each must be ACTIVE or DEPRECATED; RETIRED specialists are rejected. Order does not matter: Synapse stores them sorted by specialist type."
+		},
+		"knowledgeBases": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.KnowledgeBaseReference"
+			},
+			"description": "SUPERVISOR only. Optional. The knowledge bases this agent may search (0-5, with unique names). Synapse will check that it can search each one when the agent is registered; this check is not yet enforced and will be added along with support for agents searching knowledge bases. Order does not matter: Synapse stores them sorted by name."
+		},
+		"responseMetadataSchemaId": {
+			"type": "string",
+			"description": "SUPERVISOR only. Optional. The $id of a JSON Schema registered in Synapse that defines the response metadata this agent may attach to chat responses, in the form '{organizationName}-{schemaName}' or '{organizationName}-{schemaName}-{semanticVersion}'. An unversioned $id (for example 'myorg.portal-chatResponse') follows the latest published version, which is read at the start of every turn; a versioned $id (for example 'myorg.portal-chatResponse-1.0.0') pins that version. The schema's top level must be 'type': 'object'. When omitted, the agent cannot attach response metadata."
+		},
 		"awsAgentId": {
 			"type": "string",
-			"description": "The AWS issued agent ID of the agent to be registered."
+			"description": "CUSTOM (V1) only. Deprecated. The AWS issued agent ID of the Bedrock agent to be registered."
 		},
 		"awsAliasId": {
 			"type": "string",
-			"description": "The AWS issued agent alias ID of the agent alias to be used. Optional. If an alias is not provided then 'TSTALIASID' will be used."
+			"description": "CUSTOM (V1) only. Deprecated. The AWS issued agent alias ID. If not provided, 'TSTALIASID' will be used."
 		}
 	}
 }

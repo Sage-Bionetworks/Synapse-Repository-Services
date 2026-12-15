@@ -1,0 +1,13 @@
+{
+	"description": "An example of a request a supervisor might send to a specialist and the kind of response it returns.",
+	"properties": {
+		"query": {
+			"type": "string",
+			"description": "An example request sent to the specialist."
+		},
+		"responsePreview": {
+			"type": "string",
+			"description": "A representative, possibly shortened, example of the specialist's response."
+		}
+	}
+}
