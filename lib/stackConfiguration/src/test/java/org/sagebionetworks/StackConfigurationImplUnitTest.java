@@ -245,6 +245,13 @@ public class StackConfigurationImplUnitTest {
 	}
 
 	@Test
+	public void testGetCloudFrontEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.cloudfront.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.getCloudFrontEnabled());
+	}
+
+	@Test
 	public void testGetRequestThrottleEnabledWithTrue() {
 		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
 		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("true");
@@ -261,7 +268,7 @@ public class StackConfigurationImplUnitTest {
 	}
 
 	@Test
-	public void testGetRequestThrottleEnabledWithFalseOnProduction() {
+	public void testGetRequestThrottleEnabledOnProductionWithoutReadingProperty() {
 		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("prod");
 		// call under test
 		assertTrue(config.getRequestThrottleEnabled());
@@ -277,14 +284,16 @@ public class StackConfigurationImplUnitTest {
 	}
 
 	@Test
-	public void testIntegrationSwitchesDefaultToEnabled() throws IOException {
+	public void testDefaultPropertiesWithIntegrationSwitches() throws IOException {
 		Properties defaults = new Properties();
 		try (InputStream in = getClass().getResourceAsStream(ConfigurationPropertiesImpl.DEFAULT_PROPERTIES_FILENAME)) {
+			// call under test
 			defaults.load(in);
 		}
 
 		for (String key : Arrays.asList("org.sagebionetworks.opensearch.enabled", "org.sagebionetworks.bedrock.enabled",
-				"org.sagebionetworks.grid.websocket.enabled", "org.sagebionetworks.request.throttle.enabled")) {
+				"org.sagebionetworks.grid.websocket.enabled", "org.sagebionetworks.cloudfront.enabled",
+				"org.sagebionetworks.request.throttle.enabled")) {
 			assertEquals("true", defaults.getProperty(key), key);
 		}
 	}

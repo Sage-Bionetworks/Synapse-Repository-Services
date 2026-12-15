@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.client.AsynchJobType;
 import org.sagebionetworks.client.SynapseAdminClient;
 import org.sagebionetworks.client.SynapseClient;
@@ -74,10 +75,12 @@ public class IT054FileEntityTest {
 	
 	private SynapseAdminClient adminSynapse;
 	private SynapseClient synapse;
+	private StackConfiguration config;
 	
-	public IT054FileEntityTest(SynapseAdminClient adminSynapse, SynapseClient synapse) {
+	public IT054FileEntityTest(SynapseAdminClient adminSynapse, SynapseClient synapse, StackConfiguration config) {
 		this.adminSynapse = adminSynapse;
 		this.synapse = synapse;
+		this.config = config;
 	}
 	
 	@BeforeEach
@@ -383,7 +386,7 @@ public class IT054FileEntityTest {
 	public void testSpecialCharactersInName() throws FileNotFoundException, SynapseException, IOException {
 		FeatureStatus cloudFrontFound = adminSynapse.getFeatureStatus(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT);
 		// A stack that serves every download from S3, such as a local one, has no CloudFront URL to compare
-		assumeTrue(cloudFrontFound.getEnabled());
+		assumeTrue(config.getCloudFrontEnabled() && cloudFrontFound.getEnabled());
 		String name = "test file12345,_-.+()'";
 		String fileContents = "some data";
 		File source = File.createTempFile(name, ".txt");

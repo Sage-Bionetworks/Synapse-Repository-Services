@@ -412,7 +412,8 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	
 
 	private String getUrlForS3FileHandle(S3FileHandle handle) {
-		if (config.getS3Bucket().equals(handle.getBucketName()) && featureManager.isFeatureEnabled(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT)) {
+		if (config.getS3Bucket().equals(handle.getBucketName()) && featureManager.isFeatureEnabled(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT)
+				&& config.getCloudFrontEnabled()) {
 			return getCloudFrontSignedUrlForS3FileHandle(handle);
 		} else {
 			return getS3SignedUrlForS3FileHandle(handle);

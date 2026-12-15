@@ -734,6 +734,33 @@ public class FileHandleManagerImplTest {
 	}
 
 	@Test
+	public void testGetRedirectURLForFileHandleWithCloudFrontDisabledOnStack() throws MalformedURLException {
+		S3FileHandle s3FileHandle = new S3FileHandle();
+		s3FileHandle.setId("123");
+		s3FileHandle.setBucketName("devdata.sagebase.org");
+		s3FileHandle.setKey("key");
+		s3FileHandle.setCreatedBy(mockUser.getId().toString());
+		s3FileHandle.setStatus(FileHandleStatus.AVAILABLE);
+		s3FileHandle.setContentType("text/plain");
+		s3FileHandle.setFileName("testName");
+
+		String expectedURL = "https://amamzon.com";
+		when(mockFileHandleDao.get(s3FileHandle.getId())).thenReturn(s3FileHandle);
+		when(mockStackConfig.getS3Bucket()).thenReturn("devdata.sagebase.org");
+		when(mockFeatureManager.isFeatureEnabled(Feature.DATA_DOWNLOAD_THROUGH_CLOUDFRONT)).thenReturn(true);
+		when(mockStackConfig.getCloudFrontEnabled()).thenReturn(false);
+		when(mockS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(new URL(expectedURL));
+
+		// call under test
+		String redirect = manager.getRedirectURLForFileHandle(mockUser, s3FileHandle.getId());
+
+		assertEquals(expectedURL, redirect);
+		verify(mockS3Client).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
+		verify(mockStackConfig, never()).getCloudFrontPrivateKey();
+		verify(mockStackConfig, never()).getCloudFrontKeyId();
+	}
+
+	@Test
 	public void testGetRedirectURLForFileHandleCloudFront() throws DatastoreException, NotFoundException, IOException {
 		S3FileHandle s3FileHandle = new S3FileHandle();
 		s3FileHandle.setId("123");
@@ -751,6 +778,7 @@ public class FileHandleManagerImplTest {
 		when(mockStackConfig.getCloudFrontDomainName()).thenReturn("data.dev.sagebase.org");
 
 		when(mockFeatureManager.isFeatureEnabled((any()))).thenReturn(true);
+		when(mockStackConfig.getCloudFrontEnabled()).thenReturn(true);
 
 		// Call under test
 		String redirect = manager.getRedirectURLForFileHandle(mockUser, s3FileHandle.getId());
@@ -796,6 +824,7 @@ public class FileHandleManagerImplTest {
 		when(mockStackConfig.getCloudFrontDomainName()).thenReturn("data.dev.sagebase.org");
 
 		when(mockFeatureManager.isFeatureEnabled((any()))).thenReturn(true);
+		when(mockStackConfig.getCloudFrontEnabled()).thenReturn(true);
 
 		// Call under test
 		String redirect = manager.getRedirectURLForFileHandle(mockUser, s3FileHandle.getId());
@@ -840,6 +869,7 @@ public class FileHandleManagerImplTest {
 		when(mockStackConfig.getCloudFrontDomainName()).thenReturn("data.dev.sagebase.org");
 
 		when(mockFeatureManager.isFeatureEnabled((any()))).thenReturn(true);
+		when(mockStackConfig.getCloudFrontEnabled()).thenReturn(true);
 
 		// Call under test
 		String redirect = manager.getRedirectURLForFileHandle(mockUser, s3FileHandle.getId());
@@ -884,6 +914,7 @@ public class FileHandleManagerImplTest {
 		when(mockStackConfig.getCloudFrontDomainName()).thenReturn("data.dev.sagebase.org");
 
 		when(mockFeatureManager.isFeatureEnabled((any()))).thenReturn(true);
+		when(mockStackConfig.getCloudFrontEnabled()).thenReturn(true);
 
 		// Call under test
 		String redirect = manager.getRedirectURLForFileHandle(mockUser, s3FileHandle.getId());
@@ -927,6 +958,7 @@ public class FileHandleManagerImplTest {
 		when(mockStackConfig.getCloudFrontDomainName()).thenReturn("data.dev.sagebase.org");
 
 		when(mockFeatureManager.isFeatureEnabled((any()))).thenReturn(true);
+		when(mockStackConfig.getCloudFrontEnabled()).thenReturn(true);
 
 		// Call under test
 		String redirect = manager.getRedirectURLForFileHandle(mockUser, s3FileHandle.getId());

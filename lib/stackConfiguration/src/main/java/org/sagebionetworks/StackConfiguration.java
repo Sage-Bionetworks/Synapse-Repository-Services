@@ -1024,6 +1024,12 @@ public interface StackConfiguration {
 	boolean getGridWebsocketEnabled();
 
 	/**
+	 * @return false when the stack has no CloudFront distribution in front of its data bucket, so downloads use S3
+	 *         presigned URLs whatever the DATA_DOWNLOAD_THROUGH_CLOUDFRONT feature status says.
+	 */
+	boolean getCloudFrontEnabled();
+
+	/**
 	 * @return false, only on a stack other than production whose property is "false" (trimmed, in any case), to turn
 	 *         off the per-user request throttles, for a stack with a single developer.
 	 */
