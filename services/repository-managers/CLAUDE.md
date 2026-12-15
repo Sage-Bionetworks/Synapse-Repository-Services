@@ -99,7 +99,7 @@ For long-running operations exposed as async REST endpoints:
 - Managers use `@Service` annotation — discovered via component scan
 - Constructor injection preferred (fields are `private final`)
 - **Preferred**: Add new bean definitions to `ManagerConfiguration` (`org.sagebionetworks.repo.manager.config.ManagerConfiguration`)
-- A bean that looks up an AWS resource at startup must work on a local stack (LocalStack, `local/README.md`): either LocalStack provisions the resource, or the lookup goes behind a `StackConfiguration.get*Enabled()` switch, as the OpenSearch, Bedrock and grid websocket beans do. Otherwise the local stack cannot start.
+- A bean that looks up an AWS resource at startup must work on a local stack on an AWS emulator, such as synapse-in-a-box's: either the resource is in Synapse-Stack-Builder's config, which a local stack provisions from, or the lookup goes behind a `StackConfiguration.get*Enabled()` switch, as the OpenSearch, Bedrock and grid websocket beans do. Otherwise the local stack cannot start.
 - **Legacy**: Spring XML configs (`*-spb.xml` in `src/main/resources/`) still used for some beans and `MigrationTypeListener` registration (`managers-spb.xml`). Do not add new XML configs.
 - Controllers access managers through `ServiceProvider` (not direct injection)
 

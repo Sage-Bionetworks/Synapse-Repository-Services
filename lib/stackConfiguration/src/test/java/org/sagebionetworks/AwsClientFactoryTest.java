@@ -19,7 +19,7 @@ class AwsClientFactoryTest {
 		assertEquals(Region.EU_Ireland, AwsClientFactory.getS3RegionForAWSRegions(Regions.EU_WEST_1));
 	}
 	
-	// An AWS_ENDPOINT_URL client, such as one for LocalStack, has no AWS region to report
+	// An AWS_ENDPOINT_URL client, such as one for an AWS emulator, has no AWS region to report
 	@DisabledIfEnvironmentVariable(named = "AWS_ENDPOINT_URL", matches = ".+")
 	@Test
 	void testClientGeneration() throws Exception {

@@ -141,7 +141,7 @@ public class ITStsTest {
 
 		// We cannot read owner.txt.
 		Assumptions.assumeTrue(System.getenv("AWS_ENDPOINT_URL") == null,
-				"An AWS emulator, such as a local stack's LocalStack, does not enforce the credentials' policy");
+				"An AWS emulator, such as a local stack's, does not enforce the credentials' policy");
 		AmazonServiceException ex = assertThrows(AmazonServiceException.class, () -> tempClient.getObject(
 				externalS3Bucket, baseKey + "/owner.txt"));
 		assertEquals(403, ex.getStatusCode());
