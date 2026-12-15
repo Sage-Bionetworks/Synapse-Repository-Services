@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.manager.config;
 import java.time.Duration;
 
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.aws.AwsClientFactory;
 import org.springaicommunity.agentcore.codeinterpreter.AgentCoreCodeInterpreterClient;
 import org.springaicommunity.agentcore.codeinterpreter.AgentCoreCodeInterpreterConfiguration;
 import org.springaicommunity.agentcore.memory.AgentCoreMemoryConversationIdParser;
@@ -33,6 +34,7 @@ import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListCodeInt
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListMemoriesRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListMemoriesResponse;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.MemorySummary;
+import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 /**
@@ -205,6 +207,8 @@ public class SpringAiConfiguration {
 		return S3Presigner.builder()
 				.credentialsProvider(credentialProvider)
 				.region(Region.US_EAST_1)
+				// An endpoint override is one host, which has no name for each bucket under it
+				.serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(AwsClientFactory.isEndpointOverridden()).build())
 				.build();
 	}
 

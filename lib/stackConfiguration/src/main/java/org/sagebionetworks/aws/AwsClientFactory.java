@@ -31,6 +31,14 @@ public class AwsClientFactory {
 	static final String ENDPOINT_OVERRIDE = endpointOverride(System.getenv("AWS_ENDPOINT_URL"));
 
 	/**
+	 * @return true when <code>AWS_ENDPOINT_URL</code> sends every AWS request to one endpoint, such as an AWS
+	 *         emulator, instead of AWS
+	 */
+	public static boolean isEndpointOverridden() {
+		return ENDPOINT_OVERRIDE != null;
+	}
+
+	/**
 	 * @param value the value of <code>AWS_ENDPOINT_URL</code>
 	 * @return the endpoint every request goes to, or null when the value is unset or blank
 	 */
