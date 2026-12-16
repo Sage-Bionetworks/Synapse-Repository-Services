@@ -187,19 +187,23 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 		
 		// We first lookup for a potential subject already bound for the given provider
 		PrincipalOidcBinding oidcBinding = userManager.lookupOidcBindingBySubject(request.getProvider(), providedInfo.getSubject()).orElseGet(() -> {
+			// Matching a user by alias is only meaningful for providers whose identity predates subject based bindings
+			// (See PLFM-10109). For any other provider the unbound subject is a new user.
+			if (!isAliasBasedProvider(request.getProvider())) {
+				throw new NotFoundException("Could not find a user matching the " + request.getProvider() + " provider information.");
+			}
 			PrincipalAlias alias = findPrincipalAlias(request.getProvider(), providedInfo)
 				.orElseThrow(() -> new NotFoundException("Could not find a user matching the " + request.getProvider() + " provider information."));
-			
+
 			// Finally, we also migrate the user to the oauth provider subject (See https://sagebionetworks.jira.com/browse/PLFM-7302)
 			return userManager.bindUserToOidcSubject(alias, request.getProvider(), providedInfo.getSubject());
 		});
-		
+
 		Long loggedInUserId = oidcBinding.getUserId();
-		
+
 		// In https://sagebionetworks.jira.com/browse/PLFM-8198 we added the alias FK and we need to backfill
 		// but the following should only be done for the special cases of Google and ORCiD alias types
-		if ((OAuthProvider.GOOGLE_OAUTH_2_0.equals(request.getProvider()) || OAuthProvider.ORCID.equals(request.getProvider())) && 
-				oidcBinding.getAliasId() == null) {
+		if (isAliasBasedProvider(request.getProvider()) && oidcBinding.getAliasId() == null) {
 						
 			PrincipalAlias alias = findPrincipalAlias(request.getProvider(), providedInfo).orElseThrow(() -> {
 				// If an alias is not found the user deleted the associated alias and the binding is not valid anymore
@@ -246,6 +250,10 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 				IdentityProviderName.valueOf(request.getProvider().toString()));
 	}
 	
+	private static boolean isAliasBasedProvider(OAuthProvider provider) {
+		return OAuthProvider.GOOGLE_OAUTH_2_0.equals(provider) || OAuthProvider.ORCID.equals(provider);
+	}
+
 	private Optional<PrincipalAlias> findPrincipalAlias(OAuthProvider provider, ProvidedUserInfo providedInfo) {
 		PrincipalAlias alias = null;
 		
