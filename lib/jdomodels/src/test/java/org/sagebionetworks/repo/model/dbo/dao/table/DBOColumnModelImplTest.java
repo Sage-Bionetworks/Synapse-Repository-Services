@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -17,12 +19,22 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import javax.sql.DataSource;
 
 import org.apache.commons.codec.binary.Hex;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.sagebionetworks.StackConfigurationSingleton;
+import org.sagebionetworks.ids.IdGenerator;
+import org.sagebionetworks.ids.IdType;
 import org.sagebionetworks.repo.model.DatastoreException;
 import org.sagebionetworks.repo.model.UnmodifiableXStream;
 import org.sagebionetworks.repo.model.dao.table.ColumnModelDAO;
@@ -35,8 +47,11 @@ import org.sagebionetworks.repo.model.table.ColumnType;
 import org.sagebionetworks.repo.model.table.FacetType;
 import org.sagebionetworks.repo.model.table.JsonSubColumnModel;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.TimeUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
@@ -48,6 +63,16 @@ public class DBOColumnModelImplTest {
 	
 	@Autowired
 	ColumnModelDAO columnModelDao;
+	
+	@Autowired
+	IdGenerator idGenerator;
+	
+	@Autowired
+	JdbcTemplate jdbcTemplate;
+	
+	@Autowired
+	@Qualifier("dataSourcePool")
+	DataSource dataSource;
 	
 	ColumnModel one;
 	ColumnModel two;
@@ -121,6 +146,46 @@ public class DBOColumnModelImplTest {
 			columnModelDao.getColumnModel("20");
 		});
 
+	}
+	
+	@Test
+	public void testCreateColumnModelWithConcurrentCreateOfSameColumn() throws Exception {
+		ColumnModel model = new ColumnModel();
+		model.setName("concurrent-" + UUID.randomUUID());
+		model.setColumnType(ColumnType.STRING);
+		model.setMaximumSize(50L);
+		DBOColumnModel dbo = ColumnModelUtils.createDBOFromDTO(model, StackConfigurationSingleton.singleton().getTableMaxEnumValues());
+		Long concurrentId = idGenerator.generateNewId(IdType.COLUMN_MODEL_ID);
+		ExecutorService executor = Executors.newSingleThreadExecutor();
+		try (Connection concurrentCreate = dataSource.getConnection()) {
+			// The other create has inserted the same column but not committed, so this create's check for the hash misses
+			// it and its insert waits on the row's lock
+			concurrentCreate.setAutoCommit(false);
+			try (PreparedStatement insert = concurrentCreate.prepareStatement("INSERT INTO COLUMN_MODEL (ID, NAME, HASH, JSON) VALUES (?, ?, ?, ?)")) {
+				insert.setLong(1, concurrentId);
+				insert.setString(2, dbo.getName());
+				insert.setString(3, dbo.getHash());
+				insert.setString(4, dbo.getJson());
+				insert.executeUpdate();
+			}
+			// call under test
+			Future<ColumnModel> created = executor.submit(() -> columnModelDao.createColumnModel(model));
+			
+			assertTrue(waitForColumnModelInsertToWait(), "The create never reached its insert");
+			concurrentCreate.commit();
+			
+			assertEquals(columnModelDao.getColumnModel(concurrentId.toString()), created.get(60, TimeUnit.SECONDS));
+		} finally {
+			executor.shutdownNow();
+		}
+	}
+	
+	/**
+	 * @return true once a connection other than this test's own is running an insert into COLUMN_MODEL
+	 */
+	private boolean waitForColumnModelInsertToWait() {
+		return TimeUtils.waitFor(30_000, 100, jdbcTemplate, template -> template.queryForObject(
+				"SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'INSERT INTO COLUMN_MODEL%'", Long.class) > 0);
 	}
 	
 	@Test
