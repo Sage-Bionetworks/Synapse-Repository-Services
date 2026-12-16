@@ -116,6 +116,18 @@
 		<url-pattern>/*</url-pattern>
 	</filter-mapping>
 
+	<!-- Discards any client-supplied internal request parameter (e.g. userId) on every path, so that
+		the values seen downstream can only have been set by the authentication filters below. Must
+		precede them. -->
+	<filter>
+		<filter-name>internalRequestParameterFilter</filter-name>
+		<filter-class>org.sagebionetworks.auth.filter.InternalRequestParameterFilter</filter-class>
+	</filter>
+	<filter-mapping>
+		<filter-name>internalRequestParameterFilter</filter-name>
+		<url-pattern>/*</url-pattern>
+	</filter-mapping>
+
 	<filter>
 		<filter-name>authFilter</filter-name>
 		<filter-class>org.springframework.web.filter.DelegatingFilterProxy</filter-class>

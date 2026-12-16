@@ -1,7 +1,6 @@
 package org.sagebionetworks.auth.filter;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -68,7 +67,7 @@ public abstract class BasicAuthServiceFilter extends BasicAuthenticationFilter {
 		
 		// Makes sure to filter out potential malicious headers that could be used down the filter chain
 		Map<String, String[]> modHeaders = HttpAuthUtil.filterAuthorizationHeaders(httpRequest);
-		Map<String, String[]> modParams = new HashMap<String, String[]>(httpRequest.getParameterMap());
+		Map<String, String[]> modParams = HttpAuthUtil.filterInternalRequestParameters(httpRequest);
 		
 		// Adds the service name into the headers so that it can be processed down the filter chain
 		HttpAuthUtil.setServiceNameHeader(modHeaders, keyAndSecretProvider.getServiceName());

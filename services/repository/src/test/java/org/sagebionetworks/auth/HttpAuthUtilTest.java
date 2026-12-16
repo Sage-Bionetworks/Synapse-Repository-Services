@@ -17,7 +17,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -251,6 +253,35 @@ class HttpAuthUtilTest {
 		assertEquals("application/json", values[0]);
 	}
 	
+	@Test
+	void testFilterInternalRequestParameters() {
+		Map<String, String[]> params = new HashMap<String, String[]>();
+		params.put(AuthorizationConstants.USER_ID_PARAM, new String[] {"101"});
+		params.put("USERID", new String[] {"102"});
+		params.put(AuthorizationConstants.ANONYMOUS_PARAM, new String[] {"false"});
+		params.put("Anonymous", new String[] {"false"});
+		params.put("limit", new String[] {"10"});
+		params.put("offset", new String[] {"20"});
+		when(httpRequest.getParameterMap()).thenReturn(params);
+
+		// call under test
+		Map<String, String[]> actual = HttpAuthUtil.filterInternalRequestParameters(httpRequest);
+
+		assertEquals(Set.of("limit", "offset"), actual.keySet());
+		assertArrayEquals(new String[] {"10"}, actual.get("limit"));
+		assertArrayEquals(new String[] {"20"}, actual.get("offset"));
+	}
+
+	@Test
+	void testFilterInternalRequestParametersWithNoParameters() {
+		when(httpRequest.getParameterMap()).thenReturn(Collections.emptyMap());
+
+		// call under test
+		Map<String, String[]> actual = HttpAuthUtil.filterInternalRequestParameters(httpRequest);
+
+		assertTrue(actual.isEmpty());
+	}
+
 	@Test
 	void testRejectWithStatus() throws Exception {
 		HttpStatus status = HttpStatus.UNAUTHORIZED;
