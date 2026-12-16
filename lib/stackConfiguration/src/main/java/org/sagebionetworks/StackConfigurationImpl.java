@@ -1473,11 +1473,16 @@ public class StackConfigurationImpl implements StackConfiguration {
 	}
 
 	/**
-	 * @return true when org.sagebionetworks.integrations.disabled, a comma-separated list that is empty by default,
+	 * @return true when org.sagebionetworks.integrations.disabled, a comma-separated list that is unset by default,
 	 *         names the integration
 	 * @throws IllegalArgumentException when the list names an integration other than {@link #INTEGRATIONS}
 	 */
 	boolean isIntegrationDisabled(String integration) {
+		// Unset on a stack that runs every integration: the configuration drops empty values, so stack.properties cannot
+		// give it an empty default
+		if (!configuration.hasProperty(INTEGRATIONS_DISABLED)) {
+			return false;
+		}
 		boolean disabled = false;
 		for (String name : configuration.getProperty(INTEGRATIONS_DISABLED).split(",")) {
 			String trimmed = name.trim();
