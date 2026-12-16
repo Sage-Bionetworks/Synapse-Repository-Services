@@ -1,7 +1,6 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica.merge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -17,7 +16,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.grid.db.GridIndexDao;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.InsertRowChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
-import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSet;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture.ChangeSet;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateRowChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
@@ -37,10 +37,6 @@ public class JoinedRowChangePublisherTest {
 	private PatchBuilderPublisher mockPatchBuilderPublisher;
 	@Mock
 	private GridIndexDao mockGridIndexDao;	
-	@Mock
-	private GridConnectionInfo mockConnInfo;
-	@Mock
-	private LogicalTimestamp mockTimestamp;
 	
 	@InjectMocks
 	private JoinedRowChangePublisher changePublisher;
@@ -50,6 +46,8 @@ public class JoinedRowChangePublisherTest {
 	private List<JoinedRow> rows;
 	private ColumnMapping[] mapping;
 	private Integer[] vecIndex;
+	private GridConnectionInfo connInfo;
+	private LogicalTimestamp lastNodeId;
 
 	@BeforeEach
 	void setUp() {
@@ -78,20 +76,19 @@ public class JoinedRowChangePublisherTest {
 		};
 		
 		vecIndex = new Integer[] { 4, 3, 5 };
+		connInfo = new GridConnectionInfo().setSessionId(header.getSessionId()).setConnectionId("connId")
+				.setReplicaId(789L);
+		lastNodeId = new LogicalTimestamp().setReplicaId(repId).setSequenceNumber(40L);
 	}
 
 	@Test
 	public void testProcessJoinedRows() {
 		when(mockGridIndexDao.getArrayLastNodeId(header.getSessionId(), header.getReplicaId(), header.getRowsId()))
-			.thenReturn(mockTimestamp);
-		
-		when(mockConnInfo.getSessionId()).thenReturn(header.getSessionId());
-		when(mockConnInfo.getConnectionId()).thenReturn("connId");
-		when(mockConnInfo.getReplicaId()).thenReturn(789L);
-		
-		
+			.thenReturn(lastNodeId);
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
+
 		// Call under test
-		GridCsvImportResponse result = changePublisher.processJoinedRows(header, mockConnInfo, rows.iterator(), mapping);
+		GridCsvImportResponse result = changePublisher.processJoinedRows(header, connInfo, rows.iterator(), mapping);
 	
 		assertEquals(new GridCsvImportResponse()
 			.setSessionId(header.getSessionId())
@@ -105,18 +102,12 @@ public class JoinedRowChangePublisherTest {
 			if (row.getGridRowVecId() != null) {
 				return new UpdateRowChange(row.getGridRowVecId(), row.getCsvData(), vecIndex);
 			} else {
-				return new InsertRowChange(header.getRowsId(), mockTimestamp, row.getCsvData(), vecIndex);
+				return new InsertRowChange(header.getRowsId(), lastNodeId, row.getCsvData(), vecIndex);
 			}
 		}).collect(Collectors.toList());
 		
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(new IntendedChangeSet()
-			.setSessionId(header.getSessionId())
-			.setReplicaId(789L)
-			.setConnectionId("connId")
-			.setClockSequenceMaximum(header.getClockSequenceMaximum())
-			.setChanges(changes)
-		);
-		
+		assertEquals(List.of(new ChangeSet(connInfo, header.getClockSequenceMaximum(), changes)),
+				capture.getChangeSets());
 		
 	}
 }

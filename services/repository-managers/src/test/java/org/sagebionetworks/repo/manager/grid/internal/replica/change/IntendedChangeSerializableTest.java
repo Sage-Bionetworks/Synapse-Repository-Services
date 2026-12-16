@@ -1,12 +1,15 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica.change;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
+import java.io.BufferedReader;
+import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,20 +40,48 @@ public class IntendedChangeSerializableTest {
 		replicaId = 111L;
 		connectionId = "con44";
 		clockMax = 921L;
-		set = new IntendedChangeSet().setChanges(changes).setSessionId(sessionId).setReplicaId(replicaId)
-				.setConnectionId(connectionId).setClockSequenceMaximum(clockMax);
+		set = new IntendedChangeSet().setChangesKey("change-sets/abc.jsonl").setSessionId(sessionId)
+				.setReplicaId(replicaId).setConnectionId(connectionId).setClockSequenceMaximum(clockMax);
 
 	}
 
 	@Test
-	public void testSerializeDeserialize() {
+	public void testSerializeAndReadChanges() {
 		// call under test
-		JSONArray json = IntendedChangeSerializable.serialize(changes);
-		assertEquals("[[0,{\"o\":[1,2]}],[0,{\"m\":[3,4]}]]", json.toString());
-		// call under test
-		List<IntendedChange> clone = IntendedChangeSerializable.deserialize(json);
-		assertEquals(changes, clone);
+		String first = IntendedChangeSerializable.serialize(changes.get(0));
+		String second = IntendedChangeSerializable.serialize(changes.get(1));
+		assertEquals("[0,{\"o\":[1,2]}]", first);
+		assertEquals("[0,{\"m\":[3,4]}]", second);
 
+		List<IntendedChange> read = new ArrayList<>();
+		// call under test
+		IntendedChangeSerializable.readChanges(new BufferedReader(new StringReader(first + "\n" + second + "\n")),
+				read::add);
+		assertEquals(changes, read);
+	}
+
+	@Test
+	public void testReadChangesWithEmptyFile() {
+		List<IntendedChange> read = new ArrayList<>();
+		// call under test
+		IntendedChangeSerializable.readChanges(new BufferedReader(new StringReader("")), read::add);
+		assertEquals(List.of(), read);
+	}
+
+	@Test
+	public void testSerializeWithLineBreakInValue() {
+		IntendedChange change = new InsertRowChange(new LogicalTimestamp().setReplicaId(123L).setSequenceNumber(1L),
+				new LogicalTimestamp().setReplicaId(123L).setSequenceNumber(45L),
+				List.of(new ConValue(ConType.STRING, "a\nb"), new ConValue(ConType.STRING, "c\r\nd")),
+				new Integer[] { 0, 1 });
+		// call under test
+		String line = IntendedChangeSerializable.serialize(change);
+		// a change must stay on one line of the change set file
+		assertFalse(line.contains("\n"));
+		assertFalse(line.contains("\r"));
+		List<IntendedChange> read = new ArrayList<>();
+		IntendedChangeSerializable.readChanges(new BufferedReader(new StringReader(line + "\n")), read::add);
+		assertEquals(List.of(change), read);
 	}
 
 	@Test
@@ -58,26 +89,21 @@ public class IntendedChangeSerializableTest {
 		// call under test
 		JSONObject json = IntendedChangeSerializable.serialize(set);
 		assertEquals(
-				"{\"con\":\"con44\",\"ses\":\"session123\",\"rep\":111,\"max\":921,\"set\":[[0,{\"o\":[1,2]}],[0,{\"m\":[3,4]}]]}",
+				"{\"con\":\"con44\",\"ses\":\"session123\",\"rep\":111,\"max\":921,\"key\":\"change-sets/abc.jsonl\"}",
 				json.toString());
 		// call under test
 		IntendedChangeSet clone = IntendedChangeSerializable.deserialize(json);
 		assertEquals(set, clone);
 	}
-	
+
 	@ParameterizedTest
 	@MethodSource("provideIntendedChanges")
 	public void testRoundTripForEachChangeType(IntendedChange change) {
-	    List<IntendedChange> changes = List.of(change);
-	    
-	    // Serialize
-	    JSONArray json = IntendedChangeSerializable.serialize(changes);
-	    
-	    // Deserialize
-	    List<IntendedChange> deserialized = IntendedChangeSerializable.deserialize(json);
-	    
-	    // Verify
-	    assertEquals(changes, deserialized);
+		List<IntendedChange> read = new ArrayList<>();
+		// call under test
+		IntendedChangeSerializable.readChanges(
+				new BufferedReader(new StringReader(IntendedChangeSerializable.serialize(change))), read::add);
+		assertEquals(List.of(change), read);
 	}
 
 	private static Stream<IntendedChange> provideIntendedChanges() {

@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
-import java.util.List;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,8 +14,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.GridReplicaPatchBuilderManager;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSerializable;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSet;
-import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateMetadataChange;
-import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.util.progress.ProgressCallback;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 
@@ -40,8 +36,7 @@ public class GridReplicaPatchBuilderWorkerTest {
 	@BeforeEach
 	public void before() {
 		changeSet = new IntendedChangeSet().setSessionId("s1").setReplicaId(22L).setConnectionId("con1")
-				.setChanges(List.of(new UpdateMetadataChange()
-						.setRowObjectId(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L)))).setClockSequenceMaximum(321L);
+				.setChangesKey("change-sets/0b1e7d3a-6f8c-4c1e-9a52-2f4d1c7e8b90.jsonl").setClockSequenceMaximum(321L);
 		message = new Message().withBody(IntendedChangeSerializable.serialize(changeSet).toString());
 	}
 

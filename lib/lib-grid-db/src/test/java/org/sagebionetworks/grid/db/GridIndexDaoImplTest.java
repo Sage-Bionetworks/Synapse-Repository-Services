@@ -632,7 +632,7 @@ public class GridIndexDaoImplTest {
 			assertEquals(Optional.of(a.getReferenceNodeId()),
 					gridIndexDao.findRgaInsertLocation(sessionIdOne, replicaIdOne, a));
 			// call under test
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(a));
 		});
 		valuesTwo.forEach(a -> {
 			// this insert is not a conflict so it should be inserted at it starting
@@ -640,7 +640,7 @@ public class GridIndexDaoImplTest {
 			assertEquals(Optional.of(a.getReferenceNodeId()),
 					gridIndexDao.findRgaInsertLocation(sessionIdTwo, replicaIdTwo, a));
 			// call under test
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdTwo, replicaIdTwo, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdTwo, replicaIdTwo, List.of(a));
 		});
 
 		// call under test
@@ -652,7 +652,7 @@ public class GridIndexDaoImplTest {
 		// insert a value between 0 and 1
 		RGANode toInsert = new RGANode().setContainerId(arrOneId).setNodeId(ids.get(6)).setDataId(ids.get(7))
 				.setReferenceNodeId(valuesOne.get(0).getNodeId()).setIsDeleted(false);
-		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, toInsert);
+		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(toInsert));
 		// the reference of the old node should now point to the new node.
 		valuesOne.get(1).setReferenceNodeId(toInsert.getNodeId());
 
@@ -689,7 +689,7 @@ public class GridIndexDaoImplTest {
 		valuesOne.forEach(a -> {
 			assertEquals(Optional.of(a.getReferenceNodeId()),
 					gridIndexDao.findRgaInsertLocation(sessionIdOne, replicaIdOne, a));
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(a));
 		});
 
 		assertEquals(new ArrayNode().setId(arrOneId).setElements(List.of(valuesOne.get(0), valuesOne.get(1), valuesOne.get(2), valuesOne.get(3))),
@@ -918,7 +918,7 @@ public class GridIndexDaoImplTest {
 		valuesOne.forEach(a -> {
 			assertEquals(Optional.of(a.getReferenceNodeId()),
 					gridIndexDao.findRgaInsertLocation(sessionIdOne, replicaIdOne, a));
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(a));
 		});
 		
 		List<RGANode> valuesTwo = List.of(
@@ -931,7 +931,7 @@ public class GridIndexDaoImplTest {
 		valuesTwo.forEach(a -> {
 			assertEquals(Optional.of(a.getReferenceNodeId()),
 					gridIndexDao.findRgaInsertLocation(sessionIdTwo, replicaIdTwo, a));
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdTwo, replicaIdTwo, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdTwo, replicaIdTwo, List.of(a));
 		});
 		
 		List<Timespan> toDelete = valuesOne.stream().map(a -> new Timespan(a.getNodeId(), 1L)).collect(Collectors.toList());
@@ -969,7 +969,7 @@ public class GridIndexDaoImplTest {
 
 		valuesOne.forEach(a -> {
 			assertEquals(Optional.of(a.getReferenceNodeId()), gridIndexDao.findRgaInsertLocation(sessionIdOne, replicaIdOne, a));
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(a));
 		});
 
 		assertEquals(new ArrayNode().setId(arrOneId).setElements(valuesOne), gridIndexDao.getArrayNode(sessionIdOne, replicaIdOne, arrOneId, false, limit, offset));
@@ -1006,7 +1006,7 @@ public class GridIndexDaoImplTest {
 
 		valuesOne.forEach(a -> {
 			assertEquals(Optional.of(a.getReferenceNodeId()), gridIndexDao.findRgaInsertLocation(sessionIdOne, replicaIdOne, a));
-			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, a);
+			gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(a));
 		});
 		
 		assertEquals(new ArrayNode().setId(arrOneId).setElements(List.of(
@@ -1055,7 +1055,7 @@ public class GridIndexDaoImplTest {
 			.setReferenceNodeId(arrOneId)
 			.setIsDeleted(false);
 		
-		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, firstNode);
+		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(firstNode));
 		
 		// Call under test
 		assertEquals(firstNode.getNodeId(), gridIndexDao.getArrayLastNodeId(sessionIdOne, replicaIdOne, arrOneId));
@@ -1067,7 +1067,7 @@ public class GridIndexDaoImplTest {
 			.setReferenceNodeId(firstNode.getNodeId())
 			.setIsDeleted(false);
 		
-		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, secondNode);
+		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(secondNode));
 		
 		// Call under test
 		assertEquals(secondNode.getNodeId(), gridIndexDao.getArrayLastNodeId(sessionIdOne, replicaIdOne, arrOneId));
@@ -1079,6 +1079,27 @@ public class GridIndexDaoImplTest {
 		
 		// Call under test
 		assertEquals(secondNode.getNodeId(), gridIndexDao.getArrayLastNodeId(sessionIdOne, replicaIdOne, arrOneId));
+	}
+
+	@Test
+	public void testInsertIntoRepeatedGrowableArrayWithChain() {
+		LogicalTimestamp arrOneId = new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(44L);
+		createArray(sessionIdOne, replicaIdOne, arrOneId);
+		RGANode existing = new RGANode().setContainerId(arrOneId).setNodeId(ids.get(4)).setDataId(ids.get(1))
+				.setReferenceNodeId(arrOneId).setIsDeleted(false);
+		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(existing));
+		RGANode first = new RGANode().setContainerId(arrOneId).setNodeId(ids.get(6)).setDataId(ids.get(3))
+				.setReferenceNodeId(arrOneId).setIsDeleted(false);
+		RGANode second = new RGANode().setContainerId(arrOneId).setNodeId(ids.get(5)).setDataId(ids.get(2))
+				.setReferenceNodeId(first.getNodeId()).setIsDeleted(false);
+
+		// call under test
+		gridIndexDao.insertIntoRepeatedGrowableArray(sessionIdOne, replicaIdOne, List.of(first, second));
+
+		// the node that followed the reference now follows the last node of the chain
+		existing.setReferenceNodeId(second.getNodeId());
+		assertEquals(new ArrayNode().setId(arrOneId).setElements(List.of(first, second, existing)),
+				gridIndexDao.getArrayNode(sessionIdOne, replicaIdOne, arrOneId, false, limit, offset));
 	}
 	
 	@Test

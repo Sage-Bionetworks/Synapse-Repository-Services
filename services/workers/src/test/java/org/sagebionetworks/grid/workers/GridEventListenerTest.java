@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.grid.workers.message.ConnectionMessage;
 import org.sagebionetworks.grid.workers.message.DisconnectedMessage;
+import org.sagebionetworks.grid.workers.message.NewPatchFileRegistrationMessage;
 import org.sagebionetworks.grid.workers.message.NewPatchRegistrationMessage;
 import org.sagebionetworks.grid.workers.message.PingMessage;
 import org.sagebionetworks.grid.workers.message.SynchronizeClockMessage;
@@ -263,6 +265,76 @@ public class GridEventListenerTest {
 		assertEquals("message is required.", message);
 
 		verifyNoMoreInteractions(mockPublisher, mockUserManager, mockManager);
+	}
+
+	@Test
+	public void testOnNewPatchFileRegistration() {
+		EventContext internalContext = new EventContext(EventType.MESSAGE, EventSource.INTERNAL, connectionId);
+		String key = "123/22/0b1e7d3a-6f8c-4c1e-9a52-2f4d1c7e8b90.json";
+		NewPatchFileRegistrationMessage message = new NewPatchFileRegistrationMessage(internalContext, requestId,
+				new JSONObject().put("key", key));
+		when(mockManager.savePatchFile(internalContext, key)).thenReturn(true);
+		List<GridConnectionInfo> activeCons = List.of(
+				new GridConnectionInfo().setConnectionId(connectionId).setSource(EventSource.INTERNAL),
+				new GridConnectionInfo().setConnectionId("con999").setSource(EventSource.INTERNAL),
+				new GridConnectionInfo().setConnectionId("con888").setSource(EventSource.WEBSOCKET));
+		when(mockManager.listActiveConnections(connectionId)).thenReturn(activeCons);
+
+		// call under test
+		listener.onNewPatchFileRegistration(message);
+
+		verify(mockPublisher).publishEventResponse(internalContext, JsonRxMessageType.ResponseComplete, 1099);
+		verify(mockPublisher).publishEventResponses(
+				List.of(new EventContext(EventType.MESSAGE, EventSource.INTERNAL, "con999"),
+						new EventContext(EventType.MESSAGE, EventSource.WEBSOCKET, "con888")),
+				JsonRxMessageType.Notification, "new-patch");
+		verifyNoMoreInteractions(mockPublisher);
+	}
+
+	@Test
+	public void testOnNewPatchFileRegistrationWithPatchExists() {
+		EventContext internalContext = new EventContext(EventType.MESSAGE, EventSource.INTERNAL, connectionId);
+		String key = "123/22/0b1e7d3a-6f8c-4c1e-9a52-2f4d1c7e8b90.json";
+		NewPatchFileRegistrationMessage message = new NewPatchFileRegistrationMessage(internalContext, requestId,
+				new JSONObject().put("key", key));
+		when(mockManager.savePatchFile(internalContext, key)).thenReturn(false);
+
+		// call under test
+		listener.onNewPatchFileRegistration(message);
+
+		verify(mockPublisher).publishEventResponse(internalContext, JsonRxMessageType.ResponseComplete, 1099);
+		verify(mockManager, never()).listActiveConnections(any());
+		verifyNoMoreInteractions(mockPublisher);
+	}
+
+	@Test
+	public void testOnNewPatchFileRegistrationWithNullMessage() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			listener.onNewPatchFileRegistration(null);
+		}).getMessage();
+		assertEquals("message is required.", message);
+
+		verifyNoMoreInteractions(mockPublisher, mockUserManager, mockManager);
+	}
+
+	@Test
+	public void testOnNewPatchFileRegistrationWithRejectedPatch() {
+		EventContext internalContext = new EventContext(EventType.MESSAGE, EventSource.INTERNAL, connectionId);
+		String key = "123/22/0b1e7d3a-6f8c-4c1e-9a52-2f4d1c7e8b90.json";
+		NewPatchFileRegistrationMessage message = new NewPatchFileRegistrationMessage(internalContext, requestId,
+				new JSONObject().put("key", key));
+		when(mockManager.savePatchFile(internalContext, key))
+				.thenThrow(new IllegalArgumentException("too big"));
+
+		String error = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			listener.onNewPatchFileRegistration(message);
+		}).getMessage();
+		assertEquals("too big", error);
+
+		verify(mockManager, never()).listActiveConnections(any());
+		verifyNoMoreInteractions(mockPublisher);
 	}
 
 	@Test

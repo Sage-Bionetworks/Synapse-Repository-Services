@@ -488,13 +488,14 @@ public class GridIndexDaoImpl implements GridIndexDao {
 
 	@Override
 	@GridTransaction(readOnly = false)
-	public void insertIntoRepeatedGrowableArray(String sessionIdString, Long replicaId, RGANode toInsert) {
-		ValidateArgument.required(toInsert, "toInsert");
-		ValidateArgument.required(toInsert.getDataId(), "toInsert.dataId");
-		ValidateArgument.required(toInsert.getReferenceNodeId(), "toInsert.referenceNodeId");
+	public void insertIntoRepeatedGrowableArray(String sessionIdString, Long replicaId, List<RGANode> chain) {
+		ValidateArgument.requiredNotEmpty(chain, "chain");
+		RGANode first = chain.get(0);
+		ValidateArgument.required(first.getDataId(), "chain[0].dataId");
+		ValidateArgument.required(first.getReferenceNodeId(), "chain[0].referenceNodeId");
 
 		Long sessionId = validateReplica(sessionIdString, replicaId);
-		MapSqlParameterSource params = createRgaNodeParameter(sessionId, replicaId, toInsert);
+		MapSqlParameterSource params = createRgaNodeParameter(sessionId, replicaId, first);
 
 		Optional<LogicalTimestamp> currentNodeId = getCurrentRgaNodeAtReference(params);
 		if (currentNodeId.isPresent()) {
@@ -506,17 +507,15 @@ public class GridIndexDaoImpl implements GridIndexDao {
 							+ "AND REPLICA_ID = :replicaId AND CTR_REP = :ctrRep AND CTR_SEQ = :ctrSeq "
 							+ "AND NODE_REP = :currentNodeRep AND NODE_SEQ = :currentNodeSeq", params);
 		}
-		// insert the new node
-		namedTemplate
-				.update("INSERT INTO GRID_REPLICA_RGA (SESSION_ID, REPLICA_ID, NODE_REP, NODE_SEQ, CTR_REP, CTR_SEQ,"
-						+ " DATA_REP, DATA_SEQ, REF_REP, REF_SEQ, IS_DELETED) "
-						+ "VALUES (:sessionId, :replicaId, :nodeRep, :nodeSeq, :ctrRep, :ctrSeq,"
-						+ " :dataRep, :dataSeq, :refRep, :refSeq, :isDeleted)", params);
+		batchInsertRgaNodes(sessionIdString, replicaId, chain);
 
 		if (currentNodeId.isPresent()) {
-			// set the current to point to the new node.
+			// set the current to point to the last node of the chain.
+			LogicalTimestamp last = chain.get(chain.size() - 1).getNodeId();
+			params.addValue("lastRep", last.getReplicaId());
+			params.addValue("lastSeq", last.getSequenceNumber());
 			namedTemplate.update(
-					"UPDATE GRID_REPLICA_RGA SET REF_REP = :nodeRep, REF_SEQ = :nodeSeq WHERE SESSION_ID = :sessionId "
+					"UPDATE GRID_REPLICA_RGA SET REF_REP = :lastRep, REF_SEQ = :lastSeq WHERE SESSION_ID = :sessionId "
 							+ "AND REPLICA_ID = :replicaId AND CTR_REP = :ctrRep AND CTR_SEQ = :ctrSeq "
 							+ "AND NODE_REP = :currentNodeRep AND NODE_SEQ = :currentNodeSeq",
 					params);

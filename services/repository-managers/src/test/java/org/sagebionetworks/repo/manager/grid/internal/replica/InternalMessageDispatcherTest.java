@@ -2,12 +2,16 @@ package org.sagebionetworks.repo.manager.grid.internal.replica;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Optional;
+
+import org.mockito.ArgumentCaptor;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -203,5 +207,90 @@ public class InternalMessageDispatcherTest {
 		// call under test
 		dispatcher.dispatchMessage(bundle);
 		verify(mockGridReplicaManager).onResponseComplete(mockCallback, connection, chainId);
+	}
+
+	@Test
+	public void testDispatchWithResponsePatchUrls() throws Exception {
+		when(mockGridIndexManager.getMessageChain(sessionId, replicaId, chainId)).thenReturn(Optional.of(messageChain));
+
+		JSONArray array = new JSONArray();
+		array.put(JsonRxMessageType.ResponseData.getCode());
+		array.put(chainId);
+		JSONObject body = new JSONObject();
+		body.put("type", "patch-urls");
+		JSONArray entries = new JSONArray();
+		JSONObject entry1 = new JSONObject();
+		entry1.put("id", new JSONArray("[10,100]"));
+		entry1.put("url", "https://s3.amazonaws.com/bucket/patch1?signed=token1");
+		JSONObject entry2 = new JSONObject();
+		entry2.put("id", new JSONArray("[20,200]"));
+		entry2.put("url", "https://s3.amazonaws.com/bucket/patch2?signed=token2");
+		entries.put(entry1);
+		entries.put(entry2);
+		body.put("body", entries);
+		array.put(body);
+		message = new JsonRxMessage(array);
+		bundle = new JsonRxMessageBundle(message, connection, mockCallback);
+
+		// call under test
+		dispatcher.dispatchMessage(bundle);
+
+		ArgumentCaptor<List<PatchUrl>> patchUrlsCaptor = ArgumentCaptor.forClass(List.class);
+		verify(mockGridReplicaManager).onApplyPatchUrls(eq(mockCallback), eq(connection), eq(chainId), patchUrlsCaptor.capture());
+
+		List<PatchUrl> patchUrls = patchUrlsCaptor.getValue();
+		assertEquals(2, patchUrls.size());
+		assertEquals(10L, patchUrls.get(0).id().getReplicaId());
+		assertEquals(100L, patchUrls.get(0).id().getSequenceNumber());
+		assertEquals("https://s3.amazonaws.com/bucket/patch1?signed=token1", patchUrls.get(0).url().toString());
+		assertEquals(20L, patchUrls.get(1).id().getReplicaId());
+		assertEquals(200L, patchUrls.get(1).id().getSequenceNumber());
+		assertEquals("https://s3.amazonaws.com/bucket/patch2?signed=token2", patchUrls.get(1).url().toString());
+	}
+
+	@Test
+	public void testDispatchWithResponsePatchUrlsInvalidUrl() {
+		when(mockGridIndexManager.getMessageChain(sessionId, replicaId, chainId)).thenReturn(Optional.of(messageChain));
+
+		JSONArray array = new JSONArray();
+		array.put(JsonRxMessageType.ResponseData.getCode());
+		array.put(chainId);
+		JSONObject body = new JSONObject();
+		body.put("type", "patch-urls");
+		JSONArray entries = new JSONArray();
+		JSONObject entry1 = new JSONObject();
+		entry1.put("id", new JSONArray("[10,100]"));
+		entry1.put("url", "not-a-valid-url");
+		entries.put(entry1);
+		body.put("body", entries);
+		array.put(body);
+		message = new JsonRxMessage(array);
+		bundle = new JsonRxMessageBundle(message, connection, mockCallback);
+
+		// call under test
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			dispatcher.dispatchMessage(bundle);
+		}).getMessage();
+
+		assertTrue(message.contains("Invalid patch URL for patch"));
+		verifyNoMoreInteractions(mockGridReplicaManager);
+	}
+
+	@Test
+	public void testDispatchWithResponseUnknownBodyType() {
+		when(mockGridIndexManager.getMessageChain(sessionId, replicaId, chainId)).thenReturn(Optional.of(messageChain));
+		JSONArray array = new JSONArray();
+		array.put(JsonRxMessageType.ResponseData.getCode());
+		array.put(chainId);
+		array.put(new JSONObject().put("type", "bogus").put("body", new JSONArray()));
+		bundle = new JsonRxMessageBundle(new JsonRxMessage(array), connection, mockCallback);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			dispatcher.dispatchMessage(bundle);
+		}).getMessage();
+
+		assertEquals("Unknown ResponseData body type: bogus", message);
+		verifyNoMoreInteractions(mockGridReplicaManager);
 	}
 }

@@ -173,6 +173,24 @@ public interface GridManager extends PatchStore {
 	boolean savePatch(EventContext context, LogicalTimestamp patchId, String body);
 
 	/**
+	 * Register a patch that a server-side replica has already uploaded to the
+	 * grid patch bucket through {@link PatchFileStore#putPatch}. The patch ID is
+	 * read from the file's header.
+	 * 
+	 * @param context the connection of the replica that wrote the patch
+	 * @param s3Key   the key of the uploaded patch
+	 * @return True if this is a new patch. False if this patch has been saved
+	 *         before.
+	 * @throws org.sagebionetworks.repo.model.UnauthorizedException if the connection is a websocket client,
+	 *                                  or the key or the patch ID belongs to
+	 *                                  another replica
+	 * @throws IllegalArgumentException if the file is larger than
+	 *                                  {@link PatchUtils#MAX_PATCH_BYTES} or
+	 *                                  does not start with a patch header
+	 */
+	boolean savePatchFile(EventContext context, String s3Key);
+
+	/**
 	 * List the active connections for a grid session.
 	 *
 	 * @param connectionId
@@ -223,8 +241,10 @@ public interface GridManager extends PatchStore {
 	void evictUnauthorizedConnections(String sessionId);
 
 	/**
-	 * Given a replica's clock, find the next snapshot or patch that the replica is missing, and format a message that
-	 * can be sent to the replica to apply the snapshot/patch.
+	 * Given a replica's clock, find the next snapshot or patches that the replica is missing, and format a message
+	 * payload that can be sent to the replica to apply them: a 'snapshot' URL, a 'patches' array of inline patches,
+	 * or a 'patch-urls' array of {"id":[rep,seq],"url":...} entries for patches too large to send inline. Patches
+	 * are in sequence order, and one reply holds only one kind.
 	 *
 	 * @param context
 	 * @param clock

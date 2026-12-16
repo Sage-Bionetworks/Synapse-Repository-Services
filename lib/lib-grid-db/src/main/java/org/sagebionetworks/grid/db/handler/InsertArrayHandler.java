@@ -3,6 +3,7 @@ package org.sagebionetworks.grid.db.handler;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -36,20 +37,69 @@ public class InsertArrayHandler implements OperationHandler<InsertArray> {
 
 	@Override
 	public Set<LogicalTimestamp> handleBatch(String sessionId, Long replicaId, List<InsertArray> batch) {
-		List<RGANode> flatBatch = expandInsertArrays(batch);
 		Set<LogicalTimestamp> changes = new LinkedHashSet<LogicalTimestamp>();
-		flatBatch.forEach(a -> {
+		for (List<RGANode> run : splitIntoSiblingRuns(expandInsertArrays(batch))) {
+			RGANode first = run.get(0);
+			LogicalTimestamp reference = first.getReferenceNodeId();
 			/*
 			 * Find the location in the RGA that this node should be inserted following the
 			 * RGA algorithm.
 			 */
-			gridDao.findRgaInsertLocation(sessionId, replicaId, a).ifPresent(r -> {
-				a.setReferenceNodeId(r);
-				gridDao.insertIntoRepeatedGrowableArray(sessionId, replicaId, a);
-				changes.add(a.getId());
-			});
-		});
+			Optional<LogicalTimestamp> location = gridDao.findRgaInsertLocation(sessionId, replicaId, first);
+			if (location.equals(Optional.of(reference))) {
+				/*
+				 * The first node goes directly after the reference, and each later node of the run has greater data
+				 * than every node before it, so the RGA puts each of them directly after the reference too. The run
+				 * therefore ends up in reverse order, written at once instead of re-linking the reference per node.
+				 */
+				List<RGANode> chain = new ArrayList<>(run.size());
+				LogicalTimestamp previous = reference;
+				for (int i = run.size() - 1; i >= 0; i--) {
+					RGANode node = run.get(i);
+					node.setReferenceNodeId(previous);
+					chain.add(node);
+					previous = node.getNodeId();
+				}
+				gridDao.insertIntoRepeatedGrowableArray(sessionId, replicaId, chain);
+				run.forEach(node -> changes.add(node.getId()));
+			} else {
+				insertAt(sessionId, replicaId, first, location, changes);
+				for (RGANode node : run.subList(1, run.size())) {
+					insertAt(sessionId, replicaId, node, gridDao.findRgaInsertLocation(sessionId, replicaId, node),
+							changes);
+				}
+			}
+		}
 		return changes;
+	}
+
+	private void insertAt(String sessionId, Long replicaId, RGANode node, Optional<LogicalTimestamp> location,
+			Set<LogicalTimestamp> changes) {
+		location.ifPresent(r -> {
+			node.setReferenceNodeId(r);
+			gridDao.insertIntoRepeatedGrowableArray(sessionId, replicaId, List.of(node));
+			changes.add(node.getId());
+		});
+	}
+
+	/**
+	 * Split the nodes into runs of consecutive siblings: nodes of the same array
+	 * that reference the same node, each with greater data than the one before.
+	 */
+	static List<List<RGANode>> splitIntoSiblingRuns(List<RGANode> nodes) {
+		List<List<RGANode>> runs = new ArrayList<>();
+		List<RGANode> run = null;
+		for (RGANode node : nodes) {
+			RGANode last = run == null ? null : run.get(run.size() - 1);
+			if (last == null || !last.getContainerId().equals(node.getContainerId())
+					|| !last.getReferenceNodeId().equals(node.getReferenceNodeId())
+					|| last.getDataId().compareTo(node.getDataId()) >= 0) {
+				run = new ArrayList<>();
+				runs.add(run);
+			}
+			run.add(node);
+		}
+		return runs;
 	}
 
 	/**
