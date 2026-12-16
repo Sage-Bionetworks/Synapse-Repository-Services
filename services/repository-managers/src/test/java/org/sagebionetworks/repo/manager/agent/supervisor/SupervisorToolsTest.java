@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -26,6 +27,7 @@ import org.sagebionetworks.repo.manager.agent.specialist.gridquery.GridQuerySpec
 import org.sagebionetworks.repo.manager.agent.specialist.gridupdate.GridUpdateSpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.specialist.jsonschema.JsonSchemaSpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.specialist.tablequery.TableQuerySpecialistFactory;
+import org.sagebionetworks.repo.manager.agent.tool.AgentTraceCallback;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.agent.GridAgentSessionContext;
@@ -64,6 +66,8 @@ public class SupervisorToolsTest {
 	private Agent gridUpdateSpecialist;
 	@Mock
 	private Agent gridMetadataSpecialist;
+	@Mock
+	private AgentTraceCallback mockTraceCallback;
 
 	private SupervisorTools tools;
 	private UserInfo userInfo;
@@ -136,6 +140,60 @@ public class SupervisorToolsTest {
 		// A fresh specialist is created and handed the supervisor's tool context unchanged.
 		verify(tableQuerySpecialistFactory).create();
 		verify(tableQuerySpecialist).chat("describe syn1", toolContext);
+	}
+
+	@Test
+	public void testAskTableQuerySpecialistWithTrace() {
+		ToolContext tracedContext = withTrace(toolContext);
+		when(tableQuerySpecialistFactory.create()).thenReturn(tableQuerySpecialist);
+		when(tableQuerySpecialist.chat("describe syn1", tracedContext)).thenReturn("table described");
+
+		// call under test
+		String result = tools.askTableQuerySpecialist("describe syn1", tracedContext);
+
+		assertEquals("table described", result);
+		verify(mockTraceCallback).addTraceToJob("Consulting Synapse Table Query Specialist: describe syn1");
+	}
+
+	@Test
+	public void testAskEntityMetadataSpecialistWithTrace() {
+		ToolContext tracedContext = withTrace(toolContext);
+		when(entityMetadataSpecialistFactory.create()).thenReturn(entityMetadataSpecialist);
+		when(entityMetadataSpecialist.chat("annotations of syn1", tracedContext)).thenReturn("annotations described");
+
+		// call under test
+		String result = tools.askEntityMetadataSpecialist("annotations of syn1", tracedContext);
+
+		assertEquals("annotations described", result);
+		verify(mockTraceCallback).addTraceToJob("Consulting Synapse Entity Metadata Specialist: annotations of syn1");
+	}
+
+	@Test
+	public void testAskGridQuerySpecialistWithTrace() {
+		ToolContext tracedContext = withTrace(toolContext);
+		when(gridQuerySpecialistFactory.create()).thenReturn(gridQuerySpecialist);
+		when(gridQuerySpecialist.chat("count the rows", tracedContext)).thenReturn("grid queried");
+
+		// call under test
+		String result = tools.askGridQuerySpecialist("count the rows", tracedContext);
+
+		assertEquals("grid queried", result);
+		// Only catalog specialists add the consulting event.
+		verifyNoInteractions(mockTraceCallback);
+	}
+
+	@Test
+	public void testTraceConsultingWithNullToolContext() {
+		// call under test
+		SupervisorTools.traceConsulting(TableQuerySpecialistFactory.DISPLAY_NAME, "describe syn1", null);
+
+		verifyNoInteractions(mockTraceCallback);
+	}
+
+	private ToolContext withTrace(ToolContext context) {
+		Map<String, Object> map = new HashMap<>(context.getContext());
+		AgentToolContextKey.TRACE_CALLBACK.put(map, mockTraceCallback);
+		return new ToolContext(map);
 	}
 
 	@Test

@@ -10,10 +10,6 @@
 		{
 			"name": "ENTITY_METADATA",
 			"description": "Retrieves and interprets a Synapse entity's details, annotations, bound JSON schema, and children."
-		},
-		{
-			"name": "COREMODELS",
-			"description": "External. Works with the CoreModels models and schemas used for data curation, through the CoreModels MCP server. Requests and responses leave Synapse."
 		}
 	]
 }

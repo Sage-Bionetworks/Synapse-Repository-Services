@@ -88,6 +88,7 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
 import org.sagebionetworks.repo.model.agent.TraceEventsResponse;
 import org.sagebionetworks.repo.model.agent.UpdateAgentSessionRequest;
@@ -4798,6 +4799,16 @@ public interface SynapseClient extends BaseClient {
 	 * @throws SynapseException
 	 */
 	AgentRegistrationActSettingsBundle getAgentRegistrationActSettings(String registrationId) throws SynapseException;
+
+	/**
+	 * List the cards of the specialists that a SUPERVISOR agent registration may delegate to, sorted by
+	 * specialist type. No authentication is required.
+	 *
+	 * @param nextPageToken The token from the previous page, or null for the first page.
+	 * @return One page of cards, with a token for the next page when there are more.
+	 * @throws SynapseException
+	 */
+	ListSpecialistsResponse listSpecialists(String nextPageToken) throws SynapseException;
 
 	/**
 	 * @param projectId

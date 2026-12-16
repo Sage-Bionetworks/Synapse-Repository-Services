@@ -9,6 +9,7 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
 import org.sagebionetworks.repo.model.agent.TraceEventsResponse;
 import org.sagebionetworks.repo.model.agent.UpdateAgentSessionRequest;
@@ -40,6 +41,15 @@ public interface AgentManager {
 	AgentRegistration createOrGetAgentRegistration(UserInfo userInfo, AgentRegistrationRequest request);
 
 	AgentRegistration getAgentRegistration(UserInfo userInfo, String agentRegistrationId);
+
+	/**
+	 * List the cards of the specialists a SUPERVISOR registration may delegate to, sorted by specialist type. Any
+	 * caller may list them, including anonymous users.
+	 *
+	 * @param nextPageToken The token from the previous page, or null for the first page.
+	 * @return One page of cards, with a token for the next page when there are more.
+	 */
+	ListSpecialistsResponse listSpecialists(String nextPageToken);
 
 	/**
 	 * Create or update the ACT-managed settings for an agent registration. Only members of the ACT (or an

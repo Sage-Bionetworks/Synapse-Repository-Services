@@ -1,10 +1,15 @@
 package org.sagebionetworks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 import org.junit.jupiter.api.Disabled;
@@ -32,6 +37,9 @@ import org.sagebionetworks.repo.model.agent.AgentType;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
 import org.sagebionetworks.repo.model.agent.DelegatedSpecialist;
 import org.sagebionetworks.repo.model.agent.KnowledgeBaseReference;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
+import org.sagebionetworks.repo.model.agent.SpecialistCard;
+import org.sagebionetworks.repo.model.agent.SpecialistLifecycleState;
 import org.sagebionetworks.repo.model.agent.SpecialistType;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
 import org.sagebionetworks.repo.model.agent.TraceEventsResponse;
@@ -203,6 +211,41 @@ public class ITAgentControllerTest {
 		} finally {
 			deleteSchemaAndOrganization(organizationName, schemaName);
 		}
+	}
+
+	@Test
+	public void testListSpecialists() throws SynapseException {
+		SynapseClient anonymousSynapse = new SynapseClientImpl();
+		SynapseClientHelper.setEndpoints(anonymousSynapse);
+
+		// call under test: no authentication is required.
+		ListSpecialistsResponse response = anonymousSynapse.listSpecialists(null);
+
+		assertNull(response.getNextPageToken());
+		List<SpecialistType> expectedTypes = Arrays.stream(SpecialistType.values())
+				.sorted(Comparator.comparing(SpecialistType::name)).toList();
+		assertEquals(expectedTypes, response.getPage().stream().map(SpecialistCard::getSpecialistType).toList());
+		SpecialistCard tableQuery = response.getPage().stream()
+				.filter(c -> SpecialistType.TABLE_QUERY.equals(c.getSpecialistType())).findFirst().orElseThrow();
+		assertEquals("Synapse Table Query Specialist", tableQuery.getDisplayName());
+		assertEquals(SpecialistLifecycleState.ACTIVE, tableQuery.getLifecycleState());
+		assertEquals(AgentAccessLevel.PUBLICLY_ACCESSIBLE, tableQuery.getRequiredAccessLevel());
+		assertFalse(tableQuery.getExampleInvocations().isEmpty());
+
+		// call under test: an authenticated user gets the same cards.
+		assertEquals(response, synapse.listSpecialists(null));
+
+		// call under test: one card per page.
+		List<SpecialistCard> paged = new ArrayList<>();
+		// A token for pages of one card, starting with the first.
+		String nextPageToken = "1a0";
+		do {
+			ListSpecialistsResponse page = synapse.listSpecialists(nextPageToken);
+			assertEquals(1, page.getPage().size());
+			paged.addAll(page.getPage());
+			nextPageToken = page.getNextPageToken();
+		} while (nextPageToken != null);
+		assertEquals(response.getPage(), paged);
 	}
 
 	private void deleteSchemaAndOrganization(String organizationName, String schemaName) throws SynapseException {

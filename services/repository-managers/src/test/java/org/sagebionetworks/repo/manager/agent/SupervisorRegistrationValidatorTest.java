@@ -3,6 +3,8 @@ package org.sagebionetworks.repo.manager.agent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalog;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.model.agent.AgentModel;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
@@ -33,6 +36,8 @@ public class SupervisorRegistrationValidatorTest {
 
 	@Mock
 	private JsonSchemaManager mockJsonSchemaManager;
+	@Mock
+	private SpecialistCatalog mockSpecialistCatalog;
 
 	@InjectMocks
 	private SupervisorRegistrationValidator validator;
@@ -74,6 +79,8 @@ public class SupervisorRegistrationValidatorTest {
 				.setResponseMetadataSchemaId(schemaId);
 		assertEquals(expected, definition);
 		assertEquals(requestJsonBefore, request.toString());
+		verify(mockSpecialistCatalog).validateNotRetired(SpecialistType.TABLE_QUERY);
+		verify(mockSpecialistCatalog).validateNotRetired(SpecialistType.ENTITY_METADATA);
 	}
 
 	@Test
@@ -226,6 +233,15 @@ public class SupervisorRegistrationValidatorTest {
 		request.setDelegatedSpecialists(List.of(specialist(SpecialistType.TABLE_QUERY),
 				specialist(SpecialistType.ENTITY_METADATA), specialist(SpecialistType.TABLE_QUERY)));
 		assertInvalid(request, "delegatedSpecialists contains a duplicate: TABLE_QUERY");
+	}
+
+	@Test
+	public void testToValidDefinitionWithRetiredSpecialist() {
+		doThrow(new IllegalArgumentException("The specialist TABLE_QUERY is retired. Use ENTITY_METADATA instead."))
+				.when(mockSpecialistCatalog).validateNotRetired(SpecialistType.TABLE_QUERY);
+		assertInvalid(request, "The specialist TABLE_QUERY is retired. Use ENTITY_METADATA instead.");
+		verify(mockSpecialistCatalog, never()).validateNotRetired(SpecialistType.ENTITY_METADATA);
+		verifyNoInteractions(mockJsonSchemaManager);
 	}
 
 	@Test

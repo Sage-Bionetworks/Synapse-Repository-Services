@@ -1,5 +1,6 @@
 package org.sagebionetworks.repo.manager.agent.supervisor;
 
+import org.sagebionetworks.repo.manager.agent.AgentToolContextKey;
 import org.sagebionetworks.repo.manager.agent.specialist.entitymetadata.EntityMetadataSpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.specialist.filesummary.FileSummarySpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.specialist.gridmetadata.GridMetadataSpecialistFactory;
@@ -7,6 +8,7 @@ import org.sagebionetworks.repo.manager.agent.specialist.gridquery.GridQuerySpec
 import org.sagebionetworks.repo.manager.agent.specialist.gridupdate.GridUpdateSpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.specialist.jsonschema.JsonSchemaSpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.specialist.tablequery.TableQuerySpecialistFactory;
+import org.sagebionetworks.repo.manager.agent.tool.AgentTraceCallback;
 import org.sagebionetworks.repo.manager.agent.tool.JSONEntityTool;
 import org.sagebionetworks.repo.manager.agent.tool.JSONEntityToolBase;
 import org.sagebionetworks.repo.manager.agent.tool.JSONEntityToolParam;
@@ -63,6 +65,7 @@ public class SupervisorTools extends JSONEntityToolBase {
 	public String askTableQuerySpecialist(
 			@JSONEntityToolParam(description = "A complete, self-contained instruction for the table query specialist", required = true) String message,
 			ToolContext toolContext) {
+		traceConsulting(TableQuerySpecialistFactory.DISPLAY_NAME, message, toolContext);
 		return tableQuerySpecialistFactory.create().chat(message, toolContext);
 	}
 
@@ -94,6 +97,7 @@ public class SupervisorTools extends JSONEntityToolBase {
 	public String askEntityMetadataSpecialist(
 			@JSONEntityToolParam(description = "A complete, self-contained instruction for the entity metadata specialist", required = true) String message,
 			ToolContext toolContext) {
+		traceConsulting(EntityMetadataSpecialistFactory.DISPLAY_NAME, message, toolContext);
 		return entityMetadataSpecialistFactory.create().chat(message, toolContext);
 	}
 
@@ -126,5 +130,17 @@ public class SupervisorTools extends JSONEntityToolBase {
 			@JSONEntityToolParam(description = "A complete, self-contained instruction for the grid metadata specialist", required = true) String message,
 			ToolContext toolContext) {
 		return gridMetadataSpecialistFactory.create().chat(message, toolContext);
+	}
+
+	/**
+	 * Add a {@code "Consulting <displayName>: <message>"} event to the chat trace, when the turn has trace enabled. Only
+	 * the specialists in the {@link org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalog} add this
+	 * event; the trace text is for display and is not a stable contract.
+	 */
+	static void traceConsulting(String displayName, String message, ToolContext toolContext) {
+		Object callback = toolContext == null ? null : AgentToolContextKey.TRACE_CALLBACK.get(toolContext);
+		if (callback instanceof AgentTraceCallback traceCallback) {
+			traceCallback.addTraceToJob("Consulting " + displayName + ": " + message);
+		}
 	}
 }

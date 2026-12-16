@@ -12,6 +12,7 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
 import org.sagebionetworks.repo.model.agent.TraceEventsResponse;
 import org.sagebionetworks.repo.model.agent.UpdateAgentSessionRequest;
@@ -239,6 +240,24 @@ public class AgentController {
 			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
 			@PathVariable String agentRegistrationId) {
 		return agentService.getAgentRegistration(userId, agentRegistrationId);
+	}
+
+	/**
+	 * List the cards of the specialists that a SUPERVISOR agent registration may name in its
+	 * 'delegatedSpecialists'. Each <a href="${org.sagebionetworks.repo.model.agent.SpecialistCard}">SpecialistCard</a>
+	 * describes what the specialist does, how to phrase a request to it, what it returns, the access it needs and
+	 * its lifecycle state. Use the cards to write your supervisor's instructions. Cards are sorted by specialist
+	 * type. No authentication is required.
+	 *
+	 * @param nextPageToken Pass the token from the previous page to get the next page. Omit for the first page.
+	 * @return
+	 */
+	@RequiredScope({ view })
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = { UrlHelpers.AGENT_SPECIALISTS }, method = RequestMethod.GET)
+	public @ResponseBody ListSpecialistsResponse listSpecialists(
+			@RequestParam(value = UrlHelpers.NEXT_PAGE_TOKEN_PARAM, required = false) String nextPageToken) {
+		return agentService.listSpecialists(nextPageToken);
 	}
 
 	/**

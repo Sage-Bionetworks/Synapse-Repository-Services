@@ -14,6 +14,11 @@ import org.apache.velocity.app.VelocityEngine;
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.repo.manager.agent.Agent;
 import org.sagebionetworks.repo.manager.agent.CodeInterpreterTools;
+import org.sagebionetworks.repo.model.agent.AgentAccessLevel;
+import org.sagebionetworks.repo.model.agent.SpecialistCard;
+import org.sagebionetworks.repo.model.agent.SpecialistExample;
+import org.sagebionetworks.repo.model.agent.SpecialistLifecycleState;
+import org.sagebionetworks.repo.model.agent.SpecialistType;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.stereotype.Service;
 
@@ -25,6 +30,8 @@ import au.com.bytecode.opencsv.CSVReader;
  */
 @Service
 public class TableQuerySpecialistFactory {
+
+	public static final String DISPLAY_NAME = "Synapse Table Query Specialist";
 
 	static final String PROMPT_TEMPLATE = "prompts/table-query-specialist.vtp";
 	static final String SQL_SPEC_CSV = "SQLSpecification2.csv";
@@ -45,6 +52,27 @@ public class TableQuerySpecialistFactory {
 		this.codeInterpreterTools = codeInterpreterTools;
 		this.velocityEngine = velocityEngine;
 		this.renderedSystemPrompt = renderSystemPrompt();
+	}
+
+	/**
+	 * @return A new copy of the public card that describes this specialist to supervisor developers.
+	 */
+	public static SpecialistCard card() {
+		return new SpecialistCard().setSpecialistType(SpecialistType.TABLE_QUERY).setDisplayName(DISPLAY_NAME)
+				.setDescription("Describes Synapse tables and views and runs and validates Synapse SQL queries against them.")
+				.setProvider("Synapse").setExternal(false).setVersion("1.0.0")
+				.setLifecycleState(SpecialistLifecycleState.ACTIVE)
+				.setCapabilities(List.of("describe table columns", "list allowed and facet values", "run SQL queries",
+						"validate SQL and report row counts"))
+				.setInputDescription("A self-contained request naming the table ID and what you need, for example the "
+						+ "columns and values available for filtering, or a validated query for the user's filters.")
+				.setOutputDescription("Exact column names, types, and values as they appear in the table, plus "
+						+ "validated SQL and a row count when a query was requested.")
+				.setRequiredAccessLevel(AgentAccessLevel.PUBLICLY_ACCESSIBLE)
+				.setExampleInvocations(List.of(new SpecialistExample()
+						.setQuery("Table syn26127427: which filterable columns and values relate to tumor-immune interactions?")
+						.setResponsePreview("Column 'theme' (STRING_LIST, faceted) includes the value "
+								+ "'Tumor-Immune Interactions' (42 rows).")));
 	}
 
 	public Agent create() {

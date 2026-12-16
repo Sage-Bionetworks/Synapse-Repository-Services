@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalog;
 import org.sagebionetworks.repo.manager.schema.JsonSchemaManager;
 import org.sagebionetworks.repo.model.agent.AgentModel;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
@@ -42,10 +43,12 @@ public class SupervisorRegistrationValidator {
 	private static final Pattern KNOWLEDGE_BASE_NAME_PATTERN = Pattern.compile("^[A-Za-z0-9_]{1,40}$");
 
 	private final JsonSchemaManager jsonSchemaManager;
+	private final SpecialistCatalog specialistCatalog;
 
 	@Autowired
-	public SupervisorRegistrationValidator(JsonSchemaManager jsonSchemaManager) {
+	public SupervisorRegistrationValidator(JsonSchemaManager jsonSchemaManager, SpecialistCatalog specialistCatalog) {
 		this.jsonSchemaManager = jsonSchemaManager;
+		this.specialistCatalog = specialistCatalog;
 	}
 
 	/**
@@ -98,7 +101,7 @@ public class SupervisorRegistrationValidator {
 				.sorted(Comparator.comparing((DelegatedSpecialist s) -> s.getSpecialistType().name())).toList();
 	}
 
-	static void validateDelegatedSpecialists(List<DelegatedSpecialist> delegatedSpecialists) {
+	void validateDelegatedSpecialists(List<DelegatedSpecialist> delegatedSpecialists) {
 		ValidateArgument.requiredNotEmpty(delegatedSpecialists, "delegatedSpecialists");
 		Set<SpecialistType> seen = new HashSet<>();
 		for (DelegatedSpecialist specialist : delegatedSpecialists) {
@@ -106,8 +109,8 @@ public class SupervisorRegistrationValidator {
 			ValidateArgument.required(specialist.getSpecialistType(), "delegatedSpecialists[].specialistType");
 			ValidateArgument.requirement(seen.add(specialist.getSpecialistType()),
 					"delegatedSpecialists contains a duplicate: " + specialist.getSpecialistType());
+			specialistCatalog.validateNotRetired(specialist.getSpecialistType());
 		}
-		// RETIRED specialists are rejected by the lifecycle check that comes with the specialist catalog (PLFM-10206).
 	}
 
 	/**
