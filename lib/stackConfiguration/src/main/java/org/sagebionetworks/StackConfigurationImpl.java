@@ -11,6 +11,14 @@ import com.google.inject.Inject;
 
 public class StackConfigurationImpl implements StackConfiguration {
 
+	static final String INTEGRATIONS_DISABLED = "org.sagebionetworks.integrations.disabled";
+
+	/**
+	 * The integrations org.sagebionetworks.integrations.disabled may name.
+	 */
+	static final List<String> INTEGRATIONS = Arrays.asList("opensearch", "bedrock", "grid.websocket", "cloudfront",
+			"request.throttle");
+
 	private final String PROD = "prod";
 	private final String DEV = "dev";
 	private final String HUDSON = "hud";
@@ -1440,29 +1448,49 @@ public class StackConfigurationImpl implements StackConfiguration {
 
 	@Override
 	public boolean getOpenSearchEnabled() {
-		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.opensearch.enabled"));
+		return !isIntegrationDisabled("opensearch");
 	}
 
 	@Override
 	public boolean getBedrockEnabled() {
-		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.bedrock.enabled"));
+		return !isIntegrationDisabled("bedrock");
 	}
 
 	@Override
 	public boolean getGridWebsocketEnabled() {
-		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.grid.websocket.enabled"));
+		return !isIntegrationDisabled("grid.websocket");
 	}
 
 	@Override
 	public boolean getCloudFrontEnabled() {
-		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.cloudfront.enabled"));
+		return !isIntegrationDisabled("cloudfront");
 	}
 
 	@Override
 	public boolean getRequestThrottleEnabled() {
-		// A security control: only an explicit false turns it off, so a mistyped value keeps the throttles on, and
-		// production keeps them whatever the property says
-		return isProductionStack()
-				|| !"false".equalsIgnoreCase(configuration.getProperty("org.sagebionetworks.request.throttle.enabled").trim());
+		// A security control: production keeps the throttles whatever the list says
+		return isProductionStack() || !isIntegrationDisabled("request.throttle");
+	}
+
+	/**
+	 * @return true when org.sagebionetworks.integrations.disabled, a comma-separated list that is empty by default,
+	 *         names the integration
+	 * @throws IllegalArgumentException when the list names an integration other than {@link #INTEGRATIONS}
+	 */
+	boolean isIntegrationDisabled(String integration) {
+		boolean disabled = false;
+		for (String name : configuration.getProperty(INTEGRATIONS_DISABLED).split(",")) {
+			String trimmed = name.trim();
+			if (trimmed.isEmpty()) {
+				continue;
+			}
+			// A misspelled name would otherwise leave its integration on without a word
+			if (!INTEGRATIONS.contains(trimmed)) {
+				throw new IllegalArgumentException(String.format("%s names '%s', which is not one of %s",
+						INTEGRATIONS_DISABLED, trimmed, INTEGRATIONS));
+			}
+			disabled |= trimmed.equals(integration);
+		}
+		return disabled;
 	}
 }
