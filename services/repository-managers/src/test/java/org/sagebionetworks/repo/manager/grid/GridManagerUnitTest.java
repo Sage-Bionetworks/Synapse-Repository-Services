@@ -1,6 +1,7 @@
 package org.sagebionetworks.repo.manager.grid;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.sagebionetworks.repo.manager.file.FileHandleManagerImpl.PRESIGNED_URL_EXPIRE_TIME_MS;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,7 +23,9 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -106,9 +109,11 @@ import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.model.message.TransactionSynchronizationProxy;
 import org.sagebionetworks.repo.model.table.Query;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.util.Clock;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 import org.springframework.transaction.support.TransactionSynchronization;
 
+import com.amazonaws.HttpMethod;
 import com.amazonaws.services.s3.model.GeneratePresignedUrlRequest;
 import au.com.bytecode.opencsv.CSVReader;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -125,6 +130,8 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 @ExtendWith(MockitoExtension.class)
 public class GridManagerUnitTest {
+
+	private static final long NOW = 1_700_000_000_000L;
 
 	@Mock
 	private GridDao mockGridDao;
@@ -237,6 +244,9 @@ public class GridManagerUnitTest {
 	@Mock
 	private GridReplicaSnapshotManager mockSnapshotManager;
 
+	@Mock
+	private Clock mockClock;
+
 	@Captor
 	private ArgumentCaptor<TransactionSynchronization> synchronizationCaptor;
 
@@ -262,7 +272,7 @@ public class GridManagerUnitTest {
 			mockS3Client, mockSynapseS3Client, List.of(mockCreateGridHandler),
 			mockGridAuthManager, mockUserManager, mockApiGatewayClient, mockSnapshotStore,
 			mockTransactionalMessenger, mockGridReplicaViewManager, mockPatchBuilderPublisher, mockSetValueProcessorFactory,
-			mockGridReplicaConnectionManager, mockTransactionSynchronizationProxy, mockSnapshotManager
+			mockGridReplicaConnectionManager, mockTransactionSynchronizationProxy, mockSnapshotManager, mockClock
 		);
 		
 		gridManager = Mockito.spy(gridManager);
@@ -275,7 +285,7 @@ public class GridManagerUnitTest {
 		gridSessions = List.of(gridSession);
 		recordSet = new RecordSet().setId("987");
 
-		Timestamp expires = new Timestamp(System.currentTimeMillis() + 1001L);
+		Timestamp expires = new Timestamp(NOW + 1001L);
 		patchInfo = new PatchInfo().setPatchId(patchId).setS3Key("akey").setExpiresOn(expires);
 	}
 
@@ -1096,7 +1106,8 @@ public class GridManagerUnitTest {
 
 	@Test
 	public void testGetPatchBodyWithExpired() {
-		Timestamp expires = new Timestamp(System.currentTimeMillis() - 1001L);
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
+		Timestamp expires = new Timestamp(NOW - 1L);
 		PatchInfo expiredPatchInfo = new PatchInfo().setPatchId(patchId).setS3Key("akey").setExpiresOn(expires);
 
 		String message = assertThrows(NotFoundException.class, () -> {
@@ -1525,7 +1536,7 @@ public class GridManagerUnitTest {
 		// A single patch is available with known size
 		LogicalTimestamp patchTs = new LogicalTimestamp().setReplicaId(44L).setSequenceNumber(90L);
 		PatchInfo patchInfo = new PatchInfo().setSessionId(gridSessionId).setPatchId(patchTs)
-				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, Collections.emptyList(), GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1569,7 +1580,7 @@ public class GridManagerUnitTest {
 
 		LogicalTimestamp patchTs = new LogicalTimestamp().setReplicaId(44L).setSequenceNumber(90L);
 		PatchInfo patchInfo = new PatchInfo().setSessionId(gridSessionId).setPatchId(patchTs)
-				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setS3Key("key1").setSizeBytes(500L).setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
@@ -1617,14 +1628,16 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
-		doReturn(Optional.of(patchBody1)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
-		doReturn(Optional.of(patchBody2)).when(gridManager).getPatchBody(gridSessionId, patchInfo2);
+		JSONArray patchBodyArray1 = new JSONArray(patchBody1);
+		JSONArray patchBodyArray2 = new JSONArray(patchBody2);
+		doReturn(Optional.of(patchBodyArray1)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
+		doReturn(Optional.of(patchBodyArray2)).when(gridManager).getPatchBody(gridSessionId, patchInfo2);
 
 		// call under test
 		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
@@ -1633,32 +1646,39 @@ public class GridManagerUnitTest {
 		JSONObject json = new JSONObject(result.get());
 		assertEquals("patches", json.getString("type"));
 		assertEquals(2, json.getJSONArray("body").length());
-		assertEquals(patchBody1, json.getJSONArray("body").getString(0));
-		assertEquals(patchBody2, json.getJSONArray("body").getString(1));
+		assertEquals(patchBodyArray1.toString(), json.getJSONArray("body").getJSONArray(0).toString());
+		assertEquals(patchBodyArray2.toString(), json.getJSONArray("body").getJSONArray(1).toString());
 	}
 
 	@Test
-	public void testGetNextSynchronizeResponseWithNullSizeFallback() {
+	public void testGetNextSynchronizeResponseWithNullSizeSentAsPatchUrl() throws MalformedURLException {
 		when(mockGridDao.getConnection(connectionId)).thenReturn(
 				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
 
-		// First candidate has null sizeBytes (pre-existing record)
+		// First candidate has null sizeBytes (pre-existing record) → goes to patch-urls
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(null)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
-		doReturn(Optional.of(patchBody)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
+
+		URL presignedUrl = new URL("https://example.com/patch1");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(presignedUrl);
 
 		// call under test
 		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
 
 		assertTrue(result.isPresent());
 		JSONObject json = new JSONObject(result.get());
-		assertEquals("patches", json.getString("type"));
-		assertEquals(1, json.getJSONArray("body").length());
-		assertEquals(patchBody.toString(), json.getJSONArray("body").getJSONArray(0).toString());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(1, body.length());
+		JSONObject entry = body.getJSONObject(0);
+		assertEquals(new JSONArray("[1,1]").toString(), entry.getJSONArray("id").toString());
+		assertEquals(presignedUrl.toString(), entry.getString("url"));
+
+		verify(gridManager, never()).getPatchBody(any(), any());
 	}
 
 	@Test
@@ -1670,13 +1690,15 @@ public class GridManagerUnitTest {
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
 		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(100L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		// Second patch has null size → will trigger patch-urls mode, so batch stops at first
 		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2").setSizeBytes(null)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
+				.setExpiresOn(new Timestamp(NOW + 10000));
 		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
-		doReturn(Optional.of(patchBody1)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
+		JSONArray patchBodyArray1 = new JSONArray(patchBody1);
+		doReturn(Optional.of(patchBodyArray1)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
 
 		// call under test
 		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
@@ -1685,44 +1707,602 @@ public class GridManagerUnitTest {
 		JSONObject json = new JSONObject(result.get());
 		assertEquals("patches", json.getString("type"));
 		assertEquals(1, json.getJSONArray("body").length());
-		assertEquals(patchBody1, json.getJSONArray("body").getString(0));
+		assertEquals(patchBodyArray1.toString(), json.getJSONArray("body").getJSONArray(0).toString());
 
 		// Second patch should not be fetched
 		verify(gridManager, never()).getPatchBody(gridSessionId, patchInfo2);
 	}
 
+	/**
+	 * The first patch leaves 100 bytes of the budget; the second is stored as the given size but is 1,014 bytes as
+	 * serialized.
+	 */
+	private PatchInfo stubPatchesLeavingRoomFor(long secondStoredSize) {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+		long roomForSecondPatch = 100;
+		int firstPatchBytes = (int) (GridManagerImpl.PATCH_BATCH_BUDGET_BYTES
+				- GridManagerImpl.emptyResponseBytes(GridManagerImpl.RESPONSE_TYPE_PATCHES) - roomForSecondPatch);
+		PatchInfo first = patchInfo(1, 1, 500L);
+		PatchInfo second = patchInfo(2, 2, secondStoredSize);
+		doReturn(Optional.of(patchBodyOfBytes(1, 1, firstPatchBytes))).when(gridManager).getPatchBody(gridSessionId, first);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(List.of(first, second));
+		return second;
+	}
+
 	@Test
-	public void testGetNextSynchronizeResponseWithBudgetExceeded() {
+	public void testGetNextSynchronizeResponseWithBodyLargerThanStoredSize() {
+		PatchInfo second = stubPatchesLeavingRoomFor(50L);
+		doReturn(Optional.of(patchBodyOfBytes(2, 2, 1014))).when(gridManager).getPatchBody(gridSessionId, second);
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		// the stored size would fit, but the serialized body does not
+		JSONObject json = new JSONObject(payload);
+		assertEquals("patches", json.getString("type"));
+		assertEquals(1, json.getJSONArray("body").length());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithStoredSizeOverBudget() {
+		PatchInfo second = stubPatchesLeavingRoomFor(500L);
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		assertEquals(1, new JSONObject(payload).getJSONArray("body").length());
+		// a patch whose stored size cannot fit is not read
+		verify(gridManager, never()).getPatchBody(gridSessionId, second);
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithFirstInlineBodyOverBudget() {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+		PatchInfo only = patchInfo(1, 1, 500L);
+		doReturn(Optional.of(patchBodyOfBytes(1, 1, (int) GridManagerImpl.PATCH_BATCH_BUDGET_BYTES))).when(gridManager)
+				.getPatchBody(gridSessionId, only);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(List.of(only));
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		// a reply always holds at least one patch
+		assertEquals(1, new JSONObject(payload).getJSONArray("body").length());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithAllInlineCandidates() {
 		when(mockGridDao.getConnection(connectionId)).thenReturn(
 				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
 
-		String patchBody1 = "[[[1,1]],[0]]";
+		String body1 = "[[[1,1]],[0,\"data1\"]]";
+		String body2 = "[[[2,2]],[0,\"data2\"]]";
+		String body3 = "[[[3,3]],[0,\"data3\"]]";
 		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
 		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
-		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
-				.setSizeBytes(GridManagerImpl.PATCH_BATCH_BUDGET_BYTES - 10)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
-		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2")
-				.setSizeBytes(500L)
-				.setExpiresOn(new Timestamp(System.currentTimeMillis() + 10000));
-		// First patch nearly fills the budget
-		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
+		LogicalTimestamp ts3 = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(3L);
+		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1").setSizeBytes(100L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2").setSizeBytes(200L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo patchInfo3 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts3).setS3Key("k3").setSizeBytes(300L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2, patchInfo3);
 		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
 				.thenReturn(candidates);
-		doReturn(Optional.of(patchBody1)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
+		JSONArray array1 = new JSONArray(body1);
+		JSONArray array2 = new JSONArray(body2);
+		JSONArray array3 = new JSONArray(body3);
+		doReturn(Optional.of(array1)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
+		doReturn(Optional.of(array2)).when(gridManager).getPatchBody(gridSessionId, patchInfo2);
+		doReturn(Optional.of(array3)).when(gridManager).getPatchBody(gridSessionId, patchInfo3);
 
 		// call under test
 		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
 
 		assertTrue(result.isPresent());
-		// Only first patch fits, so single-patch format
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patches", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(3, body.length());
+		assertEquals(array1.toString(), body.getJSONArray(0).toString());
+		assertEquals(array2.toString(), body.getJSONArray(1).toString());
+		assertEquals(array3.toString(), body.getJSONArray(2).toString());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithAllLargeCandidates() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
+		// Large patches (> INLINE_PATCH_MAX_BYTES = 30,720)
+		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("large1").setSizeBytes(40000L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo patchInfo2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("large2").setSizeBytes(50000L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		List<PatchInfo> candidates = List.of(patchInfo1, patchInfo2);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		URL url1 = new URL("https://s3.amazonaws.com/bucket/large1?signed=token1");
+		URL url2 = new URL("https://s3.amazonaws.com/bucket/large2?signed=token2");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
+				.thenReturn(url1, url2);
+
+		ArgumentCaptor<GeneratePresignedUrlRequest> requestCaptor = ArgumentCaptor.forClass(GeneratePresignedUrlRequest.class);
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(2, body.length());
+
+		JSONObject entry1 = body.getJSONObject(0);
+		assertEquals(new JSONArray("[1,1]").toString(), entry1.getJSONArray("id").toString());
+		assertEquals(url1.toString(), entry1.getString("url"));
+
+		JSONObject entry2 = body.getJSONObject(1);
+		assertEquals(new JSONArray("[2,2]").toString(), entry2.getJSONArray("id").toString());
+		assertEquals(url2.toString(), entry2.getString("url"));
+
+		verify(mockSynapseS3Client, Mockito.times(2)).generatePresignedUrl(requestCaptor.capture());
+		List<GeneratePresignedUrlRequest> requests = requestCaptor.getAllValues();
+		assertEquals("dev.grid.patch.sagebase.org", requests.get(0).getBucketName());
+		assertEquals("large1", requests.get(0).getKey());
+		assertEquals(HttpMethod.GET, requests.get(0).getMethod());
+		assertEquals("dev.grid.patch.sagebase.org", requests.get(1).getBucketName());
+		assertEquals("large2", requests.get(1).getKey());
+		assertEquals(HttpMethod.GET, requests.get(1).getMethod());
+		// the URLs last 15 minutes, all from the same moment
+		Date expectedExpiration = new Date(NOW + PRESIGNED_URL_EXPIRE_TIME_MS);
+		assertEquals(expectedExpiration, requests.get(0).getExpiration());
+		assertEquals(expectedExpiration, requests.get(1).getExpiration());
+
+		verify(gridManager, never()).getPatchBody(any(), any());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithExactlyInlineSize() {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		// Exactly 30,720 bytes is inline
+		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
+				.setSizeBytes((long)PatchUtils.INLINE_PATCH_MAX_BYTES)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		List<PatchInfo> candidates = List.of(patchInfo1);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+		JSONArray array = new JSONArray("[[[1,1]],[0]]");
+		doReturn(Optional.of(array)).when(gridManager).getPatchBody(gridSessionId, patchInfo1);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
 		JSONObject json = new JSONObject(result.get());
 		assertEquals("patches", json.getString("type"));
 		assertEquals(1, json.getJSONArray("body").length());
-		assertEquals(patchBody1, json.getJSONArray("body").getString(0));
+	}
 
-		// Second patch should not be fetched
-		verify(gridManager, never()).getPatchBody(gridSessionId, patchInfo2);
+	@Test
+	public void testGetNextSynchronizeResponseWithOneByteOverInlineSize() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		// 30,721 bytes is patch-urls
+		PatchInfo patchInfo1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
+				.setSizeBytes((long)PatchUtils.INLINE_PATCH_MAX_BYTES + 1)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		List<PatchInfo> candidates = List.of(patchInfo1);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		URL url1 = new URL("https://s3.amazonaws.com/bucket/k1?signed=token");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(url1);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		verify(gridManager, never()).getPatchBody(any(), any());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithMixedSequence() {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		String body1 = "[[[1,1]],[0,\"data1\"]]";
+		String body2 = "[[[2,2]],[0,\"data2\"]]";
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
+		LogicalTimestamp ts3 = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(3L);
+		LogicalTimestamp ts4 = new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(4L);
+		PatchInfo small1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("s1").setSizeBytes(100L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo small2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("s2").setSizeBytes(200L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo large = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts3).setS3Key("large").setSizeBytes(40000L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo small3 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts4).setS3Key("s3").setSizeBytes(300L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+
+		// First call: all four candidates, should return first two inline patches
+		List<PatchInfo> allCandidates = List.of(small1, small2, large, small3);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(allCandidates);
+		JSONArray array1 = new JSONArray(body1);
+		JSONArray array2 = new JSONArray(body2);
+		doReturn(Optional.of(array1)).when(gridManager).getPatchBody(gridSessionId, small1);
+		doReturn(Optional.of(array2)).when(gridManager).getPatchBody(gridSessionId, small2);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patches", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(2, body.length());
+		assertEquals(array1.toString(), body.getJSONArray(0).toString());
+		assertEquals(array2.toString(), body.getJSONArray(1).toString());
+
+		// Should not fetch large or small3
+		verify(gridManager, never()).getPatchBody(gridSessionId, large);
+		verify(gridManager, never()).getPatchBody(gridSessionId, small3);
+		verify(mockSynapseS3Client, never()).generatePresignedUrl(any());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithUrlCandidateBeforeInlineCandidate() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts3 = new LogicalTimestamp().setReplicaId(3L).setSequenceNumber(3L);
+		LogicalTimestamp ts4 = new LogicalTimestamp().setReplicaId(4L).setSequenceNumber(4L);
+		PatchInfo large = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts3).setS3Key("large").setSizeBytes(40000L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo small = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts4).setS3Key("small").setSizeBytes(300L)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+
+		// Second call: large and small, should return only large as patch-url
+		List<PatchInfo> secondCandidates = List.of(large, small);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(secondCandidates);
+
+		URL url = new URL("https://s3.amazonaws.com/bucket/large?signed=token");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(url);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(1, body.length());
+		assertEquals(url.toString(), body.getJSONObject(0).getString("url"));
+
+		// Should not presign small
+		verify(mockSynapseS3Client, Mockito.times(1)).generatePresignedUrl(any());
+		verify(gridManager, never()).getPatchBody(any(), any());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithNullSizeCountsToward64MiBCap() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
+		// First patch has null size, counts as 128,000 bytes
+		// Second patch fits within 64 MiB - 128,000
+		long firstSize = GridManagerImpl.UNKNOWN_PATCH_SIZE_ESTIMATE_BYTES;
+		long secondSize = PatchUtils.MAX_PATCH_BYTES - firstSize;
+		PatchInfo nullSizePatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("null").setSizeBytes(null)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo knownSizePatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("known").setSizeBytes(secondSize)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		List<PatchInfo> candidates = List.of(nullSizePatch, knownSizePatch);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		URL url1 = new URL("https://s3.amazonaws.com/bucket/null?signed=token1");
+		URL url2 = new URL("https://s3.amazonaws.com/bucket/known?signed=token2");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
+				.thenReturn(url1, url2);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(2, body.length());
+		verify(mockSynapseS3Client, Mockito.times(2)).generatePresignedUrl(any());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithNullSizeExceeds64MiBCap() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
+		// First patch has null size, counts as 128,000 bytes
+		// Second patch would exceed 64 MiB cap
+		long secondSize = PatchUtils.MAX_PATCH_BYTES - GridManagerImpl.UNKNOWN_PATCH_SIZE_ESTIMATE_BYTES + 1;
+		PatchInfo nullSizePatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("null").setSizeBytes(null)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo tooBigPatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("big").setSizeBytes(secondSize)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		List<PatchInfo> candidates = List.of(nullSizePatch, tooBigPatch);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		URL url1 = new URL("https://s3.amazonaws.com/bucket/null?signed=token1");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(url1);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		// Only the first patch
+		assertEquals(1, body.length());
+		verify(mockSynapseS3Client, Mockito.times(1)).generatePresignedUrl(any());
+	}
+
+	/**
+	 * A compact patch whose JSON is exactly the given number of UTF-8 bytes,
+	 * padded with two-byte characters so bytes and characters differ.
+	 */
+	private static JSONArray patchBodyOfBytes(long rep, long seq, int utf8Bytes) {
+		String prefix = String.format("[[[%d,%d]],[0,\"", rep, seq);
+		String suffix = "\"]]";
+		int padBytes = utf8Bytes - prefix.length() - suffix.length();
+		String pad = "\u00e9".repeat(padBytes / 2) + "x".repeat(padBytes % 2);
+		JSONArray body = new JSONArray(prefix + pad + suffix);
+		assertEquals(utf8Bytes, body.toString().getBytes(StandardCharsets.UTF_8).length);
+		return body;
+	}
+
+	private PatchInfo patchInfo(long rep, long seq, Long sizeBytes) {
+		return new PatchInfo().setSessionId(gridSessionId)
+				.setPatchId(new LogicalTimestamp().setReplicaId(rep).setSequenceNumber(seq)).setS3Key("key-" + rep + "-" + seq)
+				.setSizeBytes(sizeBytes).setExpiresOn(new Timestamp(NOW + 10000));
+	}
+
+	/**
+	 * Five inline patches whose reply is exactly the budget plus the given extra
+	 * bytes, with the last patch's body absorbing the difference.
+	 */
+	private List<PatchInfo> stubInlinePatchesFillingBudget(int extraBytes) {
+		int patchCount = 5;
+		long fixedBytes = GridManagerImpl.emptyResponseBytes(GridManagerImpl.RESPONSE_TYPE_PATCHES) + (patchCount - 1);
+		int bodyBytes = 25_000;
+		int lastBodyBytes = (int) (GridManagerImpl.PATCH_BATCH_BUDGET_BYTES - fixedBytes - bodyBytes * (patchCount - 1)) + extraBytes;
+		List<PatchInfo> candidates = new ArrayList<>();
+		for (int i = 1; i <= patchCount; i++) {
+			int bytes = i < patchCount ? bodyBytes : lastBodyBytes;
+			// the last patch's stored size passes the pre-fetch check, so the serialized size decides
+			PatchInfo info = patchInfo(i, i, (long) (i < patchCount ? bytes : bytes - extraBytes));
+			doReturn(Optional.of(patchBodyOfBytes(i, i, bytes))).when(gridManager).getPatchBody(gridSessionId, info);
+			candidates.add(info);
+		}
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+		return candidates;
+	}
+
+	private static long replyBytes(String payload) {
+		return GridManagerImpl.RESPONSE_ENVELOPE_RESERVE_BYTES + payload.getBytes(StandardCharsets.UTF_8).length;
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithPatchesAtExactBudget() {
+		stubInlinePatchesFillingBudget(0);
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		assertEquals(GridManagerImpl.PATCH_BATCH_BUDGET_BYTES, replyBytes(payload));
+		JSONObject json = new JSONObject(payload);
+		assertEquals("patches", json.getString("type"));
+		assertEquals(5, json.getJSONArray("body").length());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithPatchesOneByteOverBudget() {
+		stubInlinePatchesFillingBudget(1);
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		// the last patch would exceed the budget by one byte, so the reply ends before it
+		assertTrue(replyBytes(payload) < GridManagerImpl.PATCH_BATCH_BUDGET_BYTES);
+		JSONObject json = new JSONObject(payload);
+		assertEquals("patches", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(4, body.length());
+		assertEquals(new JSONArray("[4,4]").toString(), body.getJSONArray(3).getJSONArray(0).getJSONArray(0).toString());
+	}
+
+	/**
+	 * Five URL patches whose reply is exactly the budget plus the given extra
+	 * bytes, with the last URL absorbing the difference.
+	 */
+	private void stubPatchUrlsFillingBudget(int extraBytes) throws MalformedURLException {
+		int patchCount = 5;
+		String urlPrefix = "https://dev.grid.patch.sagebase.org/key.json?X-Amz-Signature=";
+		// every entry has the same id length, so one measurement fits all
+		int entryBytesWithoutPadding = new JSONObject().put("id", new JSONArray("[1,1]")).put("url", urlPrefix).toString().length();
+		long fixedBytes = GridManagerImpl.emptyResponseBytes(GridManagerImpl.RESPONSE_TYPE_PATCH_URLS) + (patchCount - 1);
+		int padding = 20_000;
+		int lastPadding = (int) (GridManagerImpl.PATCH_BATCH_BUDGET_BYTES - fixedBytes
+				- (long) (entryBytesWithoutPadding + padding) * (patchCount - 1) - entryBytesWithoutPadding) + extraBytes;
+		List<PatchInfo> candidates = new ArrayList<>();
+		List<URL> urls = new ArrayList<>();
+		for (int i = 1; i <= patchCount; i++) {
+			candidates.add(patchInfo(i, i, 200_000L));
+			urls.add(new URL(urlPrefix + "a".repeat(i < patchCount ? padding : lastPadding)));
+		}
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
+				.thenReturn(urls.get(0), urls.subList(1, urls.size()).toArray(new URL[0]));
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithPatchUrlsAtExactBudget() throws MalformedURLException {
+		stubPatchUrlsFillingBudget(0);
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		assertEquals(GridManagerImpl.PATCH_BATCH_BUDGET_BYTES, replyBytes(payload));
+		JSONObject json = new JSONObject(payload);
+		assertEquals("patch-urls", json.getString("type"));
+		assertEquals(5, json.getJSONArray("body").length());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithPatchUrlsOneByteOverBudget() throws MalformedURLException {
+		stubPatchUrlsFillingBudget(1);
+
+		// call under test
+		String payload = gridManager.getNextSynchronizeResponse(eventContext, clock).get();
+
+		assertTrue(replyBytes(payload) < GridManagerImpl.PATCH_BATCH_BUDGET_BYTES);
+		JSONObject json = new JSONObject(payload);
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(4, body.length());
+		assertEquals(new JSONArray("[4,4]").toString(), body.getJSONObject(3).getJSONArray("id").toString());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWith64MiBCapStopsPatchUrls() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		LogicalTimestamp ts2 = new LogicalTimestamp().setReplicaId(2L).setSequenceNumber(2L);
+		// Two patches of 40 MiB each - only first should fit
+		PatchInfo patch1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
+				.setSizeBytes(40L * 1024 * 1024)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+		PatchInfo patch2 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts2).setS3Key("k2")
+				.setSizeBytes(40L * 1024 * 1024)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+
+		List<PatchInfo> candidates = List.of(patch1, patch2);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		URL url1 = new URL("https://s3.amazonaws.com/bucket/k1?signed=token1");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(url1);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		// Only first patch should be included
+		assertEquals(1, body.length());
+		verify(mockSynapseS3Client, Mockito.times(1)).generatePresignedUrl(any());
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithSinglePatchOver64MiB() throws MalformedURLException {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		// Single patch over 64 MiB - should still be sent alone
+		PatchInfo patch1 = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("k1")
+				.setSizeBytes(70L * 1024 * 1024)
+				.setExpiresOn(new Timestamp(NOW + 10000));
+
+		List<PatchInfo> candidates = List.of(patch1);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		URL url1 = new URL("https://s3.amazonaws.com/bucket/k1?signed=token1");
+		when(mockSynapseS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(url1);
+
+		// call under test
+		Optional<String> result = gridManager.getNextSynchronizeResponse(eventContext, clock);
+
+		assertTrue(result.isPresent());
+		JSONObject json = new JSONObject(result.get());
+		assertEquals("patch-urls", json.getString("type"));
+		JSONArray body = json.getJSONArray("body");
+		assertEquals(1, body.length());
+		assertEquals(url1.toString(), body.getJSONObject(0).getString("url"));
+	}
+
+	@Test
+	public void testGetNextSynchronizeResponseWithExpiredPatchUrl() {
+		when(mockGridDao.getConnection(connectionId)).thenReturn(
+				Optional.of(new GridConnectionInfo().setSessionId(gridSessionId).setConnectionId(connectionId)));
+
+		when(mockClock.currentTimeMillis()).thenReturn(NOW);
+		LogicalTimestamp ts1 = new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(1L);
+		// Expired patch
+		PatchInfo expiredPatch = new PatchInfo().setSessionId(gridSessionId).setPatchId(ts1).setS3Key("expired")
+				.setSizeBytes(50000L)
+				.setExpiresOn(new Timestamp(NOW - 1L)); // Already expired
+
+		List<PatchInfo> candidates = List.of(expiredPatch);
+		when(mockGridDao.listMissingPatchInfoForClock(gridSessionId, clock, GridManagerImpl.PATCH_BATCH_CANDIDATE_LIMIT))
+				.thenReturn(candidates);
+
+		// call under test
+		String message = assertThrows(NotFoundException.class, () -> {
+			gridManager.getNextSynchronizeResponse(eventContext, clock);
+		}).getMessage();
+
+		assertEquals("The requested patch has expired: LogicalTimestamp [replicaId=1, sequenceNumber=1]", message);
+		verify(mockSynapseS3Client, never()).generatePresignedUrl(any());
+	}
+
+	@Test
+	public void testSavePatchWithNullSessionId() {
+		gridSessionId = null;
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			gridManager.savePatch(gridSessionId, patchId, patchBody.toString());
+		}).getMessage();
+
+		assertEquals("sessionId is required.", message);
+		verify(mockS3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+		verify(mockGridDao, never()).savePatch(any(), any(), any(), anyLong());
 	}
 
 	@Test

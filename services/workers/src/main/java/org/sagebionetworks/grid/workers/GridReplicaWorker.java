@@ -3,6 +3,7 @@ package org.sagebionetworks.grid.workers;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -25,6 +26,8 @@ import com.amazonaws.services.sqs.model.MessageAttributeValue;
 @Service
 public class GridReplicaWorker implements MessageDrivenRunner {
 
+	private static final Pattern URL_QUERY = Pattern.compile("(https?://[^\"\\s?]*)\\?[^\"\\s]*");
+
 	private static final Logger log = LogManager.getLogger(GridReplicaWorker.class);
 
 	private final GridManager gridManager;
@@ -44,7 +47,8 @@ public class GridReplicaWorker implements MessageDrivenRunner {
 		ValidateArgument.required(conIdValue, "message.messageAttributes.get(ConnectionId)");
 		String connectionId = conIdValue.getStringValue();
 		String body = message.getBody();
-		String truncatedBody = StringUtils.truncate(body, 200);
+		// Only the logged prefix is redacted, so the cost does not grow with the message.
+		String truncatedBody = redactUrlQueries(StringUtils.truncate(body, 200));
 		try {
 			Optional<GridConnectionInfo> conOption = gridManager.getConnectionInfoOptional(connectionId);
 			if (conOption.isEmpty()) {
@@ -62,8 +66,17 @@ public class GridReplicaWorker implements MessageDrivenRunner {
 			log.info("Will retry message for connectionId: {}, body: {}", connectionId, truncatedBody);
 			throw new RecoverableMessageException(e);
 		} catch (Exception e) {
-			log.error(String.format("Failed to process message for connectionId: %s, body: %s", connectionId, body), e);
+			log.error(String.format("Failed to process message for connectionId: %s, body: %s", connectionId, truncatedBody), e);
 		}
+	}
+
+	/**
+	 * Presigned URLs carry their signature in the query string, and anyone holding
+	 * one can download the object until it expires, so query strings are removed
+	 * from logged message bodies.
+	 */
+	static String redactUrlQueries(String body) {
+		return body == null ? null : URL_QUERY.matcher(body).replaceAll("$1?<redacted>");
 	}
 
 	@Override
