@@ -15,6 +15,9 @@
 # https://github.com/<owner>/Synapse-Repository-Services/settings/variables/actions
 # where <owner> is the name of one's fork of this repository.
 #
+# A re-run of a workflow run does not re-run test classes that already passed in an earlier
+# build of the same run; see "CI re-runs" in CONTRIBUTING.md.
+#
 name: main
 
 on:
@@ -223,7 +226,7 @@ jobs:
     with:
       CODE_PIPELINE_CF_TEMPLATE: configuration/build/codepipeline_cf_template.yaml
       PIPELINE_NAME: Synapse-Build-${{ needs.build_and_test.outputs.USER }}
-      PIPELINE_PARAMETERS: "${{ needs.build_and_test.outputs.PIPELINE_PARAMETERS }},SourceBucket=${{ needs.upload_source.outputs.SOURCE_BUCKET }},SynapseSourceKey=${{ needs.upload_source.outputs.SYNAPSE_SOURCE_KEY }},StackBuilderSourceKey=${{ needs.upload_source.outputs.STACK_BUILDER_SOURCE_KEY }}"
+      PIPELINE_PARAMETERS: "${{ needs.build_and_test.outputs.PIPELINE_PARAMETERS }},SourceBucket=${{ needs.upload_source.outputs.SOURCE_BUCKET }},SynapseSourceKey=${{ needs.upload_source.outputs.SYNAPSE_SOURCE_KEY }},StackBuilderSourceKey=${{ needs.upload_source.outputs.STACK_BUILDER_SOURCE_KEY }},RunId=${{ github.run_id }}"
       ROLE_TO_ASSUME: arn:aws:iam::449435941126:role/sagebase-github-oidc-sage-bionetworks-synapse-build
       STATUS_REPO_OWNER: Sage-Bionetworks
       STATUS_REPOSITORY: Synapse-Repository-Services
