@@ -112,17 +112,20 @@ public interface FileHandleDao {
 	
 	/**
 	 * Given a list of {@link FileHandle} ids, gets the sub-set of ids that are previews mapped to the originating file handle id.
-	 * 
+	 * A preview counts only when it was created by the same user as the originating file handle.
+	 *
 	 * @param fileHandlePreviewIds A list of ids of {@link FileHandle}
 	 * @return A map where each entry is a (fileHandlePreviewId, fileHandleId) entry which is subset of the input fileHandlePreviewIds.
 	 */
 	Map<String, String> getFileHandlePreviewIds(List<String> fileHandlePreviewIds);
-	
+
 	/**
-	 * Get the preview associated with a given file handle if any.
-	 * 
+	 * Get the preview associated with a given file handle if any. A preview counts only when it was created by
+	 * the same user as the given file handle.
+	 *
 	 * @param handleId
-	 * @return
+	 * @return The id of the preview, or empty if the file handle has no preview created by the same user
+	 * @throws NotFoundException if the file handle does not exist
 	 */
 	Optional<String> getPreviewFileHandleId(String handleId) throws NotFoundException;
 

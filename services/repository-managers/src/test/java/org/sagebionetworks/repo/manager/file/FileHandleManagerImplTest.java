@@ -1409,6 +1409,59 @@ public class FileHandleManagerImplTest {
 		assertEquals(key, result.getKey());
 		assertEquals(externalS3StorageLocationId, result.getStorageLocationId());
 	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithPreviewIdCreatedByUser(){
+		String previewId = "4444";
+		externals3FileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(mockUser.getId().toString());
+		when(mockFileHandleDao.createFile(externals3FileHandle)).thenReturn(externals3FileHandle);
+		ObjectMetadata mockMeta = mock(ObjectMetadata.class);
+		when(mockS3Client.getObjectMetadata(bucket, key)).thenReturn(mockMeta);
+		when(mockMeta.getContentLength()).thenReturn(fileSize);
+
+		// call under test
+		S3FileHandle result = manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+
+		assertEquals(previewId, result.getPreviewId());
+		verify(mockFileHandleDao).getHandleCreator(previewId);
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithPreviewIdCreatedByOtherUser(){
+		String previewId = "4444";
+		externals3FileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(String.valueOf(mockUser.getId() + 1));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		assertEquals(FileHandleManagerImpl.UNAUTHORIZED_PREVIEW_ID_MSG, message);
+		verify(mockS3Client, never()).getObjectMetadata(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithPreviewIdNotFound(){
+		String previewId = "4444";
+		externals3FileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenThrow(new NotFoundException("not found"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		// the same answer as for another user's file handle, so the response does not reveal which ids exist
+		assertEquals(FileHandleManagerImpl.UNAUTHORIZED_PREVIEW_ID_MSG, message);
+		verify(mockS3Client, never()).getObjectMetadata(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
 	
 	@Test
 	public void testCreateExternalS3FileHandleNullMD5(){
@@ -1635,6 +1688,43 @@ public class FileHandleManagerImplTest {
 		assertEquals(bucket, result.getBucketName());
 		assertEquals(key, result.getKey());
 		assertEquals(externalGoogleCloudStorageLocationId, result.getStorageLocationId());
+	}
+
+	@Test
+	public void testCreateExternalGoogleCloudFileHandleWithPreviewIdCreatedByUser(){
+		String previewId = "4444";
+		externalGoogleCloudFileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalGoogleCloudStorageLocationId)).thenReturn(
+				externalGoogleCloudStorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(mockUser.getId().toString());
+		when(mockFileHandleDao.createFile(externalGoogleCloudFileHandle)).thenReturn(externalGoogleCloudFileHandle);
+		Blob mockGCBlob = mock(Blob.class);
+		when(mockGoogleCloudStorageClient.getObject(bucket, key)).thenReturn(mockGCBlob);
+		when(mockGCBlob.getSize()).thenReturn(fileSize);
+
+		// call under test
+		GoogleCloudFileHandle result = manager.createExternalGoogleCloudFileHandle(mockUser, externalGoogleCloudFileHandle);
+
+		assertEquals(previewId, result.getPreviewId());
+		verify(mockFileHandleDao).getHandleCreator(previewId);
+	}
+
+	@Test
+	public void testCreateExternalGoogleCloudFileHandleWithPreviewIdCreatedByOtherUser(){
+		String previewId = "4444";
+		externalGoogleCloudFileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalGoogleCloudStorageLocationId)).thenReturn(
+				externalGoogleCloudStorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(String.valueOf(mockUser.getId() + 1));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalGoogleCloudFileHandle(mockUser, externalGoogleCloudFileHandle);
+		}).getMessage();
+
+		assertEquals(FileHandleManagerImpl.UNAUTHORIZED_PREVIEW_ID_MSG, message);
+		verify(mockGoogleCloudStorageClient, never()).getObject(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
 	}
 
 	@Test
@@ -2390,6 +2480,69 @@ public class FileHandleManagerImplTest {
 		verify(mockFileHandleDao).getAllFileHandlesBatch(any(Iterable.class));
 		// Verifies that download stats are never sent
 		verifyNoMoreInteractions(messenger);
+	}
+
+	@Test
+	public void testGetFileHandleAndUrlBatchPreviewPreSignedURLWithPreviewCreatedBySameUser() throws Exception {
+		S3FileHandle preview = setupBatchWithPreview(String.valueOf(mockUser.getId() + 1), String.valueOf(mockUser.getId() + 1));
+		when(mockS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(new URL("https", "host","/a-url"));
+		when(mockStackConfig.getS3Bucket()).thenReturn("data.dev.sagebase.org");
+
+		// call under test
+		BatchFileResult results = manager.getFileHandleAndUrlBatch(mockUser, batchRequest);
+
+		FileResult result = results.getRequestedFiles().get(1);
+		assertEquals(fha2.getFileHandleId(), result.getFileHandleId());
+		assertNull(result.getFailureCode());
+		assertEquals("https://host/a-url", result.getPreviewPreSignedURL());
+		ArgumentCaptor<GeneratePresignedUrlRequest> requestCaptor = ArgumentCaptor.forClass(GeneratePresignedUrlRequest.class);
+		verify(mockS3Client).generatePresignedUrl(requestCaptor.capture());
+		assertEquals(preview.getKey(), requestCaptor.getValue().getKey());
+	}
+
+	@Test
+	public void testGetFileHandleAndUrlBatchPreviewPreSignedURLWithPreviewCreatedByOtherUser() throws Exception {
+		// the requested file handle names another user's file handle as its preview
+		setupBatchWithPreview(String.valueOf(mockUser.getId()), String.valueOf(mockUser.getId() + 1));
+
+		// call under test
+		BatchFileResult results = manager.getFileHandleAndUrlBatch(mockUser, batchRequest);
+
+		FileResult result = results.getRequestedFiles().get(1);
+		assertEquals(fha2.getFileHandleId(), result.getFileHandleId());
+		assertNull(result.getFailureCode());
+		assertNull(result.getPreviewPreSignedURL());
+		verify(mockS3Client, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
+	}
+
+	/**
+	 * Authorizes only fha2, whose file handle has a distinct preview file handle, and returns that preview.
+	 */
+	private S3FileHandle setupBatchWithPreview(String fileHandleCreator, String previewCreator) {
+		batchRequest.setIncludeFileHandles(false);
+		batchRequest.setIncludePreSignedURLs(false);
+		batchRequest.setIncludePreviewPreSignedURLs(true);
+		FileHandleAssociationAuthorizationStatus status1 = new FileHandleAssociationAuthorizationStatus(fha1, AuthorizationStatus.accessDenied(""));
+		FileHandleAssociationAuthorizationStatus status2 = new FileHandleAssociationAuthorizationStatus(fha2, AuthorizationStatus.authorized());
+		when(mockAuthorizationManager.canDownLoadFile(mockUser, associations)).thenReturn(Lists.newArrayList(status1, status2));
+
+		S3FileHandle preview = new S3FileHandle();
+		preview.setId("8888");
+		preview.setBucketName("data.dev.sagebase.org");
+		preview.setKey("previewKey");
+		preview.setCreatedBy(previewCreator);
+		preview.setStatus(FileHandleStatus.AVAILABLE);
+
+		S3FileHandle fh = new S3FileHandle();
+		fh.setId(fha2.getFileHandleId());
+		fh.setBucketName("data.dev.sagebase.org");
+		fh.setKey("key");
+		fh.setCreatedBy(fileHandleCreator);
+		fh.setPreviewId(preview.getId());
+		fh.setStatus(FileHandleStatus.AVAILABLE);
+
+		when(mockFileHandleDao.getAllFileHandlesBatch(any(Iterable.class))).thenReturn(Map.of(fh.getId(), fh), Map.of(preview.getId(), preview));
+		return preview;
 	}
 
 	@Test
