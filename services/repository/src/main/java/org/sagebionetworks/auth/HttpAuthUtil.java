@@ -160,8 +160,33 @@ public class HttpAuthUtil {
 			result.put(headerName, headerValues.toArray(new String[headerValues.size()]));
 		}
 		return result;
-	}	
-		
+	}
+
+	/**
+	 * The request parameters Synapse uses internally to carry a caller's authenticated identity, lower
+	 * cased. A caller may not supply any of these: {@link #filterInternalRequestParameters} discards every
+	 * one of them so that the values the controllers see can only have been set by a filter.
+	 */
+	public static final List<String> INTERNAL_REQUEST_PARAMETERS_LOWER_CASE = List.of(
+			AuthorizationConstants.USER_ID_PARAM.toLowerCase(),
+			AuthorizationConstants.ANONYMOUS_PARAM.toLowerCase());
+
+	/**
+	 * Get all the request parameters *except* the internal parameters used by Synapse. The comparison is
+	 * case insensitive, since {@link org.sagebionetworks.authutil.ModHttpServletRequest} looks parameters
+	 * up case insensitively, so a caller's "USERID" would otherwise collide with the filter's "userId".
+	 */
+	public static Map<String, String[]> filterInternalRequestParameters(HttpServletRequest request) {
+		Map<String, String[]> result = new HashMap<String, String[]>();
+		for (Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
+			if (INTERNAL_REQUEST_PARAMETERS_LOWER_CASE.contains(entry.getKey().toLowerCase())) {
+				continue;
+			}
+			result.put(entry.getKey(), entry.getValue());
+		}
+		return result;
+	}
+
 	public static void reject(HttpServletResponse resp, String reason) throws IOException {
 		rejectWithErrorResponse(resp, reason, HttpStatus.UNAUTHORIZED);
 	}

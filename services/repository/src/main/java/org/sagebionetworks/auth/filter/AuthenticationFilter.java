@@ -1,7 +1,6 @@
 package org.sagebionetworks.auth.filter;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -124,7 +123,9 @@ public class AuthenticationFilter implements Filter {
 		
 		// Pass the request along, including the user Id and access token
 		try {
-			Map<String, String[]> modParams = new HashMap<String, String[]>(req.getParameterMap());
+			// Any internal parameter the caller supplied is discarded here, so those set below cannot
+			// be forged.
+			Map<String, String[]> modParams = HttpAuthUtil.filterInternalRequestParameters(req);
 			modParams.put(AuthorizationConstants.USER_ID_PARAM, new String[] { userId.toString() });
 			modParams.put(AuthorizationConstants.ANONYMOUS_PARAM, new String[] { ""+isAnonymous });
 			// Any authorization header the caller supplied is discarded here, so those set below cannot

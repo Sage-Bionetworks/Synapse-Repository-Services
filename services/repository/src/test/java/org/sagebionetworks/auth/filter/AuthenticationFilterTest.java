@@ -344,6 +344,37 @@ public class AuthenticationFilterTest {
 	}
 
 	@Test
+	public void testDoFilterWithForgedInternalParametersInOtherCase() throws Exception {
+		Map<String, String[]> requestParams = new HashMap<String, String[]>();
+		// user is trying to 'sneak in' a validated userId and anonymous flag, varying the case
+		requestParams.put(AuthorizationConstants.USER_ID_PARAM.toUpperCase(), new String[] {"101010101"});
+		requestParams.put(AuthorizationConstants.ANONYMOUS_PARAM.toUpperCase(), new String[] {"true"});
+		requestParams.put("limit", new String[] {"10"});
+		when(mockHttpRequest.getParameterMap()).thenReturn(requestParams);
+		when(mockHttpRequest.getHeader(AuthorizationConstants.SESSION_TOKEN_PARAM)).thenReturn(null);
+		when(mockHttpRequest.getHeader(AuthorizationConstants.AUTHORIZATION_HEADER_NAME)).thenReturn(BEARER_TOKEN_HEADER);
+		when(mockHttpRequest.getHeaderNames()).thenReturn(Collections.enumeration(HEADER_NAMES));
+		when(mockHttpRequest.getHeaders("Authorization")).thenReturn(Collections.enumeration(Collections.singletonList(BEARER_TOKEN_HEADER)));
+		when(mockOidcManager.validateAccessToken(anyString())).thenReturn(new ValidatedAccessToken(""+userId, IdentityProviderName.ORCID));
+		when(mockRealmDao.getRealmForAnonymousPrincipal(""+userId)).thenReturn(Optional.empty()); // userId is not anonymous
+
+		// call under test
+		filter.doFilter(mockHttpRequest, mockHttpResponse, mockFilterChain);
+
+		verify(mockFilterChain).doFilter(requestCaptor.capture(), (ServletResponse)any());
+
+		HttpServletRequest modRequest = (HttpServletRequest) requestCaptor.getValue();
+		// lookups in either case see only the values set by the filter
+		assertEquals(""+userId, modRequest.getParameter(AuthorizationConstants.USER_ID_PARAM));
+		assertEquals(""+userId, modRequest.getParameter(AuthorizationConstants.USER_ID_PARAM.toUpperCase()));
+		assertEquals("false", modRequest.getParameter(AuthorizationConstants.ANONYMOUS_PARAM));
+		assertEquals("false", modRequest.getParameter(AuthorizationConstants.ANONYMOUS_PARAM.toUpperCase()));
+		// other parameters pass through untouched
+		assertEquals("10", modRequest.getParameter("limit"));
+		assertEquals(3, modRequest.getParameterMap().size());
+	}
+
+	@Test
 	public void testFilter_invalid_AccessToken() throws Exception {
 		when(mockHttpRequest.getHeader(AuthorizationConstants.SESSION_TOKEN_PARAM)).thenReturn(null);
 		when(mockHttpRequest.getHeader(AuthorizationConstants.AUTHORIZATION_HEADER_NAME)).thenReturn(BEARER_TOKEN_HEADER);
