@@ -49,6 +49,7 @@ import org.sagebionetworks.repo.manager.ProjectSettingsManager;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.manager.file.transfer.TransferUtils;
 import org.sagebionetworks.repo.manager.limits.ProjectStorageLimitsManager;
+import org.sagebionetworks.repo.manager.storagelocation.processors.ExternalS3StorageLocationProcessor;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.DatastoreException;
@@ -1110,6 +1111,10 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		esls = (ExternalS3StorageLocationSetting) sls;
 		if(!fileHandle.getBucketName().equals(esls.getBucket())){
 			throw new IllegalArgumentException("The bucket for ExternalS3StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" does not match the provided bucket: "+fileHandle.getBucketName());
+		}
+		// Storage locations created in the default bucket before that was disallowed must not be usable either.
+		if (ExternalS3StorageLocationProcessor.isDefaultBucket(config, esls.getBucket())) {
+			throw new IllegalArgumentException(ExternalS3StorageLocationProcessor.DEFAULT_BUCKET_MSG);
 		}
 
 		// For backwards compatibility, only check base key if stsEnabled is true.
