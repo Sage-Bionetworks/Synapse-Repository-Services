@@ -204,9 +204,8 @@ public interface SourceHandler extends AutoCloseable {
 	 * (rather than being a source-side addition to import). When true the column is
 	 * not re-imported into the grid; when false it is added to the grid.
 	 * <p>
-	 * For a RecordSet source this is true when the grid is fully synced to the latest
-	 * source version and the column is not a JSON Schema property; JSON Schema
-	 * properties and columns from a newer-than-baseline source are always imported.
+	 * For a RecordSet source see
+	 * {@link RecordSetSourceHandler#isColumnDeletedByUser(String)}.
 	 *
 	 * <p>
 	 * Defaults to false. Sources without a baseline concept (e.g. entity views)

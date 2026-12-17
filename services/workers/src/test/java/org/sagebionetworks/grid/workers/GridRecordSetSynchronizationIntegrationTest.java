@@ -320,6 +320,94 @@ public class GridRecordSetSynchronizationIntegrationTest {
 		assertEquals(List.of("one", "two"), parseCsvColumn(csv, "b").stream().sorted().toList());
 	}
 
+	/**
+	 * PLFM-10134: a column the user deleted in one session stays deleted after
+	 * another session pushes a revision that leaves the column unchanged, so a
+	 * PULL does not restore it and the next PULL_PUSH does not write it back.
+	 * <p>
+	 * The user also deletes "p", a JSON Schema property, which a PULL always
+	 * imports. The PULL updates the grid asynchronously, so "p" coming back is what
+	 * shows that its column changes have reached the grid, and that "b" would be
+	 * there by now if it had been restored.
+	 */
+	@Test
+	public void testSynchronizeRecordSetPullPushWithColumnDeletedAndUnchangedNewerRevision() throws Exception {
+		Organization org = asynchronousJobWorkerHelper.getOrCreateOrganization(admin.getId(),
+				"org" + UUID.randomUUID().toString().replace("-", ""));
+		String schemaId = createSchema(org, "columnDeletion", List.of("a", "p"));
+
+		// v1: key column a, the JSON Schema property p, and b and c, which are not
+		// properties. The keyless row would show a sync duplicating rows. "p" is not
+		// the last column, so it returns in a new vector slot rather than in b's.
+		RecordSet recordSet = createRecordSet(uploadCsv("""
+				a,p,b,c
+				1,x1,one,red
+				2,x2,two,blue
+				,,keyless,green
+				"""));
+		entityService.bindSchemaToEntity(admin.getId(),
+				new BindSchemaToEntityRequest().setEntityId(recordSet.getId()).setSchema$id(schemaId));
+
+		GridSession sessionOne = createGridSession(recordSet);
+		GridSession sessionTwo = createGridSession(recordSet);
+		GridConnectionInfo internalOne = asynchronousJobWorkerHelper
+				.getInternalGridConnection(sessionOne.getSessionId(), MAX_WAIT_MS);
+		GridConnectionInfo internalTwo = asynchronousJobWorkerHelper
+				.getInternalGridConnection(sessionTwo.getSessionId(), MAX_WAIT_MS);
+		List<String> allColumns = List.of("a", "p", "b", "c");
+		List<String> allRows = List.of("1,x1,one,red", "2,x2,two,blue", ",,keyless,green");
+		gridTestUtils.waitForRowValues(sessionOne.getSessionId(), internalOne.getReplicaId(), allColumns, allRows);
+		gridTestUtils.waitForRowValues(sessionTwo.getSessionId(), internalTwo.getReplicaId(), allColumns, allRows);
+
+		// The user deletes b and p in the second session.
+		GridReplica userReplica = gridManager
+				.createReplica(admin, new CreateReplicaRequest().setGridSessionId(sessionTwo.getSessionId()))
+				.getReplica();
+		gridTestUtils.deleteColumnsAsUser(admin, sessionTwo.getSessionId(), internalTwo.getReplicaId(),
+				userReplica.getReplicaId(), List.of("b", "p"));
+		gridTestUtils.waitForColumnNames(sessionTwo.getSessionId(), internalTwo.getReplicaId(), List.of("a", "c"));
+
+		// The first session pushes without edits, creating a newer revision with the same data.
+		synchronize(sessionOne, SyncType.PULL_PUSH);
+		RecordSet unchanged = entityService.getEntity(admin.getId(), recordSet.getId(), RecordSet.class);
+		assertTrue(unchanged.getVersionNumber() > recordSet.getVersionNumber(),
+				"PULL_PUSH should create a new RecordSet version");
+
+		// call under test
+		synchronize(sessionTwo, SyncType.PULL);
+
+		gridTestUtils.waitForColumnNames(sessionTwo.getSessionId(), internalTwo.getReplicaId(),
+				List.of("a", "p", "c"));
+		gridTestUtils.waitForRowValues(sessionTwo.getSessionId(), internalTwo.getReplicaId(), List.of("a", "p", "c"),
+				List.of("1,x1,red", "2,x2,blue", ",,green"));
+
+		// call under test
+		synchronize(sessionTwo, SyncType.PULL_PUSH);
+
+		RecordSet pushed = entityService.getEntity(admin.getId(), recordSet.getId(), RecordSet.class);
+		assertTrue(pushed.getVersionNumber() > unchanged.getVersionNumber(),
+				"PULL_PUSH should create a new RecordSet version");
+		String csv = asynchronousJobWorkerHelper.downloadFileHandleFromS3(pushed.getDataFileHandleId());
+		assertEquals(List.of("a", "c", "p"), parseCsvHeader(csv).stream().sorted().toList());
+		assertEquals(List.of("blue", "green", "red"), parseCsvColumn(csv, "c").stream().sorted().toList());
+	}
+
+	private GridSession createGridSession(RecordSet recordSet) throws Exception {
+		GridSession session = asynchronousJobWorkerHelper.assertJobResponse(admin,
+				new CreateGridRequest().setOwnerPrincipalId(admin.getId().toString())
+						.setRecordSetId(recordSet.getId()),
+				(CreateGridResponse response) -> assertNotNull(response.getGridSession()), MAX_WAIT_MS).getResponse()
+				.getGridSession();
+		assertNotNull(session);
+		return session;
+	}
+
+	private void synchronize(GridSession session, SyncType syncType) throws Exception {
+		asynchronousJobWorkerHelper.assertJobResponse(admin,
+				new SynchronizeGridRequest().setGridSessionId(session.getSessionId()).setSyncType(syncType), (r) -> {
+				}, MAX_WAIT_MS);
+	}
+
 	@Test
 	public void testSynchronizeRecordSetPullPush() throws Exception {
 		// v1: columns a (key) and b.
@@ -454,6 +542,12 @@ public class GridRecordSetSynchronizationIntegrationTest {
 
 		String csv = asynchronousJobWorkerHelper.downloadFileHandleFromS3(pushed.getDataFileHandleId());
 		assertEquals(Map.of("1", "one-imported", "2", "two", "3", "three"), parseCsvColumns(csv, "a", "b"));
+	}
+
+	private List<String> parseCsvHeader(String csv) throws IOException {
+		try (CSVReader reader = new CSVReader(new StringReader(csv))) {
+			return List.of(reader.readNext());
+		}
 	}
 
 	/**
