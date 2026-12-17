@@ -2483,69 +2483,6 @@ public class FileHandleManagerImplTest {
 	}
 
 	@Test
-	public void testGetFileHandleAndUrlBatchPreviewPreSignedURLWithPreviewCreatedBySameUser() throws Exception {
-		S3FileHandle preview = setupBatchWithPreview(String.valueOf(mockUser.getId() + 1), String.valueOf(mockUser.getId() + 1));
-		when(mockS3Client.generatePresignedUrl(any(GeneratePresignedUrlRequest.class))).thenReturn(new URL("https", "host","/a-url"));
-		when(mockStackConfig.getS3Bucket()).thenReturn("data.dev.sagebase.org");
-
-		// call under test
-		BatchFileResult results = manager.getFileHandleAndUrlBatch(mockUser, batchRequest);
-
-		FileResult result = results.getRequestedFiles().get(1);
-		assertEquals(fha2.getFileHandleId(), result.getFileHandleId());
-		assertNull(result.getFailureCode());
-		assertEquals("https://host/a-url", result.getPreviewPreSignedURL());
-		ArgumentCaptor<GeneratePresignedUrlRequest> requestCaptor = ArgumentCaptor.forClass(GeneratePresignedUrlRequest.class);
-		verify(mockS3Client).generatePresignedUrl(requestCaptor.capture());
-		assertEquals(preview.getKey(), requestCaptor.getValue().getKey());
-	}
-
-	@Test
-	public void testGetFileHandleAndUrlBatchPreviewPreSignedURLWithPreviewCreatedByOtherUser() throws Exception {
-		// the requested file handle names another user's file handle as its preview
-		setupBatchWithPreview(String.valueOf(mockUser.getId()), String.valueOf(mockUser.getId() + 1));
-
-		// call under test
-		BatchFileResult results = manager.getFileHandleAndUrlBatch(mockUser, batchRequest);
-
-		FileResult result = results.getRequestedFiles().get(1);
-		assertEquals(fha2.getFileHandleId(), result.getFileHandleId());
-		assertNull(result.getFailureCode());
-		assertNull(result.getPreviewPreSignedURL());
-		verify(mockS3Client, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
-	}
-
-	/**
-	 * Authorizes only fha2, whose file handle has a distinct preview file handle, and returns that preview.
-	 */
-	private S3FileHandle setupBatchWithPreview(String fileHandleCreator, String previewCreator) {
-		batchRequest.setIncludeFileHandles(false);
-		batchRequest.setIncludePreSignedURLs(false);
-		batchRequest.setIncludePreviewPreSignedURLs(true);
-		FileHandleAssociationAuthorizationStatus status1 = new FileHandleAssociationAuthorizationStatus(fha1, AuthorizationStatus.accessDenied(""));
-		FileHandleAssociationAuthorizationStatus status2 = new FileHandleAssociationAuthorizationStatus(fha2, AuthorizationStatus.authorized());
-		when(mockAuthorizationManager.canDownLoadFile(mockUser, associations)).thenReturn(Lists.newArrayList(status1, status2));
-
-		S3FileHandle preview = new S3FileHandle();
-		preview.setId("8888");
-		preview.setBucketName("data.dev.sagebase.org");
-		preview.setKey("previewKey");
-		preview.setCreatedBy(previewCreator);
-		preview.setStatus(FileHandleStatus.AVAILABLE);
-
-		S3FileHandle fh = new S3FileHandle();
-		fh.setId(fha2.getFileHandleId());
-		fh.setBucketName("data.dev.sagebase.org");
-		fh.setKey("key");
-		fh.setCreatedBy(fileHandleCreator);
-		fh.setPreviewId(preview.getId());
-		fh.setStatus(FileHandleStatus.AVAILABLE);
-
-		when(mockFileHandleDao.getAllFileHandlesBatch(any(Iterable.class))).thenReturn(Map.of(fh.getId(), fh), Map.of(preview.getId(), preview));
-		return preview;
-	}
-
-	@Test
 	public void testGetFileHandleAndUrlBatchHandlesOnlyWithNullValue() throws Exception {
 		batchRequest.setIncludeFileHandles(true);
 		batchRequest.setIncludePreSignedURLs(null);

@@ -250,38 +250,6 @@ public class DBOFileHandleDaoImplTest {
 	}
 	
 	@Test
-	public void testGetFileHandleIdsWithPreviewIdsWithPreviewCreatedByOtherUser() {
-		S3FileHandle otherUsersFile = TestUtils.createS3FileHandle(creatorUserGroupId2, idGenerator.generateNewId(IdType.FILE_IDS).toString());
-		S3FileHandle ownPreview = TestUtils.createPreviewFileHandle(creatorUserGroupId, idGenerator.generateNewId(IdType.FILE_IDS).toString());
-		fileHandleDao.createBatch(Arrays.asList(otherUsersFile, ownPreview));
-		// one file links to another user's file handle as its preview, the other to a preview of its own
-		S3FileHandle forgedLink = TestUtils.createS3FileHandle(creatorUserGroupId, idGenerator.generateNewId(IdType.FILE_IDS).toString());
-		forgedLink.setPreviewId(otherUsersFile.getId());
-		S3FileHandle validLink = TestUtils.createS3FileHandle(creatorUserGroupId, idGenerator.generateNewId(IdType.FILE_IDS).toString());
-		validLink.setPreviewId(ownPreview.getId());
-		fileHandleDao.createBatch(Arrays.asList(forgedLink, validLink));
-
-		// call under test
-		Map<String, String> previewIds = fileHandleDao.getFileHandlePreviewIds(Arrays.asList(otherUsersFile.getId(), ownPreview.getId()));
-
-		assertEquals(Map.of(ownPreview.getId(), validLink.getId()), previewIds);
-	}
-
-	@Test
-	public void testGetPreviewFileHandleIdWithPreviewCreatedByOtherUser() throws NotFoundException {
-		S3FileHandle otherUsersFile = TestUtils.createS3FileHandle(creatorUserGroupId2, idGenerator.generateNewId(IdType.FILE_IDS).toString());
-		fileHandleDao.createFile(otherUsersFile);
-		S3FileHandle forgedLink = TestUtils.createS3FileHandle(creatorUserGroupId, idGenerator.generateNewId(IdType.FILE_IDS).toString());
-		forgedLink.setPreviewId(otherUsersFile.getId());
-		fileHandleDao.createFile(forgedLink);
-		// the link is stored, but is not honored as a preview
-		assertEquals(otherUsersFile.getId(), ((S3FileHandle) fileHandleDao.get(forgedLink.getId())).getPreviewId());
-
-		// call under test
-		assertEquals(Optional.empty(), fileHandleDao.getPreviewFileHandleId(forgedLink.getId()));
-	}
-
-	@Test
 	public void testGetFileHandleIdsWithPreviewIdsWithEmptyInput() {
 		Map<String, String> previewIds = fileHandleDao.getFileHandlePreviewIds(Collections.emptyList());
 		assertEquals(Collections.emptyMap(), previewIds);

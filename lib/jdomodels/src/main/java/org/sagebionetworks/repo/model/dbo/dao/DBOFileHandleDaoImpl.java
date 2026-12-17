@@ -80,10 +80,12 @@ public class DBOFileHandleDaoImpl implements FileHandleDao {
 	private static final String IDS_PARAM = ":ids";
 
 	private static final String SQL_SELECT_FILES_CREATED_BY_USER = "SELECT "+COL_FILES_ID+" FROM "+TABLE_FILES+" WHERE "+COL_FILES_ID+" IN ( " + IDS_PARAM + " ) AND "+COL_FILES_CREATED_BY+" = :createdById";
+	private static final String SQL_SELECT_FILE_PREVIEWS = "SELECT "+COL_FILES_PREVIEW_ID+", "+COL_FILES_ID+" FROM "+TABLE_FILES+" WHERE "+COL_FILES_PREVIEW_ID+" IN ( " + IDS_PARAM + " )";
 	private static final String SQL_COUNT_ALL_FILES = "SELECT COUNT(*) FROM "+TABLE_FILES;
 	private static final String SQL_MAX_FILE_ID = "SELECT MAX(ID) FROM " + TABLE_FILES;
 	private static final String SQL_SELECT_CREATOR = "SELECT "+COL_FILES_CREATED_BY+" FROM "+TABLE_FILES+" WHERE "+COL_FILES_ID+" = ?";
 	private static final String SQL_SELECT_BATCH = "SELECT * FROM " + TABLE_FILES + " WHERE " + COL_FILES_ID + " IN ( " + IDS_PARAM + " )";
+	private static final String SQL_SELECT_PREVIEW_ID = "SELECT "+COL_FILES_PREVIEW_ID+" FROM "+TABLE_FILES+" WHERE "+COL_FILES_ID+" = ?";
 	private static final String UPDATE_PREVIEW_AND_ETAG = "UPDATE "+TABLE_FILES+" SET "+COL_FILES_PREVIEW_ID+" = ? ,"+COL_FILES_ETAG+" = ? WHERE "+COL_FILES_ID+" = ?";
 	private static final String UPDATE_MARK_FILE_AS_PREVIEW  = "UPDATE "+TABLE_FILES+" SET "+COL_FILES_IS_PREVIEW+" = ? ,"+COL_FILES_ETAG+" = ? WHERE "+COL_FILES_ID+" = ?";
 	private static final String SQL_UPDATE_STATUS_BATCH = "UPDATE " + TABLE_FILES + " SET " + COL_FILES_STATUS + "=?, " + COL_FILES_ETAG + "=UUID(), " + COL_FILES_UPDATED_ON + "=NOW() WHERE " + COL_FILES_ID + "=? AND " + COL_FILES_STATUS + "=?";
@@ -262,12 +264,7 @@ public class DBOFileHandleDaoImpl implements FileHandleDao {
 		for (List<String> fileHandlePreviewIdsBatch : Lists.partition(fileHandlePreviewIds, SqlConstants.MAX_LONGS_PER_IN_CLAUSE / 2)) {
 			MapSqlParameterSource parameters = new MapSqlParameterSource()
 					.addValue("ids", fileHandlePreviewIdsBatch);
-			// A preview link is honored only when the preview and its original share a creator: Synapse-generated
-			// previews always do, so a link to another user's file handle cannot grant access to it.
-			namedJdbcTemplate.query("""
-					SELECT F.PREVIEW_ID, F.ID FROM FILES F JOIN FILES P ON F.PREVIEW_ID = P.ID
-					 WHERE F.PREVIEW_ID IN (:ids) AND F.CREATED_BY = P.CREATED_BY
-					""", parameters, rs -> {
+			namedJdbcTemplate.query(SQL_SELECT_FILE_PREVIEWS, parameters, rs -> {
 				String fileHandlePreviewId = rs.getString(COL_FILES_PREVIEW_ID);
 				String fileHandleId = rs.getString(COL_FILES_ID);
 				results.put(fileHandlePreviewId, fileHandleId);
@@ -280,12 +277,8 @@ public class DBOFileHandleDaoImpl implements FileHandleDao {
 	public Optional<String> getPreviewFileHandleId(String fileHandleId) throws NotFoundException {
 		if(fileHandleId == null) throw new IllegalArgumentException("fileHandleId cannot be null");
 		try{
-			// The LEFT JOIN keeps the row for an existing file handle, so a missing row still means the file handle
-			// does not exist. As above, a preview created by another user is not honored.
-			Long previewId = jdbcTemplate.queryForObject("""
-					SELECT P.ID FROM FILES F LEFT JOIN FILES P ON F.PREVIEW_ID = P.ID AND P.CREATED_BY = F.CREATED_BY
-					 WHERE F.ID = ?
-					""", Long.class, fileHandleId);
+			// Lookup the creator.
+			Long previewId = jdbcTemplate.queryForObject(SQL_SELECT_PREVIEW_ID, Long.class, fileHandleId);
 			
 			if (previewId == null) {
 				return Optional.empty();

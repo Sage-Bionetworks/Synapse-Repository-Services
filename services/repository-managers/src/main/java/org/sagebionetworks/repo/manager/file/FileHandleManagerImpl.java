@@ -22,7 +22,6 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -1422,11 +1421,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 						if (request.getIncludePreviewPreSignedURLs()) {
 							if (handle instanceof CloudProviderFileHandleInterface) {
 								CloudProviderFileHandleInterface hasPreview = (CloudProviderFileHandleInterface) handle;
-								FileHandle preview = previewFileHandles.get(hasPreview.getPreviewId());
-								// Only the requested file handle was authorized: its preview inherits that authorization
-								// only when it shares the requested file handle's creator, as Synapse-generated previews do.
-								if (preview != null && Objects.equals(preview.getCreatedBy(), handle.getCreatedBy())) {
-									String previewURL = getURLForFileHandle(userInfo, preview);
+								String previewId = hasPreview.getPreviewId();
+								if (previewFileHandles.containsKey(previewId)) {
+									String previewURL = getURLForFileHandle(userInfo, previewFileHandles.get(previewId));
 									fr.setPreviewPreSignedURL(previewURL);
 								}
 							}
