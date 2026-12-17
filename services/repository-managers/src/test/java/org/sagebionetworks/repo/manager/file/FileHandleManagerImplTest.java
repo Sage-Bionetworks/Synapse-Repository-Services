@@ -71,6 +71,7 @@ import org.sagebionetworks.repo.manager.ProjectSettingsManager;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.manager.file.transfer.TransferUtils;
 import org.sagebionetworks.repo.manager.limits.ProjectStorageLimitsManager;
+import org.sagebionetworks.repo.manager.storagelocation.processors.ExternalS3StorageLocationProcessor;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.DatastoreException;
@@ -1549,6 +1550,23 @@ public class FileHandleManagerImplTest {
 		assertThrows(IllegalArgumentException.class, () -> manager.createExternalS3FileHandle(mockUser, externals3FileHandle));
 	}
 	
+	@Test
+	public void testCreateExternalS3FileHandleWithStorageLocationInDefaultBucket(){
+		// a storage location created in the default bucket before that was disallowed
+		externalS3StorageLocationSetting.setBucket(bucket);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockStackConfig.getS3Bucket()).thenReturn(bucket);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		assertEquals(ExternalS3StorageLocationProcessor.DEFAULT_BUCKET_MSG, message);
+		verify(mockS3Client, never()).getObjectMetadata(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
+
 	@Test
 	public void testCreateExternalS3FileHandleBucketDoesNotMatchLocation(){
 		// must match the storage location bucket.
