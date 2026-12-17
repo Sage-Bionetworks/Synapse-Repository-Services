@@ -154,6 +154,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 
 	public static final String MUST_INCLUDE_EITHER = "Must include either FileHandles or pre-signed URLs or preview pre-signed URLs";
 
+	public static final String UNAUTHORIZED_PREVIEW_ID_MSG = "FileHandle.previewId must be the id of a file handle created by the caller.";
 	public static final String UNAUTHORIZED_PROXY_FILE_HANDLE_MSG = "Only the creator of the ProxyStorageLocationSettings or a user with the 'create' permission on ProxyStorageLocationSettings.benefactorId can create a ProxyFileHandle using this storage location ID.";
 	
 	public static final long PRESIGNED_URL_EXPIRE_TIME_S = 60*15; // 15 minutes
@@ -1129,6 +1130,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		if(!esls.getCreatedBy().equals(userInfo.getId())){
 			throw new UnauthorizedException("Only the creator of ExternalS3StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" can create an external S3FileHandle with storageLocationId = "+fileHandle.getStorageLocationId());
 		}
+		validatePreviewIdCreatedByUser(userInfo, fileHandle);
 		ObjectMetadata summary;
 		try {
 			summary = s3Client.getObjectMetadata(fileHandle.getBucketName(), fileHandle.getKey());
@@ -1190,6 +1192,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		if(!esls.getCreatedBy().equals(userInfo.getId())){
 			throw new UnauthorizedException("Only the creator of ExternalGoogleCloudStorageLocationSetting.id="+fileHandle.getStorageLocationId()+" can create an external GoogleCloudFileHandle with storageLocationId = "+fileHandle.getStorageLocationId());
 		}
+		validatePreviewIdCreatedByUser(userInfo, fileHandle);
 		Blob summary;
 		try {
 			summary = googleCloudStorageClient.getObject(fileHandle.getBucketName(), fileHandle.getKey());
@@ -1218,6 +1221,25 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		return (GoogleCloudFileHandle) fileHandleDao.createFile(fileHandle);
 	}
 
+
+	/**
+	 * A client-supplied previewId is trusted only when it names a file handle the user created.
+	 */
+	void validatePreviewIdCreatedByUser(UserInfo userInfo, CloudProviderFileHandleInterface fileHandle) {
+		if (fileHandle.getPreviewId() == null) {
+			return;
+		}
+		String previewCreator;
+		try {
+			previewCreator = fileHandleDao.getHandleCreator(fileHandle.getPreviewId());
+		} catch (NotFoundException e) {
+			// Answer as for another user's file handle, so the response does not reveal which ids exist.
+			previewCreator = null;
+		}
+		if (!userInfo.getId().toString().equals(previewCreator)) {
+			throw new UnauthorizedException(UNAUTHORIZED_PREVIEW_ID_MSG);
+		}
+	}
 
 	@Override
 	public ProxyFileHandle createExternalFileHandle(UserInfo userInfo, ProxyFileHandle proxyFileHandle) {
