@@ -71,6 +71,7 @@ import org.sagebionetworks.repo.manager.ProjectSettingsManager;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.manager.file.transfer.TransferUtils;
 import org.sagebionetworks.repo.manager.limits.ProjectStorageLimitsManager;
+import org.sagebionetworks.repo.manager.storagelocation.processors.ExternalS3StorageLocationProcessor;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.DatastoreException;
@@ -1409,6 +1410,59 @@ public class FileHandleManagerImplTest {
 		assertEquals(key, result.getKey());
 		assertEquals(externalS3StorageLocationId, result.getStorageLocationId());
 	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithPreviewIdCreatedByUser(){
+		String previewId = "4444";
+		externals3FileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(mockUser.getId().toString());
+		when(mockFileHandleDao.createFile(externals3FileHandle)).thenReturn(externals3FileHandle);
+		ObjectMetadata mockMeta = mock(ObjectMetadata.class);
+		when(mockS3Client.getObjectMetadata(bucket, key)).thenReturn(mockMeta);
+		when(mockMeta.getContentLength()).thenReturn(fileSize);
+
+		// call under test
+		S3FileHandle result = manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+
+		assertEquals(previewId, result.getPreviewId());
+		verify(mockFileHandleDao).getHandleCreator(previewId);
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithPreviewIdCreatedByOtherUser(){
+		String previewId = "4444";
+		externals3FileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(String.valueOf(mockUser.getId() + 1));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		assertEquals(FileHandleManagerImpl.UNAUTHORIZED_PREVIEW_ID_MSG, message);
+		verify(mockS3Client, never()).getObjectMetadata(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithPreviewIdNotFound(){
+		String previewId = "4444";
+		externals3FileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenThrow(new NotFoundException("not found"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		// the same answer as for another user's file handle, so the response does not reveal which ids exist
+		assertEquals(FileHandleManagerImpl.UNAUTHORIZED_PREVIEW_ID_MSG, message);
+		verify(mockS3Client, never()).getObjectMetadata(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
 	
 	@Test
 	public void testCreateExternalS3FileHandleNullMD5(){
@@ -1496,6 +1550,23 @@ public class FileHandleManagerImplTest {
 		assertThrows(IllegalArgumentException.class, () -> manager.createExternalS3FileHandle(mockUser, externals3FileHandle));
 	}
 	
+	@Test
+	public void testCreateExternalS3FileHandleWithStorageLocationInDefaultBucket(){
+		// a storage location created in the default bucket before that was disallowed
+		externalS3StorageLocationSetting.setBucket(bucket);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(externalS3StorageLocationSetting);
+		when(mockStackConfig.getS3Bucket()).thenReturn(bucket);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		assertEquals(ExternalS3StorageLocationProcessor.DEFAULT_BUCKET_MSG, message);
+		verify(mockS3Client, never()).getObjectMetadata(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
+	}
+
 	@Test
 	public void testCreateExternalS3FileHandleBucketDoesNotMatchLocation(){
 		// must match the storage location bucket.
@@ -1635,6 +1706,43 @@ public class FileHandleManagerImplTest {
 		assertEquals(bucket, result.getBucketName());
 		assertEquals(key, result.getKey());
 		assertEquals(externalGoogleCloudStorageLocationId, result.getStorageLocationId());
+	}
+
+	@Test
+	public void testCreateExternalGoogleCloudFileHandleWithPreviewIdCreatedByUser(){
+		String previewId = "4444";
+		externalGoogleCloudFileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalGoogleCloudStorageLocationId)).thenReturn(
+				externalGoogleCloudStorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(mockUser.getId().toString());
+		when(mockFileHandleDao.createFile(externalGoogleCloudFileHandle)).thenReturn(externalGoogleCloudFileHandle);
+		Blob mockGCBlob = mock(Blob.class);
+		when(mockGoogleCloudStorageClient.getObject(bucket, key)).thenReturn(mockGCBlob);
+		when(mockGCBlob.getSize()).thenReturn(fileSize);
+
+		// call under test
+		GoogleCloudFileHandle result = manager.createExternalGoogleCloudFileHandle(mockUser, externalGoogleCloudFileHandle);
+
+		assertEquals(previewId, result.getPreviewId());
+		verify(mockFileHandleDao).getHandleCreator(previewId);
+	}
+
+	@Test
+	public void testCreateExternalGoogleCloudFileHandleWithPreviewIdCreatedByOtherUser(){
+		String previewId = "4444";
+		externalGoogleCloudFileHandle.setPreviewId(previewId);
+		when(mockStorageLocationDao.get(externalGoogleCloudStorageLocationId)).thenReturn(
+				externalGoogleCloudStorageLocationSetting);
+		when(mockFileHandleDao.getHandleCreator(previewId)).thenReturn(String.valueOf(mockUser.getId() + 1));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalGoogleCloudFileHandle(mockUser, externalGoogleCloudFileHandle);
+		}).getMessage();
+
+		assertEquals(FileHandleManagerImpl.UNAUTHORIZED_PREVIEW_ID_MSG, message);
+		verify(mockGoogleCloudStorageClient, never()).getObject(anyString(), anyString());
+		verify(mockFileHandleDao, never()).createFile(any(FileHandle.class));
 	}
 
 	@Test

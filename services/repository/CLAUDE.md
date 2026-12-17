@@ -51,11 +51,12 @@ A related family of resource types can share a single `@Controller`. Example: `S
 
 ## Servlet Filter Chain
 
-Request filters are declared in `src/main/webapp/WEB-INF/web.xml`; **filter order is the `<filter-mapping>` declaration order and is load-bearing**. Some filter classes live in the `services/authutil` module (`SimpleCORSFilter`, `CookieSessionTokenFilter`) — that module has no CLAUDE.md of its own because its behavior is only meaningful in this chain. Current order: `trailingSlashRedirect → httpToHttps → unexpectedException → requestSizeThrottle → httpMethod → cookie → simpleCORS → stackStatus → authFilter → adminServiceAuth → … → throttles → …`.
+Request filters are declared in `src/main/webapp/WEB-INF/web.xml`; **filter order is the `<filter-mapping>` declaration order and is load-bearing**. Some filter classes live in the `services/authutil` module (`SimpleCORSFilter`, `CookieSessionTokenFilter`) — that module has no CLAUDE.md of its own because its behavior is only meaningful in this chain. Current order: `trailingSlashRedirect → httpToHttps → unexpectedException → requestSizeThrottle → httpMethod → cookie → simpleCORS → stackStatus → internalRequestParameter → authFilter → adminServiceAuth → … → throttles → …`.
 
 Guardrails (each has bitten before — do not "clean up"):
 - **Keep `unexpectedExceptionFilter` high in the chain, above the auth/business filters** — it is the last-chance handler that logs unexpected errors before they reach users (PLFM-3205/3206).
 - **Do NOT add `/auth/v1/*` paths to `acceptTermsOfUseFilter` or `twoFactorAuthRequiredFilter`** `<url-pattern>`s — users must be able to accept the terms of use / enable 2FA before those filters would otherwise block them.
+- **Keep `internalRequestParameterFilter` on `/*` and ahead of every authentication filter.** It discards client-supplied internal request parameters (`HttpAuthUtil.INTERNAL_REQUEST_PARAMETERS_LOWER_CASE`, e.g. `userId`, `anonymous`) on all paths, including paths no authentication filter covers, where `AccessInterceptor` and `OAuthScopeInterceptor` would otherwise read the caller's values. A new parameter that a filter injects for downstream use belongs in that list.
 - **Do NOT broaden `cloudMailInAuthFilter` beyond `/cloudMailInMessage/*`** — CloudMailIn does not send BasicAuth on the `/cloudMailInAuthorization/*` endpoint, so the filter is deliberately scoped out of it.
 
 ## Spring Configuration
