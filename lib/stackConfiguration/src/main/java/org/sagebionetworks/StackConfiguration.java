@@ -1004,4 +1004,36 @@ public interface StackConfiguration {
 	 * @return The Claude Opus model ID.
 	 */
 	String getModelIdClaudeOpus();
+
+	/**
+	 * @return false when org.sagebionetworks.integrations.disabled names "opensearch", for a stack with no OpenSearch
+	 *         Serverless collection or OpenSearch domain, so search clients are built without looking either up and every
+	 *         search call fails.
+	 */
+	boolean getOpenSearchEnabled();
+
+	/**
+	 * @return false when org.sagebionetworks.integrations.disabled names "bedrock", for a stack with no Bedrock agents or
+	 *         AgentCore resources, so they are not looked up at startup and the AI agent features are unavailable.
+	 */
+	boolean getBedrockEnabled();
+
+	/**
+	 * @return false when org.sagebionetworks.integrations.disabled names "grid.websocket", for a stack with no API Gateway
+	 *         websocket API for the grid, so it is not looked up at startup and real-time grid sessions are unavailable.
+	 */
+	boolean getGridWebsocketEnabled();
+
+	/**
+	 * @return false when org.sagebionetworks.integrations.disabled names "cloudfront", for a stack with no CloudFront
+	 *         distribution in front of its data bucket, so downloads use S3 presigned URLs whatever the
+	 *         DATA_DOWNLOAD_THROUGH_CLOUDFRONT feature status says.
+	 */
+	boolean getCloudFrontEnabled();
+
+	/**
+	 * @return false when org.sagebionetworks.integrations.disabled names "request.throttle" on a stack other than
+	 *         production, to turn off the per-user request throttles for a stack with a single developer.
+	 */
+	boolean getRequestThrottleEnabled();
 }

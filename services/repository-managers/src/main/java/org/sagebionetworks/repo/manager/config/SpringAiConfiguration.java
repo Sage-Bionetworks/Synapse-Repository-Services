@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.manager.config;
 import java.time.Duration;
 
 import org.sagebionetworks.StackConfiguration;
+import org.sagebionetworks.aws.AwsClientFactory;
 import org.springaicommunity.agentcore.codeinterpreter.AgentCoreCodeInterpreterClient;
 import org.springaicommunity.agentcore.codeinterpreter.AgentCoreCodeInterpreterConfiguration;
 import org.springaicommunity.agentcore.memory.AgentCoreMemoryConversationIdParser;
@@ -33,6 +34,7 @@ import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListCodeInt
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListMemoriesRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListMemoriesResponse;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.MemorySummary;
+import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 /**
@@ -41,6 +43,12 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
  */
 @Configuration
 public class SpringAiConfiguration {
+
+	/**
+	 * The identifier of every Bedrock resource (agents, code interpreter, memory) of a stack with Bedrock turned off,
+	 * which names no resource.
+	 */
+	static final String BEDROCK_DISABLED_ID = "bedrock-disabled";
 
 	/**
 	 * Spring AI parses LLM tool-call argument JSON through two separate shared, strict ObjectMappers,
@@ -122,6 +130,9 @@ public class SpringAiConfiguration {
 	@Bean
 	public String codeInterpreterIdentifier(AwsCredentialsProvider credentialProvider,
 			StackConfiguration stackConfig) {
+		if (!stackConfig.getBedrockEnabled()) {
+			return BEDROCK_DISABLED_ID;
+		}
 		String expectedName = stackConfig.getStack() + "_" + stackConfig.getStackInstance() + "_code_interpreter";
 		try (BedrockAgentCoreControlClient controlClient = BedrockAgentCoreControlClient.builder()
 				.credentialsProvider(credentialProvider)
@@ -168,6 +179,9 @@ public class SpringAiConfiguration {
 	 * prefix (mirrors {@link #lookupCodeInterpreterIdentifier}).
 	 */
 	private String lookupMemoryIdentifier(AwsCredentialsProvider credentialProvider, StackConfiguration stackConfig) {
+		if (!stackConfig.getBedrockEnabled()) {
+			return BEDROCK_DISABLED_ID;
+		}
 		String expectedPrefix = stackConfig.getStack() + "_" + stackConfig.getStackInstance() + "_curie_memory";
 		try (BedrockAgentCoreControlClient controlClient = BedrockAgentCoreControlClient.builder()
 				.credentialsProvider(credentialProvider)
@@ -193,6 +207,8 @@ public class SpringAiConfiguration {
 		return S3Presigner.builder()
 				.credentialsProvider(credentialProvider)
 				.region(Region.US_EAST_1)
+				// An endpoint override is one host, which has no name for each bucket under it
+				.serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(AwsClientFactory.isEndpointOverridden()).build())
 				.build();
 	}
 

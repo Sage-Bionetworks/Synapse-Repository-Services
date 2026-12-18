@@ -304,10 +304,8 @@ public class GridManagerImpl implements GridManager {
 		Long longSessionId = GridUtils.gridSessionIdAsLong(request.getGridSessionId());
 
 		AwsV4HttpSigner signer = AwsV4HttpSigner.create();
-		String startUrl = String.format(
-				"https://%s.execute-api.us-east-1.amazonaws.com/%s/?gridSessionId=%s&replicaId=%d&userId=%d",
-				websocketApi.getApiId(), websocketApi.getStageName(), longSessionId, request.getReplicaId(),
-				user.getId());
+		String startUrl = websocketApi.getHttpUrl() + String.format("?gridSessionId=%s&replicaId=%d&userId=%d",
+				longSessionId, request.getReplicaId(), user.getId());
 		SdkHttpRequest httpRequest = SdkHttpRequest.builder().uri(startUrl).method(SdkHttpMethod.GET).build();
 
 		SignedRequest signedRequest = signer.sign(SignRequest.builder(awsCredentialsProvider.resolveCredentials())

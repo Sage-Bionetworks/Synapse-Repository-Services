@@ -150,12 +150,12 @@ public class DBOColumnModelDAOImpl implements ColumnModelDAO {
 			// a column already exists with this same hash.
 			return getColumnModel(existingId);
 		}
-		// This is a new unique hash.
+		// A new hash, unless a concurrent create of the same column inserts it between the check and this insert. The
+		// unique hash then keeps that row, and both creates return it.
 		Long id = idGenerator.generateNewId(IdType.COLUMN_MODEL_ID);
-		dbo.setId(id);
-		// Save it.
-		basicDao.createNew(dbo);
-		return getColumnModel(Long.toString(id));
+		jdbcTemplate.update("INSERT INTO COLUMN_MODEL (ID, NAME, HASH, JSON) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE ID = ID",
+				id, dbo.getName(), dbo.getHash(), dbo.getJson());
+		return getColumnModel(getColumnForHash(dbo.getHash()));
 	}
 
 	@Override

@@ -736,8 +736,7 @@ public class GridManagerUnitTest {
 	@Test
 	public void testCreateWebsocketPresignedUrl() {
 		when(mockUser.getId()).thenReturn(userId);
-		when(mockWebsocketApi.getApiId()).thenReturn("abcde");
-		when(mockWebsocketApi.getStageName()).thenReturn("stage");
+		when(mockWebsocketApi.getHttpUrl()).thenReturn("https://abcde.execute-api.us-east-1.amazonaws.com/stage/");
 		AwsBasicCredentials creds = AwsBasicCredentials.builder().accessKeyId("accessKey").secretAccessKey("secret")
 				.build();
 		when(mockCredentialsProvider.resolveCredentials()).thenReturn(creds);

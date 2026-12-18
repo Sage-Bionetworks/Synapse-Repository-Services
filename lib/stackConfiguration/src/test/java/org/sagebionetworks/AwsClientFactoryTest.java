@@ -3,6 +3,7 @@ package org.sagebionetworks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.sagebionetworks.aws.AwsClientFactory;
 
 import com.amazonaws.regions.Regions;
@@ -18,6 +19,8 @@ class AwsClientFactoryTest {
 		assertEquals(Region.EU_Ireland, AwsClientFactory.getS3RegionForAWSRegions(Regions.EU_WEST_1));
 	}
 	
+	// An AWS_ENDPOINT_URL client, such as one for an AWS emulator, has no AWS region to report
+	@DisabledIfEnvironmentVariable(named = "AWS_ENDPOINT_URL", matches = ".+")
 	@Test
 	void testClientGeneration() throws Exception {
 		assertEquals(Region.US_Standard, 

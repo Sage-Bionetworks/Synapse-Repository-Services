@@ -11,6 +11,14 @@ import com.google.inject.Inject;
 
 public class StackConfigurationImpl implements StackConfiguration {
 
+	static final String INTEGRATIONS_DISABLED = "org.sagebionetworks.integrations.disabled";
+
+	/**
+	 * The integrations org.sagebionetworks.integrations.disabled may name.
+	 */
+	static final List<String> INTEGRATIONS = Arrays.asList("opensearch", "bedrock", "grid.websocket", "cloudfront",
+			"request.throttle");
+
 	private final String PROD = "prod";
 	private final String DEV = "dev";
 	private final String HUDSON = "hud";
@@ -1436,5 +1444,58 @@ public class StackConfigurationImpl implements StackConfiguration {
 	@Override
 	public Long getBedrockConverseSocketTimeoutSeconds() {
 		return Long.valueOf(configuration.getProperty("org.sagebionetworks.bedrock.converse.socket.timeout.seconds"));
+	}
+
+	@Override
+	public boolean getOpenSearchEnabled() {
+		return !isIntegrationDisabled("opensearch");
+	}
+
+	@Override
+	public boolean getBedrockEnabled() {
+		return !isIntegrationDisabled("bedrock");
+	}
+
+	@Override
+	public boolean getGridWebsocketEnabled() {
+		return !isIntegrationDisabled("grid.websocket");
+	}
+
+	@Override
+	public boolean getCloudFrontEnabled() {
+		return !isIntegrationDisabled("cloudfront");
+	}
+
+	@Override
+	public boolean getRequestThrottleEnabled() {
+		// A security control: production keeps the throttles whatever the list says
+		return isProductionStack() || !isIntegrationDisabled("request.throttle");
+	}
+
+	/**
+	 * @return true when org.sagebionetworks.integrations.disabled, a comma-separated list that is unset by default,
+	 *         names the integration
+	 * @throws IllegalArgumentException when the list names an integration other than {@link #INTEGRATIONS}
+	 */
+	boolean isIntegrationDisabled(String integration) {
+		// Unset on a stack that runs every integration: the configuration drops empty values, so stack.properties cannot
+		// give it an empty default
+		if (!configuration.hasProperty(INTEGRATIONS_DISABLED)) {
+			return false;
+		}
+		boolean disabled = false;
+		for (String name : configuration.getProperty(INTEGRATIONS_DISABLED).split(",")) {
+			String trimmed = name.trim();
+			if (trimmed.isEmpty()) {
+				continue;
+			}
+			// A misspelled name would otherwise leave its integration on without a word
+			if (!INTEGRATIONS.contains(trimmed)) {
+				throw new IllegalArgumentException(String.format("%s names '%s', which is not one of %s",
+						INTEGRATIONS_DISABLED, trimmed, INTEGRATIONS));
+			}
+			disabled |= trimmed.equals(integration);
+		}
+		return disabled;
 	}
 }

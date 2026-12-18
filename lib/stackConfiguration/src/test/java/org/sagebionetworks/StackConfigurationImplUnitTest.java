@@ -2,16 +2,26 @@ package org.sagebionetworks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Properties;
+
+import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.aws.SynapseS3Client;
 
 /**
  *  To test methods in StackConfigurationImpl that are not directly related to the stack
@@ -28,6 +38,18 @@ public class StackConfigurationImplUnitTest {
 	
 	@Mock
 	StackEncrypter stackEncrypter;
+
+	@Mock
+	PropertyProvider mockPropertyProvider;
+
+	@Mock
+	SynapseS3Client mockS3Client;
+
+	@Mock
+	LoggerProvider mockLoggerProvider;
+
+	@Mock
+	Logger mockLogger;
 	
 	@BeforeEach
 	public void before() {
@@ -216,4 +238,74 @@ public class StackConfigurationImplUnitTest {
 		assertEquals("https://md2html.prod.sagebase.org/md2html", config.getMarkdownServiceEndpoint());
 	}
 
+	@Test
+	public void testGetIntegrationEnabledWithNoDisabledList() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.hasProperty("org.sagebionetworks.integrations.disabled")).thenReturn(false);
+		// call under test
+		assertEquals(Arrays.asList(true, true, true, true, true), integrationsEnabled());
+		verify(mockProperties, never()).getProperty("org.sagebionetworks.integrations.disabled");
+	}
+
+	@Test
+	public void testGetIntegrationEnabledWithDefaultProperties() throws IOException {
+		Properties defaults = new Properties();
+		try (InputStream in = getClass().getResourceAsStream(ConfigurationPropertiesImpl.DEFAULT_PROPERTIES_FILENAME)) {
+			defaults.load(in);
+		}
+		Properties system = new Properties();
+		system.setProperty(StackConstants.STACK_PROPERTY_NAME, "dev");
+		when(mockPropertyProvider.loadPropertiesFromClasspath(ConfigurationPropertiesImpl.DEFAULT_PROPERTIES_FILENAME)).thenReturn(defaults);
+		when(mockPropertyProvider.getMavenSettingsProperties()).thenReturn(new Properties());
+		when(mockPropertyProvider.getSystemProperties()).thenReturn(system);
+		when(mockLoggerProvider.getLogger(ConfigurationPropertiesImpl.class.getName())).thenReturn(mockLogger);
+		config = new StackConfigurationImpl(new ConfigurationPropertiesImpl(mockS3Client, mockPropertyProvider, mockLoggerProvider),
+				stackEncrypter);
+		// call under test
+		assertEquals(Arrays.asList(true, true, true, true, true), integrationsEnabled());
+	}
+
+	@Test
+	public void testGetIntegrationEnabledWithEveryIntegrationDisabled() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.hasProperty("org.sagebionetworks.integrations.disabled")).thenReturn(true);
+		when(mockProperties.getProperty("org.sagebionetworks.integrations.disabled"))
+				.thenReturn("opensearch,bedrock,grid.websocket,cloudfront,request.throttle");
+		// call under test
+		assertEquals(Arrays.asList(false, false, false, false, false), integrationsEnabled());
+	}
+
+	@Test
+	public void testGetIntegrationEnabledWithSomeIntegrationsDisabled() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.hasProperty("org.sagebionetworks.integrations.disabled")).thenReturn(true);
+		when(mockProperties.getProperty("org.sagebionetworks.integrations.disabled")).thenReturn(" bedrock , cloudfront,,request.throttle ");
+		// call under test
+		assertEquals(Arrays.asList(true, false, true, false, false), integrationsEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithProductionStack() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("prod");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+		verify(mockProperties, never()).hasProperty("org.sagebionetworks.integrations.disabled");
+	}
+
+	@Test
+	public void testGetOpenSearchEnabledWithUnknownIntegration() {
+		when(mockProperties.hasProperty("org.sagebionetworks.integrations.disabled")).thenReturn(true);
+		when(mockProperties.getProperty("org.sagebionetworks.integrations.disabled")).thenReturn("opensearch,open-search");
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			config.getOpenSearchEnabled();
+		}).getMessage();
+		assertEquals("org.sagebionetworks.integrations.disabled names 'open-search', which is not one of"
+				+ " [opensearch, bedrock, grid.websocket, cloudfront, request.throttle]", message);
+	}
+
+	private List<Boolean> integrationsEnabled() {
+		return Arrays.asList(config.getOpenSearchEnabled(), config.getBedrockEnabled(), config.getGridWebsocketEnabled(),
+				config.getCloudFrontEnabled(), config.getRequestThrottleEnabled());
+	}
 }
