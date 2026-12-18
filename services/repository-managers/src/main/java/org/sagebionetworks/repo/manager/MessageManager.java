@@ -143,5 +143,12 @@ public interface MessageManager {
 	 */
 	MessageToUser createMessageWithThrottle(UserInfo userInfo, MessageToUser dto);
 
+	/**
+	 * @return true if a message from the user to the principal reaches it: any individual, or a team the user may
+	 *         SEND_MESSAGE to, or any team when the user is a trusted message sender
+	 * @throws NotFoundException if the principal does not exist
+	 */
+	boolean canMessage(UserInfo userInfo, String principalId) throws NotFoundException;
+
 
 }

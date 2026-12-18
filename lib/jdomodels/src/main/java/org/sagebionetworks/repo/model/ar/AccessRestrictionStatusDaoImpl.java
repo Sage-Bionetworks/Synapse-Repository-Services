@@ -82,8 +82,12 @@ public class AccessRestrictionStatusDaoImpl implements AccessRestrictionStatusDa
 			Boolean isTwoFaRequired = rs.getBoolean(SqlConstants.COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED);
 			List<IdentityProviderName> identityProviders = JDOSecondaryPropertyUtils.readJsonToEnumList(
 					rs.getString(SqlConstants.COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS), IdentityProviderName.class);
-			// The user is automatically approved for any requirement on files they create.
-			if (EntityTypeUtils.isFile(entityType) && userId.equals(createdBy)) {
+			List<String> delegatedClientIds = JDOSecondaryPropertyUtils.readJsonToStringList(
+					rs.getString(SqlConstants.COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS));
+			// The user is automatically approved for any requirement on files they create, except one that binds
+			// every accessor, the creator included, to a delegated client.
+			if (EntityTypeUtils.isFile(entityType) && userId.equals(createdBy)
+					&& (delegatedClientIds == null || delegatedClientIds.isEmpty())) {
 				approved = true;
 			}
 			Boolean isExemptionEligible = rs.getBoolean(IS_EXEMPTION_ELIGIBLE);
@@ -96,6 +100,7 @@ public class AccessRestrictionStatusDaoImpl implements AccessRestrictionStatusDa
 								.withIsUnmet(!approved)
 								.withIsTwoFaRequired(isTwoFaRequired)
 								.withIdentityProviders(identityProviders)
+								.withDelegatedClientIds(delegatedClientIds)
 								.withIsExemptionEligible(isExemptionEligible)
 				));
 			}

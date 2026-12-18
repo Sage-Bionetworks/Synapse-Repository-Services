@@ -1,0 +1,13 @@
+{
+  "description": "The contributor's attestation that accompanies a submission.",
+  "properties": {
+    "accepted": {
+      "type": "boolean",
+      "description": "Must be true."
+    },
+    "textVersion": {
+      "type": "string",
+      "description": "The version of the attestation text the contributor accepted."
+    }
+  }
+}

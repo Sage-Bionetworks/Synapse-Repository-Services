@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.download.ActionRequiredCount;
 import org.sagebionetworks.repo.model.download.AuthenticateWithIdentityProvider;
+import org.sagebionetworks.repo.model.download.DownloadViaDelegatedClient;
 import org.sagebionetworks.repo.model.download.EnableTwoFa;
 import org.sagebionetworks.repo.model.download.MeetAccessRequirement;
 import org.sagebionetworks.repo.model.download.RequestDownload;
@@ -140,6 +141,37 @@ public class ActionsRequiredDaoTest {
 		List<ActionRequiredCount> expectedActions = List.of(
 			new ActionRequiredCount().setCount(2L).setAction(new AuthenticateWithIdentityProvider().setAccessRequirementId(456L).setIdentityProviders(IDENTITY_PROVIDERS)),
 			new ActionRequiredCount().setCount(1L).setAction(new EnableTwoFa().setAccessRequirementId(456L))
+		);
+
+		List<ActionRequiredCount> result = dao.getActionsRequiredCount(userId, batchSize);
+
+		assertEquals(expectedActions, result);
+	}
+
+	@Test
+	public void testCreateActionsRequiredTableWithDownloadViaDelegatedClient() {
+
+		List<Long> files = List.of(1L, 2L, 3L);
+
+		filesProvider = getFilesProvider(files);
+
+		actionsFilter = (fileIds) -> {
+			return List.of(
+				new FileActionRequired().withFileId(1L).withAction(new DownloadViaDelegatedClient().setAccessRequirementId(456L).setDelegatedClientIds(List.of("1001", "1002"))),
+				new FileActionRequired().withFileId(2L).withAction(new DownloadViaDelegatedClient().setAccessRequirementId(456L).setDelegatedClientIds(List.of("1001", "1002"))),
+				new FileActionRequired().withFileId(3L).withAction(new AuthenticateWithIdentityProvider().setAccessRequirementId(456L).setIdentityProviders(IDENTITY_PROVIDERS))
+			);
+		};
+
+		// Call under test
+		String tableName = dao.createActionsRequiredTable(userId, batchSize, filesProvider, actionsFilter);
+
+		assertEquals("U123A", tableName);
+
+		// The two types of action against the same access requirement are counted separately, each with its own list
+		List<ActionRequiredCount> expectedActions = List.of(
+			new ActionRequiredCount().setCount(2L).setAction(new DownloadViaDelegatedClient().setAccessRequirementId(456L).setDelegatedClientIds(List.of("1001", "1002"))),
+			new ActionRequiredCount().setCount(1L).setAction(new AuthenticateWithIdentityProvider().setAccessRequirementId(456L).setIdentityProviders(IDENTITY_PROVIDERS))
 		);
 
 		List<ActionRequiredCount> result = dao.getActionsRequiredCount(userId, batchSize);

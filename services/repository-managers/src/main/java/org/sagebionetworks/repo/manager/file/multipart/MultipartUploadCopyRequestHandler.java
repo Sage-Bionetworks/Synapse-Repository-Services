@@ -1,6 +1,7 @@
 package org.sagebionetworks.repo.manager.file.multipart;
 
 import java.util.Arrays;
+import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
@@ -95,6 +96,11 @@ public class MultipartUploadCopyRequestHandler implements MultipartRequestHandle
 		}
 		
 		FileHandle fileHandle = fileHandleDao.get(association.getFileHandleId());
+		
+		// A copy would be a second object outside the one entity that serves the file
+		if (!fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(fileHandle.getId())).isEmpty()) {
+			throw new UnauthorizedException("A file whose storage requires entity authorization cannot be copied.");
+		}
 		
 		if (fileHandle.getContentSize() == null) {
 			throw new IllegalArgumentException("The source file handle does not define its size.");

@@ -1,0 +1,16 @@
+{
+  "description": "A single page of a TaskRun's events, oldest first.",
+  "properties": {
+    "page": {
+      "type": "array",
+      "items": {
+        "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunEvent"
+      },
+      "description": "Required. The events on this page, oldest first."
+    },
+    "nextPageToken": {
+      "type": "string",
+      "description": "Optional. Forward this token to get the next page. Absent on the last page."
+    }
+  }
+}

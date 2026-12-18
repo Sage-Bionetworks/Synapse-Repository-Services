@@ -71,11 +71,14 @@ public class OAuthAccessTokenDaoImplTest {
 		assertTrue(dao.doesAccessTokenRecordExist(tokenTwoId));
 		assertTrue(dao.doesAccessTokenRecordExist(tokenThreeId));
 		
-		dao.deleteAccessTokenRecord(tokenOneId);
+		assertTrue(dao.deleteAccessTokenRecord(tokenOneId));
 		
 		assertFalse(dao.doesAccessTokenRecordExist(tokenOneId));
 		assertTrue(dao.doesAccessTokenRecordExist(tokenTwoId));
 		assertTrue(dao.doesAccessTokenRecordExist(tokenThreeId));
+		
+		// A record can be deleted only once
+		assertFalse(dao.deleteAccessTokenRecord(tokenOneId));
 		
 		dao.deleteAccessTokenRecords(USER_ID);
 		

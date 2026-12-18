@@ -157,7 +157,7 @@ public class AuthenticationServiceImplTest {
 			.setAccessToken(ACCESS_TOKEN)
 			.setTermsOfServiceVersion("1.0.0");
 		
-		when(mockOidcManager.validateAccessToken(ACCESS_TOKEN)).thenReturn(new ValidatedAccessToken(""+userId, null, "999"));
+		when(mockOidcManager.validateAccessToken(ACCESS_TOKEN)).thenReturn(new ValidatedAccessToken(""+userId, null, "999", null, null, null));
 		
 		assertThrows(UnauthorizedException.class, () -> {
 			// method under test

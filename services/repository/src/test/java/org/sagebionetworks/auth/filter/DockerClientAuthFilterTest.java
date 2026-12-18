@@ -231,7 +231,7 @@ public class DockerClientAuthFilterTest {
 		when(mockRequest.getHeader(AUTHORIZATION_HEADER_NAME)).thenReturn(header);
 		when(mockRequest.getHeaderNames()).thenReturn(Collections.enumeration(HEADER_NAMES));
 		when(mockRequest.getHeaders(AUTHORIZATION_HEADER_NAME)).thenReturn(Collections.enumeration(Collections.singleton(header)));
-		when(mockOidcManager.validateAccessToken(PASSWORD)).thenReturn(new ValidatedAccessToken(USERID.toString(), null, "456"));
+		when(mockOidcManager.validateAccessToken(PASSWORD)).thenReturn(new ValidatedAccessToken(USERID.toString(), null, "456", null, null, null));
 
 		// method under test
 		filter.doFilter(mockRequest, mockResponse, mockFilterChain);

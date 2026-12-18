@@ -24,8 +24,9 @@ public interface OAuthAccessTokenDao {
 	/**
 	 * Deletes the record for the access token with the given id
 	 * @param tokenId
+	 * @return true if a record was deleted, false if none existed
 	 */
-	void deleteAccessTokenRecord(String tokenId);
+	boolean deleteAccessTokenRecord(String tokenId);
 	
 	/**
 	 * Deletes a batch of expired tokens

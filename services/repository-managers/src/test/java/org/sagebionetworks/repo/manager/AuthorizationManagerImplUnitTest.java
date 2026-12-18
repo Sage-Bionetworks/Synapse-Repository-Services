@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -691,7 +692,7 @@ public class AuthorizationManagerImplUnitTest {
 		//the user is not authorized to download the associated object.
 		when(mockEntityAuthorizationManager.hasAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(AuthorizationStatus.accessDenied("cause"));
 		// user is the creator of "2"
-		when(mockFileHandleDao.getFileHandleIdsCreatedByUser(userInfo.getId(), fileHandleIds)).thenReturn(Sets.newHashSet("2"));
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds)).thenReturn(Sets.newHashSet("2"));
 		// neither file is associated with the object.
 		Set<String> emptySet = Sets.newHashSet();
 		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType)).thenReturn(emptySet);
@@ -717,7 +718,7 @@ public class AuthorizationManagerImplUnitTest {
 		// the user has download on the associated object.
 		when(mockEntityAuthorizationManager.hasAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(AuthorizationStatus.authorized());
 		// user is not the creator of either file.
-		when(mockFileHandleDao.getFileHandleIdsCreatedByUser(userInfo.getId(), fileHandleIds)).thenReturn(emptySet);
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds)).thenReturn(emptySet);
 		// neither file is associated with the object.
 		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType)).thenReturn(emptySet);
 		// call under test.
@@ -741,7 +742,7 @@ public class AuthorizationManagerImplUnitTest {
 		//the user is authorized to download the associated object.
 		when(mockEntityAuthorizationManager.hasAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(AuthorizationStatus.authorized());
 		// user is not the creator of either file.
-		when(mockFileHandleDao.getFileHandleIdsCreatedByUser(userInfo.getId(), fileHandleIds)).thenReturn(emptySet);
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds)).thenReturn(emptySet);
 		// the first file is associated with the object.
 		Set<String> bothFileHandlIds = Sets.newHashSet("1");
 		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType)).thenReturn(bothFileHandlIds);
@@ -765,7 +766,7 @@ public class AuthorizationManagerImplUnitTest {
 		//the user is not authorized to download the associated object.
 		when(mockEntityAuthorizationManager.hasAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(AuthorizationStatus.accessDenied("cause"));
 		// user is not the creator of either file.
-		when(mockFileHandleDao.getFileHandleIdsCreatedByUser(userInfo.getId(), fileHandleIds)).thenReturn(emptySet);
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds)).thenReturn(emptySet);
 		// the first file is associated with the object.
 		Set<String> bothFileHandlIds = Sets.newHashSet("1");
 		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType)).thenReturn(bothFileHandlIds);
@@ -781,6 +782,91 @@ public class AuthorizationManagerImplUnitTest {
 	}
 
 	@Test
+	public void testCanDownloadFileWithFileCreatorAndStorageRequiringEntityAuthorization() {
+		List<String> fileHandleIds = Arrays.asList("1", "2");
+		String associatedObjectId = "syn456";
+		FileHandleAssociateType associationType = FileHandleAssociateType.FileEntity;
+		AuthorizationStatus entityDenied = AuthorizationStatus.accessDenied("delegated client");
+		when(mockEntityAuthorizationManager.hasAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(entityDenied);
+		// The user created both files, and the second is in storage that requires entity authorization
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds))
+				.thenReturn(Sets.newHashSet("1"));
+		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType))
+				.thenReturn(Sets.newHashSet("1", "2"));
+
+		// call under test
+		List<FileHandleAuthorizationStatus> results = authorizationManager.canDownloadFile(userInfo, fileHandleIds, associatedObjectId, associationType);
+
+		List<FileHandleAuthorizationStatus> expected = Arrays.asList(
+				new FileHandleAuthorizationStatus("1", AuthorizationStatus.authorized()),
+				new FileHandleAuthorizationStatus("2", entityDenied)
+		);
+		assertEquals(expected, results);
+		// The creator's lookup excludes such files, so it is the only one
+		verify(mockFileHandleDao, never()).getFileHandleIdsRequiringEntityAuthorization(anyList());
+	}
+
+	@Test
+	public void testCanDownloadFileWithFileCreatorAndStorageRequiringEntityAuthorizationNotAssociated() {
+		List<String> fileHandleIds = Arrays.asList("1");
+		String associatedObjectId = "syn456";
+		FileHandleAssociateType associationType = FileHandleAssociateType.FileEntity;
+		when(mockEntityAuthorizationManager.hasAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(AuthorizationStatus.authorized());
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds))
+				.thenReturn(Sets.newHashSet());
+		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType))
+				.thenReturn(Sets.newHashSet());
+
+		// call under test
+		List<FileHandleAuthorizationStatus> results = authorizationManager.canDownloadFile(userInfo, fileHandleIds, associatedObjectId, associationType);
+
+		List<FileHandleAuthorizationStatus> expected = Arrays.asList(
+				new FileHandleAuthorizationStatus("1", AuthorizationManagerImpl.accessDeniedFileNotAssociatedWithObject("1", associatedObjectId,
+						associationType))
+		);
+		assertEquals(expected, results);
+	}
+
+	@Test
+	public void testCanDownloadFileWithAdminAndStorageRequiringEntityAuthorization() {
+		List<String> fileHandleIds = Arrays.asList("1", "2");
+		String associatedObjectId = "syn456";
+		FileHandleAssociateType associationType = FileHandleAssociateType.FileEntity;
+		AuthorizationStatus entityDenied = AuthorizationStatus.accessDenied("delegated client");
+		when(mockEntityAuthorizationManager.hasAccess(adminUser, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(entityDenied);
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(fileHandleIds)).thenReturn(Sets.newHashSet("2"));
+		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType))
+				.thenReturn(Sets.newHashSet("1", "2"));
+
+		// call under test
+		List<FileHandleAuthorizationStatus> results = authorizationManager.canDownloadFile(adminUser, fileHandleIds, associatedObjectId, associationType);
+
+		List<FileHandleAuthorizationStatus> expected = Arrays.asList(
+				new FileHandleAuthorizationStatus("1", AuthorizationStatus.authorized()),
+				new FileHandleAuthorizationStatus("2", entityDenied)
+		);
+		assertEquals(expected, results);
+		// An admin takes the shortcut on every file the storage allows, whoever created it
+		verify(mockFileHandleDao, never()).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(any(Long.class), anyList());
+	}
+
+	@Test
+	public void testCanDownloadFileWithAdminAndStorageRequiringEntityAuthorizationAndEntityAuthorized() {
+		List<String> fileHandleIds = Arrays.asList("1");
+		String associatedObjectId = "syn456";
+		FileHandleAssociateType associationType = FileHandleAssociateType.FileEntity;
+		when(mockEntityAuthorizationManager.hasAccess(adminUser, associatedObjectId, ACCESS_TYPE.DOWNLOAD)).thenReturn(AuthorizationStatus.authorized());
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(fileHandleIds)).thenReturn(Sets.newHashSet("1"));
+		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType))
+				.thenReturn(Sets.newHashSet("1"));
+
+		// call under test
+		List<FileHandleAuthorizationStatus> results = authorizationManager.canDownloadFile(adminUser, fileHandleIds, associatedObjectId, associationType);
+
+		assertEquals(Arrays.asList(new FileHandleAuthorizationStatus("1", AuthorizationStatus.authorized())), results);
+	}
+
+	@Test
 	public void testCanDownloadFileWithFormTemplateAttachment() {
 		List<String> fileHandleIds = Arrays.asList("1", "2");
 		String associatedObjectId = "456";
@@ -790,7 +876,7 @@ public class AuthorizationManagerImplUnitTest {
 		when(mockFormTemplateAuthorizationManager.canAccess(userInfo, associatedObjectId, ACCESS_TYPE.DOWNLOAD))
 				.thenReturn(AuthorizationStatus.authorized());
 		// user is not the creator of either file.
-		when(mockFileHandleDao.getFileHandleIdsCreatedByUser(userInfo.getId(), fileHandleIds)).thenReturn(Sets.newHashSet());
+		when(mockFileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(userInfo.getId(), fileHandleIds)).thenReturn(Sets.newHashSet());
 		// only the first file is attached to the template.
 		when(mockFileHandleAssociationManager.getFileHandleIdsAssociatedWithObject(fileHandleIds, associatedObjectId, associationType))
 				.thenReturn(Sets.newHashSet("1"));

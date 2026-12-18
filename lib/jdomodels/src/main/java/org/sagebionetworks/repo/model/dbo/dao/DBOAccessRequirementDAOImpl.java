@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.model.dbo.dao;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_ACCESS_TYPE;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_CONCRETE_TYPE;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_CURRENT_REVISION_NUMBER;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_ETAG;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS;
@@ -115,7 +116,8 @@ public class DBOAccessRequirementDAOImpl implements AccessRequirementDAO {
 			+ COL_ACCESS_REQUIREMENT_CONCRETE_TYPE + " = :" + COL_ACCESS_REQUIREMENT_CONCRETE_TYPE + ", "
 			+ COL_ACCESS_REQUIREMENT_NAME + " = :" + COL_ACCESS_REQUIREMENT_NAME + ", "
 			+ COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED + " = :" + COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED + ", "
-			+ COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS + " = :" + COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS
+			+ COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS + " = :" + COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS + ", "
+			+ COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS + " = :" + COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS
 			+ " WHERE " + COL_ACCESS_REQUIREMENT_ID + " = :" + COL_ACCESS_REQUIREMENT_ID;
 
 	private static final String SELECT_CURRENT_REQUIREMENTS_BY_ID = "SELECT *" + " FROM " + TABLE_ACCESS_REQUIREMENT
@@ -364,6 +366,7 @@ public class DBOAccessRequirementDAOImpl implements AccessRequirementDAO {
 		param.addValue(COL_ACCESS_REQUIREMENT_NAME, toUpdate.getName());
 		param.addValue(COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED, toUpdate.getIsTwoFaRequired());
 		param.addValue(COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS, toUpdate.getIdentityProviders());
+		param.addValue(COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS, toUpdate.getDelegatedClientIds());
 		try {
 			namedJdbcTemplate.update(UPDATE_ACCESS_REQUIREMENT_SQL, param);
 		} catch (DataIntegrityViolationException e) {

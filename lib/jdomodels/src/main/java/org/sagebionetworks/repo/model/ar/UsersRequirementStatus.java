@@ -17,6 +17,7 @@ public class UsersRequirementStatus {
 	private boolean isUnmet;
 	private boolean isTwoFaRequired;
 	private List<IdentityProviderName> identityProviders = Collections.emptyList();
+	private List<String> delegatedClientIds = Collections.emptyList();
 	private boolean isExemptionEligible;
 
 	/**
@@ -111,6 +112,44 @@ public class UsersRequirementStatus {
 		return callersIdentityProvider != null && identityProviders.contains(callersIdentityProvider);
 	}
 
+	/**
+	 * @return The IDs of the OAuth clients one of which must act for the accessor. Empty if the
+	 *         requirement does not restrict the client acting for the accessor. Never null.
+	 */
+	public List<String> getDelegatedClientIds() {
+		return delegatedClientIds;
+	}
+
+	/**
+	 * @param delegatedClientIds Null is treated as empty, since either means the requirement does not
+	 *                           restrict the client acting for the accessor.
+	 */
+	public UsersRequirementStatus withDelegatedClientIds(List<String> delegatedClientIds) {
+		this.delegatedClientIds = delegatedClientIds == null ? Collections.emptyList() : delegatedClientIds;
+		return this;
+	}
+
+	/**
+	 * @return True if the requirement restricts the client acting for the accessor.
+	 */
+	public boolean hasDelegatedClientRequirement() {
+		return !delegatedClientIds.isEmpty();
+	}
+
+	/**
+	 * @param actorClientId The ID of the OAuth client acting for the caller, or null if no client acts
+	 *                      for the caller.
+	 * @return True if the client acting for the caller satisfies this requirement's delegated client
+	 *         restriction.
+	 */
+	public boolean isDelegatedClientRequirementMet(String actorClientId) {
+		if (delegatedClientIds.isEmpty()) {
+			return true;
+		}
+		// Checked explicitly, since an immutable list throws when asked whether it contains null
+		return actorClientId != null && delegatedClientIds.contains(actorClientId);
+	}
+
 	public boolean isExemptionEligible() {
 		return isExemptionEligible;
 	}
@@ -122,7 +161,8 @@ public class UsersRequirementStatus {
 
 	@Override
 	public int hashCode() {
-		return Objects.hash(isTwoFaRequired, identityProviders, isUnmet, requirementId, requirementType, isExemptionEligible);
+		return Objects.hash(isTwoFaRequired, identityProviders, delegatedClientIds, isUnmet, requirementId, requirementType,
+				isExemptionEligible);
 	}
 
 	@Override
@@ -134,14 +174,15 @@ public class UsersRequirementStatus {
 			return false;
 		}
 		UsersRequirementStatus other = (UsersRequirementStatus) obj;
-		return isTwoFaRequired == other.isTwoFaRequired && Objects.equals(identityProviders, other.identityProviders) && isUnmet == other.isUnmet && Objects.equals(requirementId, other.requirementId)
+		return isTwoFaRequired == other.isTwoFaRequired && Objects.equals(identityProviders, other.identityProviders)
+				&& Objects.equals(delegatedClientIds, other.delegatedClientIds) && isUnmet == other.isUnmet && Objects.equals(requirementId, other.requirementId)
 				&& requirementType == other.requirementType && isExemptionEligible == other.isExemptionEligible;
 	}
 
 	@Override
 	public String toString() {
 		return "UsersRequirementStatus [requirementId=" + requirementId + ", requirementType=" + requirementType + ", isUnmet=" + isUnmet
-				+ ", isTwoFaRequired=" + isTwoFaRequired + ", identityProviders=" + identityProviders + ", isExemptionEligible=" + isExemptionEligible + "]";
+				+ ", isTwoFaRequired=" + isTwoFaRequired + ", identityProviders=" + identityProviders + ", delegatedClientIds=" + delegatedClientIds + ", isExemptionEligible=" + isExemptionEligible + "]";
 	}
 	
 }

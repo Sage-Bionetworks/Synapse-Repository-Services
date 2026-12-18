@@ -1,0 +1,22 @@
+{
+  "description": "A contributor's submission of a batch's sidecar to an Upload Task, run as an asynchronous job that validates the whole sidecar before it creates a TaskRun with trigger SUBMISSION.",
+  "implements": [
+    {
+      "$ref": "org.sagebionetworks.repo.model.asynch.AsynchronousRequestBody"
+    }
+  ],
+  "properties": {
+    "taskId": {
+      "type": "integer",
+      "description": "The ID of the Upload Task, taken from the path of the start request."
+    },
+    "sidecarFileHandleId": {
+      "type": "string",
+      "description": "The file handle of the sidecar JSON, uploaded by the caller."
+    },
+    "attestation": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskSubmissionAttestation",
+      "description": "The contributor's attestation."
+    }
+  }
+}

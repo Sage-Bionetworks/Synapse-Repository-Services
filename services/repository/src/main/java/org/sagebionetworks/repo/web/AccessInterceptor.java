@@ -12,11 +12,15 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.auth.HttpAuthUtil;
+import org.sagebionetworks.repo.manager.TraceParent;
 import org.sagebionetworks.repo.manager.audit.AccessRecorder;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.SessionIdThreadLocal;
+import org.sagebionetworks.repo.model.TraceParentThreadLocal;
 import org.sagebionetworks.repo.model.audit.AccessRecord;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.util.Clock;
 import org.sagebionetworks.util.VirtualMachineIdProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -79,6 +83,7 @@ public class AccessInterceptor implements HandlerInterceptor, AccessIdListener{
 		if (userIdString != null) {
 			Long userId = Long.parseLong(userIdString); 
 			data.setUserId(userId);
+			data.setActorClientId(CallersContextThreadLocal.get(userId).map(CallersContext::getActorClientId).orElse(null));
 		}
 		data.setTimestamp(clock.currentTimeMillis());
 		data.setRequestURL(request.getRequestURI());
@@ -86,6 +91,7 @@ public class AccessInterceptor implements HandlerInterceptor, AccessIdListener{
 		data.setThreadId(Thread.currentThread().getId());
 		String sessionId = SessionIdThreadLocal.createNewSessionIdForThread();
 		data.setSessionId(sessionId);
+		TraceParentThreadLocal.setThreadsTraceParent(TraceParent.validOrNew(request.getHeader(TraceParent.HEADER)));
 		// capture common headers that tell us more about the user.
 		data.setHost(request.getHeader("Host"));
 		data.setOrigin(request.getHeader("Origin"));
@@ -142,6 +148,7 @@ public class AccessInterceptor implements HandlerInterceptor, AccessIdListener{
 		accessRecorder.save(data);
 		// Clear the logging thread context
 		SessionIdThreadLocal.clearThreadsSessionId();
+		TraceParentThreadLocal.clearThreadsTraceParent();
 	}
 
 	@Override

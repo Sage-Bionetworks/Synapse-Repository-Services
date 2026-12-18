@@ -1,0 +1,42 @@
+{
+  "description": "Internal, persistence only (never part of the REST API): the fields of a TaskExecutorRegistration that have no column of their own in TASK_EXECUTOR, stored as its REGISTRATION document.",
+  "properties": {
+    "endpointUrl": {
+      "type": "string",
+      "description": "The https URL Synapse POSTs the invocation to."
+    },
+    "launch": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.CirroLaunch",
+      "description": "How Synapse launches the executor on Cirro."
+    },
+    "supportedTaskProperties": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The concreteTypes of the CurationTaskProperties the executor can run."
+    },
+    "description": {
+      "type": "string",
+      "description": "What the executor does."
+    },
+    "traceUrlTemplate": {
+      "type": "string",
+      "description": "The URL of the executor's view of a trace, containing {traceId} or {xrayTraceId}."
+    },
+    "createdBy": {
+      "type": "string",
+      "description": "The principal ID of the user who registered the executor."
+    },
+    "createdOn": {
+      "type": "string",
+      "description": "When the executor was registered.",
+      "format": "date-time"
+    },
+    "modifiedOn": {
+      "type": "string",
+      "description": "When the registration last changed.",
+      "format": "date-time"
+    }
+  }
+}

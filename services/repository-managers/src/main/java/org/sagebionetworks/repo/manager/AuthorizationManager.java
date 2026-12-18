@@ -64,38 +64,27 @@ public interface AuthorizationManager {
 	AuthorizationStatus canAccessRawFileHandleByCreator(UserInfo userInfo, String fileHandleId, String creator);
 	
 	/**
-	 * 
-	 * @param userInfo
-	 * @param fileHandleId
-	 * @return whether access is granted and, if not, a String giving the reason why
-	 * @throws NotFoundException 
+	 * @see org.sagebionetworks.repo.manager.file.FileHandleAuthorizationManager#canAccessRawFileHandleById(UserInfo, String)
 	 */
 	AuthorizationStatus canAccessRawFileHandleById(UserInfo userInfo, String fileHandleId) throws NotFoundException;
 
 	/**
-	 * Is the user an admin or the creator of every one of the given FileHandles? The file handles are
-	 * looked up in a single batch.
-	 *
-	 * @return Authorized when the collection is empty; otherwise a single status whose denial names
-	 *         every file handle the user did not create.
-	 * @throws NotFoundException If any of the file handles does not exist, including for admins.
+	 * @see org.sagebionetworks.repo.manager.file.FileHandleAuthorizationManager#canAccessRawFileHandlesByIds(UserInfo, Collection)
 	 */
 	AuthorizationStatus canAccessRawFileHandlesByIds(UserInfo userInfo, Collection<String> fileHandleIds) throws NotFoundException;
 
 	/**
-	 * Is the user an admin or the creator of every one of the given, already loaded, FileHandles?
-	 *
-	 * @return Authorized when the collection is empty; otherwise a single status whose denial names
-	 *         every file handle the user did not create.
+	 * @see org.sagebionetworks.repo.manager.file.FileHandleAuthorizationManager#canAccessRawFileHandles(UserInfo, Collection)
 	 */
 	AuthorizationStatus canAccessRawFileHandles(UserInfo userInfo, Collection<FileHandle> fileHandles);
 	
 	/**
 	 * Given a list of FileHandleIds, can the user download each file?
 	 * <ul>
-	 * <li>If a user is an admin then they will be authorized for all files.</li>
+	 * <li>If a user is an admin then they will be authorized for all files
+	 * whose storage does not require entity authorization.</li>
 	 * <li>A user will be authorized to download each FileHandle that they
-	 * created.</li>
+	 * created, unless its storage requires entity authorization.</li>
 	 * <li>For all other cases the user will be authorized as long as both of
 	 * the following conditions are met:</li>
 	 * <ol>

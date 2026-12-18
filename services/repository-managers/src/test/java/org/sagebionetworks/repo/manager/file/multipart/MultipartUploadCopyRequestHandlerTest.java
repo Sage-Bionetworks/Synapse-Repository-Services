@@ -11,6 +11,7 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -289,6 +290,29 @@ public class MultipartUploadCopyRequestHandlerTest {
 		verify(mockCloudDao).initiateMultipartUploadCopy(result.getBucket(), result.getKey(), mockRequest, sourceFileHandle);		
 	}
 	
+	@Test
+	public void testInitiateRequestWithStorageRequiringEntityAuthorization() {
+		Long userId = 123456L;
+		when(mockRequest.getSourceFileHandleAssociation()).thenReturn(fileHandleAssociation);
+		when(mockUser.getId()).thenReturn(userId);
+		when(mockStorageLocation.getCreatedBy()).thenReturn(userId);
+		when(mockStorageLocation.getUploadType()).thenReturn(UploadType.S3);
+		when(mockAuthManager.canDownLoadFile(mockUser, Collections.singletonList(fileHandleAssociation))).thenReturn(Collections.singletonList(
+				new FileHandleAssociationAuthorizationStatus(fileHandleAssociation, AuthorizationStatus.authorized())));
+		when(mockFileHandleDao.get(fileHandleAssociation.getFileHandleId())).thenReturn(sourceFileHandle);
+		when(mockFileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(sourceFileHandle.getId())))
+				.thenReturn(Set.of(sourceFileHandle.getId()));
+
+		String errorMessage = assertThrows(UnauthorizedException.class, () -> {
+			// Call under test
+			handler.initiateRequest(mockUser, mockRequest, "hash", mockStorageLocation);
+		}).getMessage();
+
+		assertEquals("A file whose storage requires entity authorization cannot be copied.", errorMessage);
+		verifyNoMoreInteractions(mockCloudDaoProvider);
+		verifyNoMoreInteractions(mockCloudDao);
+	}
+
 	@Test
 	public void testInitiateRequestWithWrongFileHandleType() {
 		Long storageLocationId = 456L;

@@ -1,0 +1,83 @@
+{
+  "description": "One execution of a curation task by its executor, acting as the run-as user.",
+  "properties": {
+    "runId": {
+      "type": "integer",
+      "description": "The unique ID of this run."
+    },
+    "taskId": {
+      "type": "integer",
+      "description": "The ID of the task this run executes."
+    },
+    "trigger": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunTrigger",
+      "description": "What started this run."
+    },
+    "submittedBy": {
+      "type": "string",
+      "description": "The principal ID of the user whose action started this run."
+    },
+    "runAs": {
+      "type": "string",
+      "description": "The principal ID of the user the executor acts as."
+    },
+    "executorId": {
+      "type": "string",
+      "description": "The ID of the executor that runs this task."
+    },
+    "state": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunState",
+      "description": "The state of this run."
+    },
+    "outcome": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunOutcome",
+      "description": "How the run went. Set when the run is COMPLETED."
+    },
+    "resultFileHandleId": {
+      "type": "string",
+      "description": "Optional. The file handle of the run's result, set when the run is COMPLETED."
+    },
+    "progress": {
+      "type": "integer",
+      "description": "The progress the executor last reported, from 0 to 100."
+    },
+    "message": {
+      "type": "string",
+      "description": "The message the executor or Synapse last recorded for this run."
+    },
+    "submissionEntityId": {
+      "type": "string",
+      "description": "For a SUBMISSION run, the synId of the FileEntity that stores the sidecar."
+    },
+    "submissionVersionNumber": {
+      "type": "integer",
+      "description": "For a SUBMISSION run, the version of that FileEntity this run reads."
+    },
+    "batchId": {
+      "type": "string",
+      "description": "For a SUBMISSION run, the sidecar's batchId."
+    },
+    "attestationTextVersion": {
+      "type": "string",
+      "description": "For a SUBMISSION run, the version of the attestation text the contributor accepted."
+    },
+    "traceparent": {
+      "type": "string",
+      "description": "The W3C Trace Context traceparent of this run: 00, a trace ID of 32 hex digits, a parent ID of 16 and flags of 2, joined by hyphens. It is the traceparent of the request that submitted or started the run: that request's traceparent header, or a new trace when the header is absent or invalid. Synapse sends it in the traceparent header of every invocation of the executor. A next task's run has the traceparent of the run whose completion created it, so a batch's runs are one trace."
+    },
+    "createdOn": {
+      "type": "string",
+      "description": "When this run was created.",
+      "format": "date-time"
+    },
+    "modifiedOn": {
+      "type": "string",
+      "description": "When this run last changed.",
+      "format": "date-time"
+    },
+    "heartbeatSeconds": {
+      "type": "integer",
+      "description": "The longest this run may go without a change while RUNNING before it needs attention, the heartbeatSeconds of its task when the run was created."
+    }
+  }
+}

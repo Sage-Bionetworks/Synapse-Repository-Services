@@ -7,6 +7,7 @@ import static org.sagebionetworks.downloadtools.FileUtils.DEFAULT_FILE_CHARSET;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -26,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
 
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -253,6 +255,19 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	}
 
 	@Override
+	public FileHandle getRawFileHandleForContentRead(UserInfo userInfo, String handleId) {
+		FileHandle handle = getRawFileHandle(userInfo, handleId);
+		throwIfRequiringEntityAuthorization(handleId, "Synapse does not read the content of a file whose storage requires entity authorization.");
+		return handle;
+	}
+
+	private void throwIfRequiringEntityAuthorization(String fileHandleId, String message) {
+		if (!fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(List.of(fileHandleId)).isEmpty()) {
+			throw new UnauthorizedException(message);
+		}
+	}
+
+	@Override
 	public FileHandle getRawFileHandleUnchecked(String handleId) {
 		ValidateArgument.required(handleId, "Handle ID");
 		return fileHandleDao.get(handleId);
@@ -332,6 +347,8 @@ public class FileHandleManagerImpl implements FileHandleManager {
 			throw new UnauthorizedException(
 					"Only the user that created the FileHandle can get the URL of the file.");
 		}
+		throwIfRequiringEntityAuthorization(fileHandleId,
+				"The storage location of this FileHandle requires its URL to be requested through the FileEntity whose data file it is.");
 		return getURLForFileHandle(userInfo, handle);
 	}
 	
@@ -356,8 +373,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		
 		String url = getURLForFileHandle(userInfo, fileHandle);
 
-		FileEvent fileEvent = FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo.getId(), fileHandleAssociation,
-				config.getStack(), config.getStackInstance()).setSessionId(userInfo.getContext().getSessionId());
+		FileEvent fileEvent = FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo, fileHandleAssociation.getFileHandleId(),
+				null, fileHandleAssociation.getAssociateObjectId(), fileHandleAssociation.getAssociateObjectType(), config.getStack(),
+				config.getStackInstance());
 		messenger.publishMessageAfterCommit(fileEvent);
 		return url;
 	}
@@ -1060,12 +1078,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	 * @return
 	 */
 	public String downloadFileToString(String fileHandleId) throws IOException {
-		FileHandle file = fileHandleDao.get(fileHandleId);
-		if(!(file instanceof S3FileHandle)) {
-			throw new IllegalArgumentException("File: "+fileHandleId+" is not an S3 file.");
-		}
-		S3FileHandle s3Handle = (S3FileHandle) file;
-		S3Object s3Object = s3Client.getObject(s3Handle.getBucketName(), s3Handle.getKey());
+		S3Object s3Object = getS3Object(fileHandleId);
 		try {
 			ObjectMetadata metadata = s3Object.getObjectMetadata();
 			String contentEncoding = metadata.getContentEncoding();
@@ -1077,6 +1090,31 @@ public class FileHandleManagerImpl implements FileHandleManager {
 			// unconditionally close the stream
 			s3Object.close();
 		}	
+	}
+
+	@Override
+	public InputStream openDecoded(String fileHandleId) throws IOException {
+		S3Object s3Object = getS3Object(fileHandleId);
+		InputStream content = s3Object.getObjectContent();
+		if (!GZIP_CONTENT_ENCODING.equals(s3Object.getObjectMetadata().getContentEncoding())) {
+			return content;
+		}
+		try {
+			return new GZIPInputStream(content);
+		} catch (IOException e) {
+			// The gzip header is read here, so content that is not gzip fails before the caller holds the stream
+			content.close();
+			throw e;
+		}
+	}
+
+	private S3Object getS3Object(String fileHandleId) {
+		FileHandle file = fileHandleDao.get(fileHandleId);
+		if(!(file instanceof S3FileHandle)) {
+			throw new IllegalArgumentException("File: "+fileHandleId+" is not an S3 file.");
+		}
+		S3FileHandle s3Handle = (S3FileHandle) file;
+		return s3Client.getObject(s3Handle.getBucketName(), s3Handle.getKey());
 	}
 
 	@Override
@@ -1314,6 +1352,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 			throw new UnauthorizedException("Only the creator of a file handle can create a copy. File handle id=" + handleIdToCopyFrom
 					+ " is not owned by you");
 		}
+		throwIfRequiringEntityAuthorization(handleIdToCopyFrom, "A file whose storage requires entity authorization cannot be copied.");
 
 		newS3FileHandle.setId(null);
 		newS3FileHandle.setCreatedBy(getUserId(userInfo));
@@ -1420,8 +1459,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 							fr.setPreSignedURL(url);
 							FileHandleAssociation association = idToFileHandleAssociation.get(fr.getFileHandleId());
 
-							fileEvents.add(FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo.getId(),
-									association, config.getStack(), config.getStackInstance()).setSessionId(userInfo.getContext().getSessionId()));
+							fileEvents.add(FileEventUtils.buildFileEvent(FileEventType.FILE_DOWNLOAD, userInfo, association.getFileHandleId(),
+									null, association.getAssociateObjectId(), association.getAssociateObjectType(), config.getStack(),
+									config.getStackInstance()));
 						}
 						if (request.getIncludePreviewPreSignedURLs()) {
 							if (handle instanceof CloudProviderFileHandleInterface) {
@@ -1483,12 +1523,16 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		List<FileHandle> toCreate = new ArrayList<FileHandle>();
 		// lookup the file handles.
 		Map<String, FileHandle> fileHandles = fileHandleDao.getAllFileHandlesBatch(fileHandleIdsToFetch);
+		// A copy would be a second file handle on the object, outside the one entity that serves it
+		Set<String> requiringEntityAuthorization = fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(new ArrayList<>(fileHandleIdsToFetch));
 
 		for(FileHandleCopyResult fhcr: copyResults){
 			if(fhcr.getFailureCode() == null){
 				FileHandle original = fileHandles.get(fhcr.getOriginalFileHandleId());
 				if(original == null){
 					fhcr.setFailureCode(FileResultFailureCode.NOT_FOUND);
+				}else if(requiringEntityAuthorization.contains(fhcr.getOriginalFileHandleId())){
+					fhcr.setFailureCode(FileResultFailureCode.UNAUTHORIZED);
 				}else{
 					FileHandle newFileHandle = FileHandleCopyUtils.createCopy(userId, original, map.get(fhcr.getOriginalFileHandleId()), idGenerator.generateNewId(IdType.FILE_IDS).toString());
 					toCreate.add(newFileHandle);

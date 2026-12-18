@@ -15,6 +15,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -29,11 +30,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
@@ -53,11 +59,16 @@ import org.sagebionetworks.repo.model.ResourceAccess;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
+import org.sagebionetworks.repo.model.auth.OAuthRefreshTokenDao;
 import org.sagebionetworks.repo.model.auth.SectorIdentifier;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
 import org.sagebionetworks.repo.model.dbo.dao.AccessControlListUtils;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
+import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.oauth.OIDCSigningAlgorithm;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.securitytools.PBKDF2Utils;
@@ -104,6 +115,12 @@ public class OAuthClientManagerImplUnitTest {
 	
 	@Mock
 	private NotificationManager mockNotificationManager;
+
+	@Mock
+	private OAuthClientTokenExchangePolicyDao mockExchangePolicyDao;
+
+	@Mock
+	private OAuthRefreshTokenDao mockOauthRefreshTokenDao;
 
 	@Captor
 	private ArgumentCaptor<SimpleHttpRequest> simpleHttpRequestCaptor;
@@ -1264,5 +1281,327 @@ public class OAuthClientManagerImplUnitTest {
 		oauthClient.setSector_identifier(SECTOR_IDENTIFIER_URI_HOST);
 		oauthClient.setVerified(true);
 		return oauthClient;
+	}
+
+	/**
+	 * The policy of the Cirro QC workflow's client (PLFM-10220), with modify added.
+	 */
+	private static OAuthClientTokenExchangePolicy exchangePolicy() {
+		return new OAuthClientTokenExchangePolicy()
+				.setClientId(OAUTH_CLIENT_ID)
+				.setMaxScopes(List.of(OAuthScope.view, OAuthScope.download, OAuthScope.modify))
+				.setSubjectTokenLifetimeSeconds(3600L)
+				.setAccessTokenLifetimeSeconds(3600L)
+				.setAllowRefresh(true)
+				.setMaxDelegationLifetimeSeconds(1_209_600L)
+				.setAllowExecutionConsent(true);
+	}
+
+	private static OAuthClientTokenExchangePolicy storedExchangePolicy() {
+		return exchangePolicy().setEtag(OAUTH_CLIENT_ETAG).setModifiedBy(USER_ID).setModifiedOn(new Date(1_000L));
+	}
+
+	private void stubACTAndExistingClient() {
+		when(mockAuthManager.isACTTeamMemberOrAdmin(userInfo)).thenReturn(true);
+		when(mockOauthClientDao.getOAuthClient(OAUTH_CLIENT_ID)).thenReturn(new OAuthClient().setClient_id(OAUTH_CLIENT_ID));
+	}
+
+	@Test
+	public void testGetExchangePolicyWithSignedInUser() {
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy()));
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.getExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+
+		assertEquals(storedExchangePolicy(), result);
+		verifyNoInteractions(mockAuthManager);
+	}
+
+	@Test
+	public void testGetExchangePolicyWithRunAccessToken() {
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy()));
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.getExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+
+		assertEquals(storedExchangePolicy(), result);
+	}
+
+	@Test
+	public void testGetExchangePolicyWithNoPolicy() {
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.empty());
+
+		String message = assertThrows(NotFoundException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.getExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+		}).getMessage();
+
+		assertEquals("The OAuth client 123 has no exchange policy.", message);
+	}
+
+	@Test
+	public void testGetExchangePolicyWithAnonymous() {
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.getExchangePolicy(anonymousUserInfo, OAUTH_CLIENT_ID);
+		}).getMessage();
+
+		assertEquals("Must login to perform this action", message);
+		verifyNoInteractions(mockExchangePolicyDao);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithNewPolicy() {
+		stubACTAndExistingClient();
+		when(mockExchangePolicyDao.put(USER_ID_LONG, exchangePolicy())).thenReturn(storedExchangePolicy());
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.putExchangePolicy(userInfo, exchangePolicy());
+
+		assertEquals(storedExchangePolicy(), result);
+		verify(mockExchangePolicyDao, never()).get(OAUTH_CLIENT_ID);
+		verifyNoInteractions(mockOauthRefreshTokenDao);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithEtag() {
+		stubACTAndExistingClient();
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy()));
+		OAuthClientTokenExchangePolicy replacement = exchangePolicy().setAccessTokenLifetimeSeconds(1800L).setEtag(OAUTH_CLIENT_ETAG);
+		OAuthClientTokenExchangePolicy stored = exchangePolicy().setAccessTokenLifetimeSeconds(1800L).setEtag("new etag");
+		when(mockExchangePolicyDao.put(USER_ID_LONG, exchangePolicy().setAccessTokenLifetimeSeconds(1800L).setEtag(OAUTH_CLIENT_ETAG))).thenReturn(stored);
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.putExchangePolicy(userInfo, replacement);
+
+		assertEquals(stored, result);
+		verifyNoInteractions(mockOauthRefreshTokenDao);
+	}
+
+	static Stream<Arguments> powerWithdrawingReplacements() {
+		return Stream.of(
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAllowExecutionConsent(false)),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAllowRefresh(false)),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxScopes(List.of(OAuthScope.view, OAuthScope.download))),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxScopes(List.of(OAuthScope.modify))));
+	}
+
+	@ParameterizedTest
+	@MethodSource("powerWithdrawingReplacements")
+	public void testPutExchangePolicyWithWithdrawnPower(Consumer<OAuthClientTokenExchangePolicy> change) {
+		stubACTAndExistingClient();
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy()));
+		OAuthClientTokenExchangePolicy replacement = exchangePolicy().setEtag(OAUTH_CLIENT_ETAG);
+		change.accept(replacement);
+		OAuthClientTokenExchangePolicy stored = exchangePolicy().setEtag("new etag");
+		change.accept(stored);
+		when(mockExchangePolicyDao.put(USER_ID_LONG, replacement)).thenReturn(stored);
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.putExchangePolicy(userInfo, replacement);
+
+		assertEquals(stored, result);
+		verify(mockOauthRefreshTokenDao).deleteAllTokensForClient(OAUTH_CLIENT_ID);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithGrantedPower() {
+		stubACTAndExistingClient();
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy().setAllowExecutionConsent(false)
+				.setAllowRefresh(false).setMaxScopes(List.of(OAuthScope.view))));
+		// The same maxScopes in another order, and more of them, withdraw none
+		OAuthClientTokenExchangePolicy replacement = exchangePolicy().setMaxScopes(List.of(OAuthScope.modify, OAuthScope.download, OAuthScope.view))
+				.setEtag(OAUTH_CLIENT_ETAG);
+		OAuthClientTokenExchangePolicy stored = exchangePolicy().setMaxScopes(List.of(OAuthScope.modify, OAuthScope.download, OAuthScope.view))
+				.setEtag("new etag");
+		when(mockExchangePolicyDao.put(USER_ID_LONG, replacement)).thenReturn(stored);
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.putExchangePolicy(userInfo, replacement);
+
+		assertEquals(stored, result);
+		verifyNoInteractions(mockOauthRefreshTokenDao);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithStaleEtag() {
+		stubACTAndExistingClient();
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy()));
+		OAuthClientTokenExchangePolicy replacement = exchangePolicy().setAllowRefresh(false).setEtag("stale etag");
+		when(mockExchangePolicyDao.put(USER_ID_LONG, replacement)).thenThrow(new ConflictingUpdateException("stale"));
+
+		assertThrows(ConflictingUpdateException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.putExchangePolicy(userInfo, replacement);
+		});
+
+		verifyNoInteractions(mockOauthRefreshTokenDao);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithDefaultSubjectTokenLifetime() {
+		stubACTAndExistingClient();
+		OAuthClientTokenExchangePolicy stored = exchangePolicy().setSubjectTokenLifetimeSeconds(300L).setEtag(OAUTH_CLIENT_ETAG);
+		when(mockExchangePolicyDao.put(USER_ID_LONG, exchangePolicy().setSubjectTokenLifetimeSeconds(300L))).thenReturn(stored);
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.putExchangePolicy(userInfo, exchangePolicy().setSubjectTokenLifetimeSeconds(null));
+
+		assertEquals(stored, result);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithUnknownClient() {
+		when(mockAuthManager.isACTTeamMemberOrAdmin(userInfo)).thenReturn(true);
+		when(mockOauthClientDao.getOAuthClient(OAUTH_CLIENT_ID)).thenThrow(new NotFoundException("The OAuth client (123) does not exist."));
+
+		assertThrows(NotFoundException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.putExchangePolicy(userInfo, exchangePolicy());
+		});
+
+		verifyNoInteractions(mockExchangePolicyDao);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithNotACT() {
+		when(mockAuthManager.isACTTeamMemberOrAdmin(userInfo)).thenReturn(false);
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.putExchangePolicy(userInfo, exchangePolicy());
+		}).getMessage();
+
+		assertEquals("Only the Access and Compliance Team or an administrator may change an exchange policy.", message);
+		verifyNoInteractions(mockExchangePolicyDao, mockOauthClientDao);
+	}
+
+	@Test
+	public void testPutExchangePolicyWithRunAccessToken() {
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.putExchangePolicy(userInfo, exchangePolicy());
+		}).getMessage();
+
+		assertEquals("A run's access token cannot change an exchange policy.", message);
+		verifyNoInteractions(mockAuthManager, mockExchangePolicyDao, mockOauthClientDao);
+	}
+
+	static Stream<Arguments> boundaryExchangePolicies() {
+		return Stream.of(
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setSubjectTokenLifetimeSeconds(1L)),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setSubjectTokenLifetimeSeconds(3600L)),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAccessTokenLifetimeSeconds(60L).setMaxDelegationLifetimeSeconds(60L)),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAccessTokenLifetimeSeconds(259_200L).setMaxDelegationLifetimeSeconds(259_200L)),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAllowRefresh(false).setAllowExecutionConsent(false)));
+	}
+
+	@ParameterizedTest
+	@MethodSource("boundaryExchangePolicies")
+	public void testPutExchangePolicyWithBoundaryValues(Consumer<OAuthClientTokenExchangePolicy> change) {
+		stubACTAndExistingClient();
+		OAuthClientTokenExchangePolicy expected = exchangePolicy();
+		change.accept(expected);
+		when(mockExchangePolicyDao.put(USER_ID_LONG, expected)).thenReturn(expected);
+		OAuthClientTokenExchangePolicy toPut = exchangePolicy();
+		change.accept(toPut);
+
+		// call under test
+		OAuthClientTokenExchangePolicy result = oauthClientManagerImpl.putExchangePolicy(userInfo, toPut);
+
+		assertEquals(expected, result);
+	}
+
+	static Stream<Arguments> invalidExchangePolicies() {
+		return Stream.of(
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxScopes(null), "maxScopes is required and must not be empty."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxScopes(List.of()), "maxScopes is required and must not be empty."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxScopes(List.of(OAuthScope.view, OAuthScope.authorize)),
+						"maxScopes may only be view, download and modify."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxScopes(List.of(OAuthScope.openid)),
+						"maxScopes may only be view, download and modify."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setSubjectTokenLifetimeSeconds(0L),
+						"subjectTokenLifetimeSeconds must be from 1 to 3600."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setSubjectTokenLifetimeSeconds(3601L),
+						"subjectTokenLifetimeSeconds must be from 1 to 3600."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAccessTokenLifetimeSeconds(null), "accessTokenLifetimeSeconds is required."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAccessTokenLifetimeSeconds(59L),
+						"accessTokenLifetimeSeconds must be from 60 to 259200."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAccessTokenLifetimeSeconds(259_201L),
+						"accessTokenLifetimeSeconds must be from 60 to 259200."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAllowRefresh(null), "allowRefresh is required."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxDelegationLifetimeSeconds(null),
+						"maxDelegationLifetimeSeconds is required."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setMaxDelegationLifetimeSeconds(3599L),
+						"maxDelegationLifetimeSeconds must be at least accessTokenLifetimeSeconds."),
+				Arguments.of((Consumer<OAuthClientTokenExchangePolicy>) p -> p.setAllowExecutionConsent(null), "allowExecutionConsent is required."));
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidExchangePolicies")
+	public void testPutExchangePolicyWithInvalidField(Consumer<OAuthClientTokenExchangePolicy> change, String expectedMessage) {
+		stubACTAndExistingClient();
+		OAuthClientTokenExchangePolicy invalid = exchangePolicy();
+		change.accept(invalid);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.putExchangePolicy(userInfo, invalid);
+		}).getMessage();
+
+		assertEquals(expectedMessage, message);
+		verifyNoInteractions(mockExchangePolicyDao);
+	}
+
+	@Test
+	public void testDeleteExchangePolicyWithPolicy() {
+		when(mockAuthManager.isACTTeamMemberOrAdmin(userInfo)).thenReturn(true);
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.of(storedExchangePolicy()));
+
+		// call under test
+		oauthClientManagerImpl.deleteExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+
+		verify(mockExchangePolicyDao).delete(OAUTH_CLIENT_ID);
+		verify(mockOauthRefreshTokenDao).deleteAllTokensForClient(OAUTH_CLIENT_ID);
+	}
+
+	@Test
+	public void testDeleteExchangePolicyWithNoPolicy() {
+		when(mockAuthManager.isACTTeamMemberOrAdmin(userInfo)).thenReturn(true);
+		when(mockExchangePolicyDao.get(OAUTH_CLIENT_ID)).thenReturn(Optional.empty());
+
+		// call under test
+		oauthClientManagerImpl.deleteExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+
+		verify(mockExchangePolicyDao, never()).delete(OAUTH_CLIENT_ID);
+		verifyNoInteractions(mockOauthRefreshTokenDao);
+	}
+
+	@Test
+	public void testDeleteExchangePolicyWithNotACT() {
+		when(mockAuthManager.isACTTeamMemberOrAdmin(userInfo)).thenReturn(false);
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.deleteExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+		});
+
+		verifyNoInteractions(mockExchangePolicyDao, mockOauthRefreshTokenDao);
+	}
+
+	@Test
+	public void testDeleteExchangePolicyWithRunAccessToken() {
+		userInfo.setContext(new CallersContext().setActorClientId("789"));
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			oauthClientManagerImpl.deleteExchangePolicy(userInfo, OAUTH_CLIENT_ID);
+		}).getMessage();
+
+		assertEquals("A run's access token cannot change an exchange policy.", message);
+		verifyNoInteractions(mockAuthManager, mockExchangePolicyDao, mockOauthRefreshTokenDao);
 	}
 }

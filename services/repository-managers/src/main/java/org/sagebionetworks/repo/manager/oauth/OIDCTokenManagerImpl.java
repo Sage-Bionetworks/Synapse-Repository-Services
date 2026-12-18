@@ -117,9 +117,12 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 			List<OAuthScope> scopes,
 			Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims,
 			boolean persistToken) {
-		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, now, expirationTimeSeconds, authTime, refreshTokenId, accessTokenId, identityProviderName, scopes, oidcClaims, persistToken, null);
+		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, now, expirationTimeSeconds, authTime, refreshTokenId, accessTokenId, identityProviderName, scopes, oidcClaims, persistToken, Collections.emptyMap());
 	}
 	
+	/**
+	 * @param additionalClaims added after every other claim, so they replace any claim of the same name
+	 */
 	String createOIDCaccessToken(
 			Long userId,
 			String issuer,
@@ -134,7 +137,7 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 			List<OAuthScope> scopes,
 			Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims,
 			boolean persistToken,
-			Long impersonatingUserId) {
+			Map<String, Object> additionalClaims) {
 		
 		ClaimsWithAuthTime claims = ClaimsWithAuthTime.newClaims();
 		
@@ -157,9 +160,7 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 			claims.put(OIDCClaimName.refresh_token_id.name(), refreshTokenId);
 		}
 		
-		if (impersonatingUserId != null) {
-			claims.put(OIDCClaimName.impersonating_user_id.name(), impersonatingUserId.toString());
-		}
+		claims.putAll(additionalClaims);
 		
 		if (persistToken) {
 			accessTokenDao.storeAccessTokenRecord(new OIDCAccessTokenData()
@@ -195,6 +196,46 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 		boolean persistToken = true;
 		
 		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, now, expirationTimeSeconds, authTime, refreshTokenId, accessTokenId, identityProviderName, scopes, oidcClaims, persistToken);
+	}
+
+	@Override
+	@WriteTransaction
+	public String createOIDCaccessToken(
+			Long userId,
+			String issuer,
+			String subject, 
+			String oauthClientId,
+			long now,
+			long expirationTimeSeconds,
+			Date authTime,
+			String refreshTokenId,
+			String accessTokenId,
+			IdentityProviderName identityProviderName,
+			List<OAuthScope> scopes,
+			Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims,
+			Map<String, Object> additionalClaims) {
+		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, now, expirationTimeSeconds, authTime, refreshTokenId, accessTokenId, identityProviderName, scopes, oidcClaims, true, additionalClaims);
+	}
+
+	@Override
+	@WriteTransaction
+	public String createTaskRunSubjectToken(Long userId, String issuer, String subject, String oauthClientId, Long taskId, Long runId,
+			List<OAuthScope> scopes, long expirationTimeSeconds) {
+		// Persisted like an access token so that it can be consumed once, but with its own token_type, which no request
+		// can authenticate with
+		Map<String, Object> subjectTokenClaims = Map.of(
+				OIDCClaimName.token_type.name(), TokenType.TASK_RUN_SUBJECT_TOKEN,
+				ClaimsJsonUtil.MAY_ACT, Map.of(ClaimsJsonUtil.MAY_ACT_CLIENT_ID, oauthClientId),
+				ClaimsJsonUtil.SYNAPSE_TASK_ID, taskId.toString(),
+				ClaimsJsonUtil.SYNAPSE_RUN_ID, runId.toString());
+		return createOIDCaccessToken(userId, issuer, subject, oauthClientId, clock.currentTimeMillis(), expirationTimeSeconds,
+				null, null, UUID.randomUUID().toString(), null, scopes, Collections.emptyMap(), true, subjectTokenClaims);
+	}
+
+	@Override
+	@WriteTransaction
+	public boolean consumeTaskRunSubjectToken(String tokenId) {
+		return accessTokenDao.deleteAccessTokenRecord(tokenId);
 	}
 
 	@Override
@@ -257,7 +298,8 @@ public class OIDCTokenManagerImpl implements OIDCTokenManager {
 		long expirationInSeconds = AuthorizationConstants.READ_ONLY_IMPERSONATION_TOKEN_EXPIRATION_TIME_SECONDS;
 		// No identity provider authenticated the target user, and no refresh token is issued
 		return createOIDCaccessToken(targetUserId, issuer, subject, oauthClientId, clock.currentTimeMillis(), expirationInSeconds, null,
-				null, tokenId, null, readOnlyScopes, Collections.emptyMap(), true, impersonatingUserId);
+				null, tokenId, null, readOnlyScopes, Collections.emptyMap(), true,
+				Map.of(OIDCClaimName.impersonating_user_id.name(), impersonatingUserId.toString()));
 	}
 	
 	/**

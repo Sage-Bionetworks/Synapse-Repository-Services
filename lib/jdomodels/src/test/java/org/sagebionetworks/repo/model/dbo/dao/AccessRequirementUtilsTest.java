@@ -225,6 +225,94 @@ public class AccessRequirementUtilsTest {
 	}
 
 	@Test
+	public void testRoundtripWithManagedARWithDelegatedClientIds() throws Exception {
+		ManagedACTAccessRequirement dto = new ManagedACTAccessRequirement();
+		dto.setId(101L);
+		dto.setName("someName");
+		dto.setEtag("0");
+		dto.setSubjectIds(Lists.newArrayList(createRestrictableObjectDescriptor("syn999")));
+		dto.setCreatedBy("555");
+		dto.setCreatedOn(new Date());
+		dto.setModifiedBy("666");
+		dto.setModifiedOn(new Date());
+		dto.setConcreteType(ManagedACTAccessRequirement.class.getName());
+		dto.setAccessType(ACCESS_TYPE.DOWNLOAD);
+		dto.setVersionNumber(1L);
+		dto.setIsTwoFaRequired(false);
+		dto.setDelegatedClientIds(new ArrayList<>(List.of("1001", "1002")));
+
+		DBOAccessRequirement dboRequirement = new DBOAccessRequirement();
+		DBOAccessRequirementRevision dboRevision = new DBOAccessRequirementRevision();
+
+		// call under test
+		AccessRequirementUtils.copyDtoToDbo(dto, dboRequirement, dboRevision);
+		assertEquals("[\"1001\",\"1002\"]", dboRequirement.getDelegatedClientIds());
+
+		// call under test
+		AccessRequirement dto2 = AccessRequirementUtils.copyDboToDto(dboRequirement, dboRevision);
+		assertEquals(dto, dto2);
+	}
+
+	@Test
+	public void testRoundtripWithManagedARWithNullDelegatedClientIds() throws Exception {
+		ManagedACTAccessRequirement dto = new ManagedACTAccessRequirement();
+		dto.setId(101L);
+		dto.setName("someName");
+		dto.setEtag("0");
+		dto.setSubjectIds(Lists.newArrayList(createRestrictableObjectDescriptor("syn999")));
+		dto.setCreatedBy("555");
+		dto.setCreatedOn(new Date());
+		dto.setModifiedBy("666");
+		dto.setModifiedOn(new Date());
+		dto.setConcreteType(ManagedACTAccessRequirement.class.getName());
+		dto.setAccessType(ACCESS_TYPE.DOWNLOAD);
+		dto.setVersionNumber(1L);
+		dto.setIsTwoFaRequired(false);
+		dto.setDelegatedClientIds(null);
+
+		DBOAccessRequirement dboRequirement = new DBOAccessRequirement();
+		DBOAccessRequirementRevision dboRevision = new DBOAccessRequirementRevision();
+
+		// call under test
+		AccessRequirementUtils.copyDtoToDbo(dto, dboRequirement, dboRevision);
+		assertNull(dboRequirement.getDelegatedClientIds());
+
+		// call under test
+		AccessRequirement dto2 = AccessRequirementUtils.copyDboToDto(dboRequirement, dboRevision);
+		assertEquals(dto, dto2);
+	}
+
+	@Test
+	public void testRoundtripWithJsonSchemaARWithDelegatedClientIds() throws Exception {
+		JsonSchemaAccessRequirement dto = new JsonSchemaAccessRequirement();
+		dto.setId(101L);
+		dto.setName("someName");
+		dto.setEtag("0");
+		dto.setSubjectIds(Lists.newArrayList(createRestrictableObjectDescriptor("syn999")));
+		dto.setCreatedBy("555");
+		dto.setCreatedOn(new Date());
+		dto.setModifiedBy("666");
+		dto.setModifiedOn(new Date());
+		dto.setConcreteType(JsonSchemaAccessRequirement.class.getName());
+		dto.setAccessType(ACCESS_TYPE.DOWNLOAD);
+		dto.setVersionNumber(1L);
+		dto.setIsTwoFaRequired(false);
+		dto.setFormTemplateRef(new FormTemplateReference().setTemplateId("456").setTemplateVersionNumber(2L));
+		dto.setDelegatedClientIds(new ArrayList<>(List.of("1001")));
+
+		DBOAccessRequirement dboRequirement = new DBOAccessRequirement();
+		DBOAccessRequirementRevision dboRevision = new DBOAccessRequirementRevision();
+
+		// Call under test
+		AccessRequirementUtils.copyDtoToDbo(dto, dboRequirement, dboRevision);
+		assertEquals("[\"1001\"]", dboRequirement.getDelegatedClientIds());
+
+		// Call under test
+		AccessRequirement dto2 = AccessRequirementUtils.copyDboToDto(dboRequirement, dboRevision);
+		assertEquals(dto, dto2);
+	}
+
+	@Test
 	public void testExtractAllFileHandleIdsWithJsonSchemaAR() {
 		AccessRequirement dto = new JsonSchemaAccessRequirement().setDucTemplateFileHandleId("123");
 

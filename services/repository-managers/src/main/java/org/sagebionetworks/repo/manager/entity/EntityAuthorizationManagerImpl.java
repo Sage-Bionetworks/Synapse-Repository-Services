@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.manager.entity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.sagebionetworks.repo.manager.entity.decider.UsersEntityAccessInfo;
@@ -20,6 +21,7 @@ import org.sagebionetworks.repo.model.dao.table.TableType;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.FileActionRequired;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.download.AuthenticateWithIdentityProvider;
+import org.sagebionetworks.repo.model.download.DownloadViaDelegatedClient;
 import org.sagebionetworks.repo.model.download.EnableTwoFa;
 import org.sagebionetworks.repo.model.download.MeetAccessRequirement;
 import org.sagebionetworks.repo.model.download.RequestDownload;
@@ -134,18 +136,27 @@ public class EntityAuthorizationManagerImpl implements EntityAuthorizationManage
 
 		boolean hasTwoFactorAuthEnabled = userInfo.hasTwoFactorAuthEnabled();
 		IdentityProviderName callersIdentityProvider = userInfo.getAuthenticatingIdentityProvider().orElse(null);
+		String actorClientId = userInfo.getActorClientId().orElse(null);
+		// An administrator is denied only by an access requirement that binds the client acting for them, so needs no
+		// other action
+		boolean isAdmin = userInfo.isAdmin();
 
 		for (UsersEntityAccessInfo info : batchInfo) {
 			ValidateArgument.required(info.getAuthorizationStatus(), "info.authorizationStatus");
 			ValidateArgument.required(info.getAccessRestrictions(), "info.accessRestrictions()");
 			if (!info.getAuthorizationStatus().isAuthorized() && info.doesEntityExist()) {
+				Set<Long> delegatedClientRequirementIds = info.getAccessRestrictions().getAccessRestrictions().stream()
+						.filter(UsersRequirementStatus::hasDelegatedClientRequirement).map(UsersRequirementStatus::getRequirementId)
+						.collect(Collectors.toSet());
 				// First check if the user has any unapproved AR
 				if (!info.getUnmetAccessRequirements().isEmpty()) {
 					for (long arId : info.getUnmetAccessRequirements()) {
+						if (!isAdmin || delegatedClientRequirementIds.contains(arId)) {
 							actions.add(new FileActionRequired().withFileId(info.getEntityId()).withAction(
 									new MeetAccessRequirement().setAccessRequirementId(arId)
 								)
 							);
+						}
 					}
 				}
 
@@ -154,24 +165,35 @@ public class EntityAuthorizationManagerImpl implements EntityAuthorizationManage
 				// The user might need to authenticate through an identity provider that an AR accepts
 				Optional<UsersRequirementStatus> identityProviderRequirement = info.getAccessRestrictions().getAccessRestrictions().stream()
 						.filter(requirement -> !requirement.isIdentityProviderRequirementMet(callersIdentityProvider)).findFirst();
-				if (!hasTwoFactorAuthEnabled && twoFaRequirement.isPresent()) {
+				// The user might need to download through a client that an AR accepts
+				Optional<UsersRequirementStatus> delegatedClientRequirement = info.getAccessRestrictions().getAccessRestrictions().stream()
+						.filter(requirement -> !requirement.isDelegatedClientRequirementMet(actorClientId)).findFirst();
+				if (!isAdmin && !hasTwoFactorAuthEnabled && twoFaRequirement.isPresent()) {
 					actions.add(new FileActionRequired().withFileId(info.getEntityId()).withAction(
 							new EnableTwoFa().setAccessRequirementId(twoFaRequirement.get().getRequirementId())
 						)
 					);
-				} else if (info.getUnmetAccessRequirements().isEmpty()) {
-					// Download permission is only worth requesting once the identity provider is accepted
-					if (identityProviderRequirement.isEmpty()) {
+				} else if (!isAdmin && info.getUnmetAccessRequirements().isEmpty()) {
+					// Download permission is only worth requesting once the identity provider and the client are accepted
+					if (identityProviderRequirement.isEmpty() && delegatedClientRequirement.isEmpty()) {
 						// The last check is on the ACL
 						actions.add(new FileActionRequired().withFileId(info.getEntityId())
 							.withAction(new RequestDownload().setBenefactorId(info.getBenefactorId())));
 					}
 				}
 
-				if (identityProviderRequirement.isPresent()) {
+				if (!isAdmin && identityProviderRequirement.isPresent()) {
 					actions.add(new FileActionRequired().withFileId(info.getEntityId()).withAction(
 							new AuthenticateWithIdentityProvider().setAccessRequirementId(identityProviderRequirement.get().getRequirementId())
 								.setIdentityProviders(identityProviderRequirement.get().getIdentityProviders())
+						)
+					);
+				}
+
+				if (delegatedClientRequirement.isPresent()) {
+					actions.add(new FileActionRequired().withFileId(info.getEntityId()).withAction(
+							new DownloadViaDelegatedClient().setAccessRequirementId(delegatedClientRequirement.get().getRequirementId())
+								.setDelegatedClientIds(delegatedClientRequirement.get().getDelegatedClientIds())
 						)
 					);
 				}

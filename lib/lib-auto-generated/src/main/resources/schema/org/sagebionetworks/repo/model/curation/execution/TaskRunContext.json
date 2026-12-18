@@ -1,0 +1,13 @@
+{
+  "description": "Everything an executor needs to do a run: the run and its task.",
+  "properties": {
+    "run": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRun",
+      "description": "The run."
+    },
+    "task": {
+      "$ref": "org.sagebionetworks.repo.model.curation.CurationTask",
+      "description": "The task the run executes."
+    }
+  }
+}

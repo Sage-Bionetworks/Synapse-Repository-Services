@@ -3,6 +3,7 @@ package org.sagebionetworks.worker.config;
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.agent.worker.AgentChatWorker;
 import org.sagebionetworks.curation.worker.ComputeTaskExecutionWorker;
+import org.sagebionetworks.curation.worker.TaskSubmissionWorker;
 import org.sagebionetworks.asynchronous.workers.concurrent.ConcurrentManager;
 import org.sagebionetworks.asynchronous.workers.concurrent.ConcurrentWorkerStack;
 import org.sagebionetworks.database.semaphore.CountingSemaphore;
@@ -799,6 +800,30 @@ public class AsyncJobWorkersConfig {
 				)
 				.withRepeatInterval(2143)
 				.withStartDelay(1573)
+				.build();
+	}
+
+	@Bean
+	public SimpleTriggerFactoryBean taskSubmissionWorkerTrigger(ConcurrentManager concurrentStackManager, TaskSubmissionWorker taskSubmissionWorker) {
+
+		String queueName = stackConfig.getQueueName("TASK_SUBMISSION");
+		MessageDrivenRunner worker = new AsyncJobRunnerAdapter<>(jobStatusManager, userManager, taskSubmissionWorker);
+
+		return new WorkerTriggerBuilder()
+				.withStack(ConcurrentWorkerStack.builder()
+						.withSemaphoreLockKey("taskSubmissionWorker")
+						.withSemaphoreMaxLockCount(5)
+						// A 1 GiB sidecar streams for minutes; the stack refreshes the lock and visibility while it does
+						.withSemaphoreLockAndMessageVisibilityTimeoutSec(600)
+						.withMaxThreadsPerMachine(2)
+						.withSingleton(concurrentStackManager)
+						.withCanRunInReadOnly(false)
+						.withQueueName(queueName)
+						.withWorker(worker)
+						.build()
+				)
+				.withRepeatInterval(2111)
+				.withStartDelay(1693)
 				.build();
 	}
 }

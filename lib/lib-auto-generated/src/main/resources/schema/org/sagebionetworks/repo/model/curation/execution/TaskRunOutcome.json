@@ -1,0 +1,22 @@
+{
+  "description": "How a completed TaskRun went.",
+  "type": "string",
+  "enum": [
+    {
+      "name": "SUCCEEDED",
+      "description": "The run did all its work."
+    },
+    {
+      "name": "SUCCEEDED_WITH_FINDINGS",
+      "description": "The run did its work and reported findings for a person to review."
+    },
+    {
+      "name": "FAILED",
+      "description": "The run could not do its work."
+    },
+    {
+      "name": "CANCELLED",
+      "description": "The Access and Compliance Team cancelled the run. An executor cannot complete a run with this outcome."
+    }
+  ]
+}

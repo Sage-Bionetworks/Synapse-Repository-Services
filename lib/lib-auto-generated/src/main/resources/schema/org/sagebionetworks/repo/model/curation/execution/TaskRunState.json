@@ -1,0 +1,22 @@
+{
+  "description": "The state of a TaskRun.",
+  "type": "string",
+  "enum": [
+    {
+      "name": "PENDING",
+      "description": "The run exists and Synapse has not yet invoked its executor."
+    },
+    {
+      "name": "RUNNING",
+      "description": "The executor accepted the invocation."
+    },
+    {
+      "name": "COMPLETED",
+      "description": "The executor completed the run, or the Access and Compliance Team cancelled it. The outcome says how it went."
+    },
+    {
+      "name": "NEEDS_ATTENTION",
+      "description": "Synapse cannot invoke the executor, because the run-as user's consent is unusable or every invocation attempt failed, or the executor rejected the invocation or stopped reporting the run's status. The run's tokens are revoked, and the run-as user and the task's onErrorNotifyPrincipalId are messaged."
+    }
+  ]
+}

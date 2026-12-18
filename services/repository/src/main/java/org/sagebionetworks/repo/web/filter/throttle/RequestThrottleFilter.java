@@ -13,6 +13,7 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.auth.HttpAuthUtil;
 import org.sagebionetworks.cloudwatch.Consumer;
 import org.sagebionetworks.repo.web.HttpRequestIdentifier;
@@ -24,14 +25,21 @@ public class RequestThrottleFilter implements Filter {
 	@Autowired
 	private Consumer consumer;
 
+	private final StackConfiguration stackConfiguration;
+
 	RequestThrottler requestThrottler;
 
-	public RequestThrottleFilter(RequestThrottler requestThrottler){
+	public RequestThrottleFilter(RequestThrottler requestThrottler, StackConfiguration stackConfiguration){
 		this.requestThrottler = requestThrottler;
+		this.stackConfiguration = stackConfiguration;
 	}
 
 	@Override
 	public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
+		if (!stackConfiguration.getRequestThrottleEnabled()) {
+			chain.doFilter(request, response);
+			return;
+		}
 		HttpRequestIdentifier httpRequestIdentifier = HttpRequestIdentifierUtils.getRequestIdentifier(request);
 
 		//TODO: remove exception for anonymous users once java client has a way to get session id from cookies

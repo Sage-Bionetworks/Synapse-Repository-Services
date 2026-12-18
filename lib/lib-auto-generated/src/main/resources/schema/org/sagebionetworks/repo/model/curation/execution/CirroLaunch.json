@@ -1,0 +1,29 @@
+{
+  "description": "How Synapse launches a run on Cirro: a POST of the run's subject token and input to the launch URL.",
+  "properties": {
+    "cirroClientId": {
+      "type": "string",
+      "description": "The Cirro OAuth client that signs the user in."
+    },
+    "loginUrl": {
+      "type": "string",
+      "description": "The Cirro sign-in URL."
+    },
+    "redirectUri": {
+      "type": "string",
+      "description": "The redirect URI registered for the Cirro sign-in."
+    },
+    "launchUrl": {
+      "type": "string",
+      "description": "The https URL Synapse POSTs {subjectToken, input} to."
+    },
+    "projectId": {
+      "type": "string",
+      "description": "The Cirro project the pipeline runs in."
+    },
+    "pipelineId": {
+      "type": "string",
+      "description": "The Cirro pipeline to run."
+    }
+  }
+}

@@ -33,13 +33,15 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.AuthorizationUtils;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.CertifiedUsersDAO;
 import org.sagebionetworks.repo.model.GroupMembersDAO;
-import org.sagebionetworks.repo.model.IdentityProviderThreadLocal;
 import org.sagebionetworks.repo.model.NameConflictException;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.SessionIdThreadLocal;
 import org.sagebionetworks.repo.model.TeamConstants;
+import org.sagebionetworks.repo.model.TraceParentThreadLocal;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserGroup;
 import org.sagebionetworks.repo.model.UserGroupDAO;
@@ -143,7 +145,8 @@ public class UserManagerImplUnitTest {
 	@AfterEach
 	public void after() {
 		SessionIdThreadLocal.clearThreadsSessionId();
-		IdentityProviderThreadLocal.clear();
+		CallersContextThreadLocal.clear();
+		TraceParentThreadLocal.clearThreadsTraceParent();
 	}
 	
 	@Test
@@ -183,7 +186,7 @@ public class UserManagerImplUnitTest {
 	}
 	
 	@Test
-	public void testGetUserInfoWithCallersIdentityProvider() {
+	public void testGetUserInfoWithCallersTokenContext() {
 		Long principalId = 111L;
 		UserGroup principal = new UserGroup();
 		principal.setId(principalId.toString());
@@ -193,16 +196,81 @@ public class UserManagerImplUnitTest {
 		when(mockGroupMembersDAO.getUsersGroups(principalId.toString())).thenReturn(Collections.emptyList());
 		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
 
-		IdentityProviderThreadLocal.set(principalId, IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE);
+		CallersContextThreadLocal.set(principalId, new CallersContext().setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
+				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L));
 
 		// method under test
 		UserInfo userInfo = userManager.getUserInfo(principalId);
 
+		assertEquals(new CallersContext().setSessionId(sessionId).setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
+				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L), userInfo.getContext());
 		assertEquals(Optional.of(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE), userInfo.getAuthenticatingIdentityProvider());
 	}
 
 	@Test
-	public void testGetUserInfoWithOtherPrincipalsIdentityProvider() {
+	public void testGetUserInfoWithRequestsTraceparent() {
+		Long principalId = 111L;
+		UserGroup principal = new UserGroup();
+		principal.setId(principalId.toString());
+		principal.setIsIndividual(true);
+		principal.setRealmId(REALM_ID);
+		when(mockUserGroupDAO.get(principalId)).thenReturn(principal);
+		when(mockGroupMembersDAO.getUsersGroups(principalId.toString())).thenReturn(Collections.emptyList());
+		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
+		String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+		TraceParentThreadLocal.setThreadsTraceParent(traceparent);
+
+		// method under test
+		UserInfo userInfo = userManager.getUserInfo(principalId);
+
+		assertEquals(new CallersContext().setSessionId(sessionId).setTraceparent(traceparent), userInfo.getContext());
+	}
+
+	/**
+	 * Stubs a user who is an administrator and a member of the Access and Compliance Team.
+	 */
+	private void stubAdminAndACTMember(Long principalId) {
+		UserGroup principal = new UserGroup();
+		principal.setId(principalId.toString());
+		principal.setIsIndividual(true);
+		principal.setRealmId(REALM_ID);
+		when(mockUserGroupDAO.get(principalId)).thenReturn(principal);
+		UserGroup administrators = new UserGroup();
+		administrators.setId(TeamConstants.ADMINISTRATORS_TEAM_ID.toString());
+		UserGroup act = new UserGroup();
+		act.setId(TeamConstants.ACT_TEAM_ID.toString());
+		when(mockGroupMembersDAO.getUsersGroups(principalId.toString())).thenReturn(List.of(administrators, act));
+		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
+	}
+
+	@Test
+	public void testGetUserInfoWithAdminAndACTMembersSession() {
+		Long principalId = 111L;
+		stubAdminAndACTMember(principalId);
+
+		// method under test
+		UserInfo userInfo = userManager.getUserInfo(principalId);
+
+		assertTrue(userInfo.isAdmin());
+		assertTrue(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
+	}
+
+	@Test
+	public void testGetUserInfoWithAdminAndACTMembersRunAccessToken() {
+		Long principalId = 111L;
+		stubAdminAndACTMember(principalId);
+		CallersContextThreadLocal.set(principalId, new CallersContext().setActorClientId("789").setTaskId(9L).setTaskRunId(10L));
+
+		// method under test
+		UserInfo userInfo = userManager.getUserInfo(principalId);
+
+		assertFalse(userInfo.isAdmin());
+		assertFalse(AuthorizationUtils.isACTTeamMemberOrAdmin(userInfo));
+		assertTrue(userInfo.getGroups().containsAll(Set.of(TeamConstants.ADMINISTRATORS_TEAM_ID, TeamConstants.ACT_TEAM_ID)));
+	}
+
+	@Test
+	public void testGetUserInfoWithOtherPrincipalsTokenContext() {
 		Long principalId = 111L;
 		UserGroup principal = new UserGroup();
 		principal.setId(principalId.toString());
@@ -213,8 +281,9 @@ public class UserManagerImplUnitTest {
 		when(mockRealmDao.getRealmPrincipals(REALM_ID)).thenReturn(altRealmPrincipals);
 
 		// The request authenticated a different principal, so the one whose UserInfo is built gets no
-		// identity provider
-		IdentityProviderThreadLocal.set(999L, IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE);
+		// identity provider or acting client
+		CallersContextThreadLocal.set(999L, new CallersContext().setIdentityProvider(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)
+				.setActorClientId("789").setTaskId(9L).setTaskRunId(10L));
 
 		// method under test
 		UserInfo userInfo = userManager.getUserInfo(principalId);

@@ -99,7 +99,7 @@ public class CsvFileHandleProviderImplTest {
 	
 	@Test
 	void testGetCsvReaderByFileHandleId() throws IOException {
-		when(mockFileHandleManager.getRawFileHandle(user, fileHandleId)).thenReturn(fileHandle);
+		when(mockFileHandleManager.getRawFileHandleForContentRead(user, fileHandleId)).thenReturn(fileHandle);
 
 		provider = Mockito.spy(provider);
 		

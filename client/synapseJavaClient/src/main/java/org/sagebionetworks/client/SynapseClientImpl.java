@@ -152,6 +152,19 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionResponse;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -313,6 +326,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthClientVerificationPrecheckResult;
 import org.sagebionetworks.repo.model.oauth.OAuthConsentGrantedResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
@@ -612,6 +626,8 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	private static final String USER_GROUP_HEADER_PREFIX_PATH = "/userGroupHeaders?prefix=";
 	
 	private static final String USER_GROUP_HEADER_BY_ALIAS = "/userGroupHeaders/aliases";
+
+	private static final String TRACEPARENT_HEADER = "traceparent";
 
 	private static final String ACCESS_REQUIREMENT = "/accessRequirement";
 	private static final String FORM_TEMPLATE = ACCESS_REQUIREMENT + "/formTemplate";
@@ -4782,6 +4798,22 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	}
 
 	@Override
+	public OAuthClientTokenExchangePolicy putOAuthClientTokenExchangePolicy(String clientId, OAuthClientTokenExchangePolicy policy)
+			throws SynapseException {
+		return putJSONEntity(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT + "/" + clientId + "/exchangePolicy", policy, OAuthClientTokenExchangePolicy.class);
+	}
+
+	@Override
+	public OAuthClientTokenExchangePolicy getOAuthClientTokenExchangePolicy(String clientId) throws SynapseException {
+		return getJSONEntity(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT + "/" + clientId + "/exchangePolicy", OAuthClientTokenExchangePolicy.class);
+	}
+
+	@Override
+	public void deleteOAuthClientTokenExchangePolicy(String clientId) throws SynapseException {
+		deleteUri(getAuthEndpoint(), AUTH_OAUTH_2_CLIENT + "/" + clientId + "/exchangePolicy");
+	}
+
+	@Override
 	public OIDCAuthorizationRequestDescription getAuthenticationRequestDescription(
 			OIDCAuthorizationRequest authorizationRequest) throws SynapseException {
 		return postJSONEntity(getAuthEndpoint(), AUTH_OAUTH_2_REQUEST_DESCRIPTION, authorizationRequest, OIDCAuthorizationRequestDescription.class);
@@ -4801,8 +4833,29 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 	}
 
 	@Override
+	public OIDCTokenResponse getTokenResponseWithTokenExchange(String subjectToken) throws SynapseException {
+		ValidateArgument.required(subjectToken, "subjectToken");
+		Map<String, String> headers = new HashMap<String, String>();
+		// The Basic Authorization credentials of the executor's OAuth client
+		headers.put(AuthorizationConstants.AUTHORIZATION_HEADER_NAME, getAuthorizationHeader());
+		headers.put(CONTENT_TYPE, "application/x-www-form-urlencoded; charset=UTF-8");
+		// A form body keeps the subject token out of the request URL.
+		String requestBody = AUTH_OAUTH_2_GRANT_TYPE_PARAM + "=" + urlEncode(AuthorizationConstants.OAUTH2_TOKEN_EXCHANGE_GRANT_TYPE)
+				+ "&" + AuthorizationConstants.OAUTH2_SUBJECT_TOKEN_PARAM + "=" + urlEncode(subjectToken)
+				+ "&" + AuthorizationConstants.OAUTH2_SUBJECT_TOKEN_TYPE_PARAM + "=" + urlEncode(AuthorizationConstants.OAUTH2_JWT_TOKEN_TYPE);
+		SimpleHttpResponse response = dispatchSynapseRequest(getAuthEndpoint(), AUTH_OAUTH_2_TOKEN, POST, requestBody, headers, null);
+		try {
+			return EntityFactory.createEntityFromJSONObject(ClientUtils.convertResponseBodyToJSONAndThrowException(response), OIDCTokenResponse.class);
+		} catch (JSONObjectAdapterException e) {
+			throw new SynapseClientException(e);
+		}
+	}
+
+	@Override
 	public OIDCTokenResponse getTokenResponse(OAuthGrantType grant_type, String code, String redirectUri,
 			String refresh_token, String scope, String claims) throws SynapseException {
+		// The token_exchange grant type has a URN for its grant_type, which this request cannot send
+		ValidateArgument.requirement(OAuthGrantType.token_exchange != grant_type, "Use getTokenResponseWithTokenExchange for a token exchange.");
 		URIBuilder uri = new URIBuilder();
 		uri.setPath(AUTH_OAUTH_2_TOKEN);
 		if (grant_type != null) {
@@ -6908,6 +6961,97 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
     public ComputeTaskExecutionResponse getComputeTaskExecutionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException {
         String url = "/curation/task/" + taskId + "/execute/async/get/" + asyncToken;
         return (ComputeTaskExecutionResponse) getAsynchJobResponse(url, ComputeTaskExecutionResponse.class, getRepoEndpoint());
+    }
+
+    @Override
+    public TaskExecutorRegistration createTaskExecutor(TaskExecutorRegistration registration) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/executor", registration, TaskExecutorRegistration.class);
+    }
+
+    @Override
+    public TaskExecutorRegistration getTaskExecutor(String executorId) throws SynapseException {
+        return getJSONEntity(getRepoEndpoint(), "/curation/executor/" + executorId, TaskExecutorRegistration.class);
+    }
+
+    @Override
+    public ListTaskExecutorResponse listTaskExecutors(ListTaskExecutorRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/executor/list", request, ListTaskExecutorResponse.class);
+    }
+
+    @Override
+    public TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException {
+        return putJSONEntity(getRepoEndpoint(), "/curation/executor/" + registration.getExecutorId(), registration, TaskExecutorRegistration.class);
+    }
+
+    @Override
+    public void deleteTaskExecutor(String executorId) throws SynapseException {
+        deleteUri(getRepoEndpoint(), "/curation/executor/" + executorId);
+    }
+
+    @Override
+    public String startTaskSubmission(Long taskId, TaskSubmissionRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission/async/start", request, AsyncJobId.class).getToken();
+    }
+
+    @Override
+    public String startTaskSubmission(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException {
+        ValidateArgument.required(traceparent, "traceparent");
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/submission/async/start", request,
+                Collections.singletonMap(TRACEPARENT_HEADER, traceparent), AsyncJobId.class).getToken();
+    }
+
+    @Override
+    public TaskSubmissionResponse getTaskSubmissionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException {
+        String url = "/curation/task/" + taskId + "/submission/async/get/" + asyncToken;
+        return (TaskSubmissionResponse) getAsynchJobResponse(url, TaskSubmissionResponse.class, getRepoEndpoint());
+    }
+
+    @Override
+    public TaskRun startTaskRun(Long taskId) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run", null, TaskRun.class);
+    }
+
+    @Override
+    public TaskRun startTaskRun(Long taskId, String traceparent) throws SynapseException {
+        ValidateArgument.required(traceparent, "traceparent");
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run", null,
+                Collections.singletonMap(TRACEPARENT_HEADER, traceparent), TaskRun.class);
+    }
+
+    @Override
+    public TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException {
+        return getJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId, TaskRunContext.class);
+    }
+
+    @Override
+    public ListTaskRunResponse listTaskRuns(Long taskId, ListTaskRunRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/list", request, ListTaskRunResponse.class);
+    }
+
+    @Override
+    public TaskRun updateTaskRunStatus(Long taskId, Long runId, TaskRunStatusRequest request) throws SynapseException {
+        return putJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/status", request, TaskRun.class);
+    }
+
+    @Override
+    public TaskRun completeTaskRun(Long taskId, Long runId, TaskRunCompleteRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/complete", request, TaskRun.class);
+    }
+
+    @Override
+    public ListTaskRunEventResponse listTaskRunEvents(Long taskId, Long runId, ListTaskRunEventRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/event/list", request,
+                ListTaskRunEventResponse.class);
+    }
+
+    @Override
+    public ListTaskRunResponse listAllTaskRuns(ListTaskRunRequest request) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/run/list", request, ListTaskRunResponse.class);
+    }
+
+    @Override
+    public TaskRun cancelTaskRun(Long taskId, Long runId) throws SynapseException {
+        return postJSONEntity(getRepoEndpoint(), "/curation/task/" + taskId + "/run/" + runId + "/cancel", null, TaskRun.class);
     }
 
 	@Override

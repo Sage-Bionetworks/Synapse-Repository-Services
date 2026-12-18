@@ -17,6 +17,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -1521,7 +1522,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId);
@@ -1535,7 +1536,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);
@@ -1631,7 +1632,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(mockUserInfo, newFileHandleId)).thenReturn(AuthorizationStatus.accessDenied("Denied"));
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId)).thenReturn(AuthorizationStatus.accessDenied("Denied"));
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId);
@@ -1645,7 +1646,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);
@@ -1655,6 +1656,88 @@ public class NodeManagerImplUnitTest {
 		verifyNoMoreInteractions(mockNodeDao);
 		verifyNoMoreInteractions(mockFileHandleDao);
 		verifyNoMoreInteractions(mockStsManager);
+	}
+
+	@Test
+	public void testUpdateNodeFileHandleWithRecordSet() {
+		Long versionNumber = 1L;
+		FileHandleUpdateRequest updateRequest = new FileHandleUpdateRequest().setOldFileHandleId("123").setNewFileHandleId("456");
+		when(mockAuthManager.hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ)).thenReturn(AuthorizationStatus.authorized());
+		when(mockAuthManager.hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE)).thenReturn(AuthorizationStatus.authorized());
+		when(mockNodeDao.getNodeTypeById(nodeId)).thenReturn(EntityType.recordset);
+		when(mockNodeDao.getFileHandleIdForVersion(nodeId, versionNumber)).thenReturn("123");
+		// e.g. the new file's storage requires entity authorization, which only a FileEntity may hold
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(mockUserInfo, "456")).thenReturn(AuthorizationStatus.accessDenied("Denied"));
+
+		String errorMessage = assertThrows(UnauthorizedException.class, () -> {
+			// Call under test
+			nodeManager.updateNodeFileHandle(mockUserInfo, nodeId, versionNumber, updateRequest);
+		}).getMessage();
+
+		assertEquals("Denied", errorMessage);
+		verify(mockfilehandleAuthorizationManager, never()).canAccessRawFileHandleAsDataFile(any(UserInfo.class), any(String.class), any(String.class));
+		verify(mockNodeDao, never()).updateRevisionFileHandle(any(String.class), any(Long.class), any(String.class));
+		verifyNoInteractions(mockFileHandleDao, mockStsManager);
+	}
+
+	@Test
+	public void testCreateNodeWithFileEntityAndDataFileOfAnotherEntity() {
+		Node newNode = new Node().setName("a.csv").setNodeType(EntityType.file).setParentId(parentId).setFileHandleId("456");
+		when(mockNodeDao.isNodeAvailable(parentId)).thenReturn(true);
+		when(mockAuthManager.canCreate(parentId, EntityType.file, mockUserInfo)).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(mockUserInfo, "456", null))
+				.thenReturn(AuthorizationStatus.accessDenied("Denied"));
+
+		String errorMessage = assertThrows(UnauthorizedException.class, () -> {
+			// Call under test
+			nodeManager.createNewNode(newNode, mockUserInfo);
+		}).getMessage();
+
+		assertEquals("Denied", errorMessage);
+		verify(mockfilehandleAuthorizationManager, never()).canAccessRawFileHandleById(any(UserInfo.class), any(String.class));
+		verify(mockNodeDao, never()).createNewNode(any(Node.class));
+	}
+
+	@Test
+	public void testCreateNodeWithRecordSetAndFileHandle() {
+		Node newNode = new Node().setName("records.csv").setNodeType(EntityType.recordset).setParentId(parentId).setFileHandleId("456");
+		when(mockNodeDao.isNodeAvailable(parentId)).thenReturn(true);
+		when(mockAuthManager.canCreate(parentId, EntityType.recordset, mockUserInfo)).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(mockUserInfo, "456"))
+				.thenReturn(AuthorizationStatus.accessDenied("Denied"));
+
+		String errorMessage = assertThrows(UnauthorizedException.class, () -> {
+			// Call under test
+			nodeManager.createNewNode(newNode, mockUserInfo);
+		}).getMessage();
+
+		assertEquals("Denied", errorMessage);
+		verify(mockfilehandleAuthorizationManager, never()).canAccessRawFileHandleAsDataFile(any(UserInfo.class), any(String.class), any(String.class));
+		verify(mockNodeDao, never()).createNewNode(any(Node.class));
+	}
+
+	@Test
+	public void testUpdateWithFileEntityAndNewDataFileOfAnotherEntity() {
+		when(mockNode.getId()).thenReturn(nodeId);
+		when(mockNode.getParentId()).thenReturn(parentId);
+		when(mockNode.getNodeType()).thenReturn(EntityType.file);
+		when(mockNode.getETag()).thenReturn(startEtag);
+		when(mockNode.getFileHandleId()).thenReturn("456");
+		when(mockAuthManager.hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE)).thenReturn(AuthorizationStatus.authorized());
+		when(mockAccessApprovalManager.canUserMoveRestrictedEntity(mockUserInfo, parentId, parentId)).thenReturn(AuthorizationStatus.authorized());
+		when(mockNodeDao.getNode(nodeId)).thenReturn(mockNode);
+		when(mockNodeDao.getFileHandleIdForVersion(nodeId, null)).thenReturn("123");
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(mockUserInfo, "456", nodeId))
+				.thenReturn(AuthorizationStatus.accessDenied("Denied"));
+
+		String errorMessage = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			nodeManager.update(mockUserInfo, mockNode, null, false);
+		}).getMessage();
+
+		assertEquals("Denied", errorMessage);
+		verify(mockNodeDao, never()).lockNode(any(String.class));
+		verify(mockNodeDao, never()).updateNode(any(Node.class));
 	}
 	
 	@Test
@@ -1741,7 +1824,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId + "_wrong");
@@ -1755,7 +1838,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);
@@ -1780,7 +1863,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId);
@@ -1790,7 +1873,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);
@@ -1815,7 +1898,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId);
@@ -1830,7 +1913,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);
@@ -1856,7 +1939,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId);
@@ -1874,7 +1957,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);
@@ -1905,7 +1988,7 @@ public class NodeManagerImplUnitTest {
 		updateRequest.setNewFileHandleId(newFileHandleId);
 		
 		when(mockAuthManager.hasAccess(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
-		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleById(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		when(mockfilehandleAuthorizationManager.canAccessRawFileHandleAsDataFile(any(), any(), any())).thenReturn(AuthorizationStatus.authorized());
 		
 		when(mockNodeDao.getNodeTypeById(any())).thenReturn(EntityType.file);
 		when(mockNodeDao.getFileHandleIdForVersion(any(), any())).thenReturn(oldFileHandleId);
@@ -1925,7 +2008,7 @@ public class NodeManagerImplUnitTest {
 		
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.READ);
 		verify(mockAuthManager).hasAccess(mockUserInfo, nodeId, ACCESS_TYPE.UPDATE);
-		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleById(mockUserInfo, newFileHandleId);
+		verify(mockfilehandleAuthorizationManager).canAccessRawFileHandleAsDataFile(mockUserInfo, newFileHandleId, nodeId);
 		
 		verify(mockNodeDao).getNodeTypeById(nodeId);
 		verify(mockNodeDao).lockNode(nodeId);

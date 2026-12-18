@@ -348,7 +348,7 @@ public class TableEntityManagerTest {
 				}
 				return null;
 			}
-		}).when(mockFileDao).getFileHandleIdsCreatedByUser(anyLong(), any(List.class));
+		}).when(mockFileDao).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(anyLong(), any(List.class));
 	}
 
 	void setupNonexclusiveLock() throws Exception {
@@ -430,7 +430,7 @@ public class TableEntityManagerTest {
 		// check stack status
 		verify(mockStackStatusDao).getCurrentStatus();
 		// check file handles
-		verify(mockFileDao).getFileHandleIdsCreatedByUser(eq(user.getId()), stringListCaptor.capture());
+		verify(mockFileDao).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(eq(user.getId()), stringListCaptor.capture());
 		List<String> fileHandes = stringListCaptor.getValue();
 		assertNotNull(fileHandes);
 		assertEquals(rowCount, fileHandes.size());
@@ -715,12 +715,12 @@ public class TableEntityManagerTest {
 		SparseChangeSet sparse = TableModelUtils.createSparseChangeSet(rowset, Lists.newArrayList(fileColumn));
 		
 		// Setup the user as the creator of the files handles
-		when(mockFileDao.getFileHandleIdsCreatedByUser(anyLong(), any(List.class))).thenReturn(Sets.newHashSet("1", "5"));
+		when(mockFileDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(anyLong(), any(List.class))).thenReturn(Sets.newHashSet("1", "5"));
 		
 		// call under test
 		manager.validateFileHandles(user, tableId, sparse);
 		// should check the files created by the user.
-		verify(mockFileDao).getFileHandleIdsCreatedByUser(user.getId(), Lists.newArrayList("1","5"));
+		verify(mockFileDao).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(user.getId(), Lists.newArrayList("1","5"));
 		// since all of the files were created by the user there is no need to lookup the associated files.
 		verify(mockTableIndexDAO, never()).getFileHandleIdsAssociatedWithTable(any(Set.class), any(IdAndVersion.class));
 	}
@@ -744,14 +744,14 @@ public class TableEntityManagerTest {
 		SparseChangeSet sparse = TableModelUtils.createSparseChangeSet(rowset, Lists.newArrayList(fileColumn));
 		
 		// Setup 1 to be created by.
-		when(mockFileDao.getFileHandleIdsCreatedByUser(anyLong(), any(List.class))).thenReturn(Sets.newHashSet("1"));
+		when(mockFileDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(anyLong(), any(List.class))).thenReturn(Sets.newHashSet("1"));
 		// setup 5 to be associated with.
 		when(mockTableIndexDAO.getFileHandleIdsAssociatedWithTable(any(Set.class),any(IdAndVersion.class))).thenReturn(Sets.newHashSet( 5L ));
 		
 		// call under test
 		manager.validateFileHandles(user, tableId, sparse);
 		// should check the files created by the user.
-		verify(mockFileDao).getFileHandleIdsCreatedByUser(user.getId(), Lists.newArrayList("1","5"));
+		verify(mockFileDao).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(user.getId(), Lists.newArrayList("1","5"));
 		// since 1 was created by the user only 5 should be tested for association.
 		verify(mockTableIndexDAO).getFileHandleIdsAssociatedWithTable(Sets.newHashSet( 5L ), idAndVersion);
 	}
@@ -775,7 +775,7 @@ public class TableEntityManagerTest {
 		SparseChangeSet sparse = TableModelUtils.createSparseChangeSet(rowset, Lists.newArrayList(fileColumn));
 		
 		// Setup 1 to be created by.
-		when(mockFileDao.getFileHandleIdsCreatedByUser(anyLong(), any(List.class))).thenReturn(Sets.newHashSet("1"));
+		when(mockFileDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(anyLong(), any(List.class))).thenReturn(Sets.newHashSet("1"));
 		// setup 5 to be not associated with.
 		when(mockTableIndexDAO.getFileHandleIdsAssociatedWithTable(any(Set.class), any(IdAndVersion.class))).thenReturn(new HashSet<Long>());
 		
@@ -785,6 +785,59 @@ public class TableEntityManagerTest {
 		});
 	}
 	
+	private SparseChangeSet changeSetWithFileHandles(String... fileHandleIds) {
+		ColumnModel fileColumn = TableModelTestUtils.createColumn(1L, "a", ColumnType.FILEHANDLEID);
+		List<Row> rows = new ArrayList<Row>();
+		for (String fileHandleId : fileHandleIds) {
+			rows.add(TableModelTestUtils.createRow(1L, 0L, fileHandleId));
+		}
+		RowSet rowset = new RowSet();
+		rowset.setHeaders(List.of(TableModelUtils.createSelectColumn(fileColumn)));
+		rowset.setRows(rows);
+		rowset.setTableId("syn123");
+		return TableModelUtils.createSparseChangeSet(rowset, Lists.newArrayList(fileColumn));
+	}
+
+	@Test
+	public void testValidateFileHandlesWithAdmin() {
+		UserInfo admin = new UserInfo(true, 8L, AuthorizationConstants.DEFAULT_REALM_ID);
+		when(mockFileDao.getFileHandleIdsRequiringEntityAuthorization(List.of("1", "5"))).thenReturn(Set.of());
+
+		// call under test
+		manager.validateFileHandles(admin, tableId, changeSetWithFileHandles("1", "5"));
+
+		verify(mockFileDao, never()).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(any(Long.class), any(List.class));
+		verify(mockTableIndexDAO, never()).getFileHandleIdsAssociatedWithTable(any(Set.class), any(IdAndVersion.class));
+	}
+
+	@Test
+	public void testValidateFileHandlesWithAdminAndStorageRequiringEntityAuthorization() {
+		when(mockTableConnectionFactory.getConnection(idAndVersion)).thenReturn(mockTableIndexDAO);
+		UserInfo admin = new UserInfo(true, 8L, AuthorizationConstants.DEFAULT_REALM_ID);
+		when(mockFileDao.getFileHandleIdsRequiringEntityAuthorization(List.of("1", "5"))).thenReturn(Set.of("5"));
+		when(mockTableIndexDAO.getFileHandleIdsAssociatedWithTable(Set.of(5L), idAndVersion)).thenReturn(Set.of());
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.validateFileHandles(admin, tableId, changeSetWithFileHandles("1", "5"));
+		}).getMessage();
+
+		assertEquals("Cannot access files: [5]", message);
+	}
+
+	@Test
+	public void testValidateFileHandlesWithAdminAndStorageRequiringEntityAuthorizationAlreadyInTable() {
+		when(mockTableConnectionFactory.getConnection(idAndVersion)).thenReturn(mockTableIndexDAO);
+		UserInfo admin = new UserInfo(true, 8L, AuthorizationConstants.DEFAULT_REALM_ID);
+		when(mockFileDao.getFileHandleIdsRequiringEntityAuthorization(List.of("1", "5"))).thenReturn(Set.of("5"));
+		when(mockTableIndexDAO.getFileHandleIdsAssociatedWithTable(Set.of(5L), idAndVersion)).thenReturn(Set.of(5L));
+
+		// call under test
+		manager.validateFileHandles(admin, tableId, changeSetWithFileHandles("1", "5"));
+
+		verify(mockTableIndexDAO).getFileHandleIdsAssociatedWithTable(Set.of(5L), idAndVersion);
+	}
+
 	@Test
 	public void testChangeFileHandles() throws DatastoreException, NotFoundException, IOException {
 		when(mockTableConnectionFactory.getConnection(idAndVersion)).thenReturn(mockTableIndexDAO);
@@ -818,7 +871,7 @@ public class TableEntityManagerTest {
 
 		verify(mockTruthDao).appendRowSetToTable(eq(user.getId().toString()), eq(tableId), eq(range.getEtag()), eq(range.getVersionNumber()), any(), any(SparseChangeSetDto.class), anyLong(), eq(true));
 
-		verify(mockFileDao).getFileHandleIdsCreatedByUser(anyLong(), any(List.class));
+		verify(mockFileDao).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(anyLong(), any(List.class));
 		verify(mockTableManagerSupport).validateTableWriteAccess(user, idAndVersion);
 		verify(messenger, times(2)).publishMessageAfterCommit(fileEventCaptor.capture());
 		List<FileEvent> fileEvents = fileEventCaptor.getAllValues();
@@ -899,7 +952,7 @@ public class TableEntityManagerTest {
 		manager.appendRows(user, tableId, replace, mockTransactionContext);
 
 		verify(mockTruthDao).appendRowSetToTable(eq(user.getId().toString()), eq(tableId), eq(range.getEtag()), eq(range.getVersionNumber()), any(), any(SparseChangeSetDto.class), anyLong(), eq(true));
-		verify(mockFileDao).getFileHandleIdsCreatedByUser(anyLong(), any(List.class));
+		verify(mockFileDao).getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(anyLong(), any(List.class));
 		verify(mockTableManagerSupport).validateTableWriteAccess(user, idAndVersion);
 	}
 

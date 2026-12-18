@@ -7,6 +7,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthClientVerificationPrecheckResult;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
@@ -98,6 +99,22 @@ public interface OpenIDConnectService {
 	 * @return
 	 */
 	public OAuthClient updateOpenIDConnectClientVerifiedStatus(Long userId, String clientId, String eTag, boolean verifiedStatus);
+
+	/**
+	 * @return the OAuth client's exchange policy
+	 * @throws org.sagebionetworks.repo.web.NotFoundException if the client has no policy
+	 */
+	public OAuthClientTokenExchangePolicy getExchangePolicy(Long userId, String clientId);
+
+	/**
+	 * Create or replace the exchange policy of the policy's OAuth client; a replacement carries the current etag.
+	 */
+	public OAuthClientTokenExchangePolicy putExchangePolicy(Long userId, OAuthClientTokenExchangePolicy policy);
+
+	/**
+	 * Delete an OAuth client's exchange policy, if it has one.
+	 */
+	public void deleteExchangePolicy(Long userId, String clientId);
 	
 	/**
 	 * 
@@ -142,15 +159,18 @@ public interface OpenIDConnectService {
 	/**
 	 * 
 	 * @param verifiedClientId
-	 * @param grantType
+	 * @param grantType the grant_type parameter: the name of an {@link OAuthGrantType}, or for
+	 *        {@link OAuthGrantType#token_exchange} its RFC 8693 URN
 	 * @param authorizationCode
 	 * @param redirectUri
 	 * @param refreshToken
 	 * @param scope
+	 * @param subjectToken
+	 * @param subjectTokenType
 	 * @return
 	 */
-	public OIDCTokenResponse getTokenResponse(String verifiedClientId, OAuthGrantType grantType, String authorizationCode, 
-			String redirectUri, String refreshToken, String scope, String oauthEndpoint);
+	public OIDCTokenResponse getTokenResponse(String verifiedClientId, String grantType, String authorizationCode,
+			String redirectUri, String refreshToken, String scope, String subjectToken, String subjectTokenType, String oauthEndpoint);
 		
 	/**
 	 * 

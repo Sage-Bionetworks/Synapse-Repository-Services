@@ -1,11 +1,18 @@
 package org.sagebionetworks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Properties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -216,4 +223,77 @@ public class StackConfigurationImplUnitTest {
 		assertEquals("https://md2html.prod.sagebase.org/md2html", config.getMarkdownServiceEndpoint());
 	}
 
+	@Test
+	public void testGetStackIssuerWithStackTemplate() {
+		when(mockProperties.getProperty("org.sagebionetworks.oauth.stack.issuer")).thenReturn("https://repo-prod.%s.sagebase.org/auth/v1");
+		when(mockProperties.getProperty("org.sagebionetworks.stack")).thenReturn("prod");
+		// call under test
+		assertEquals("https://repo-prod.prod.sagebase.org/auth/v1", config.getStackIssuer());
+	}
+
+	@Test
+	public void testGetOpenSearchEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.opensearch.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.getOpenSearchEnabled());
+	}
+
+	@Test
+	public void testGetBedrockEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.bedrock.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.getBedrockEnabled());
+	}
+
+	@Test
+	public void testGetGridWebsocketEnabledWithFalse() {
+		when(mockProperties.getProperty("org.sagebionetworks.grid.websocket.enabled")).thenReturn("false");
+		// call under test
+		assertFalse(config.getGridWebsocketEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithTrue() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("true");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithFalse() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn(" FALSE ");
+		// call under test
+		assertFalse(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithFalseOnProduction() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("prod");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+		verify(mockProperties, never()).getProperty("org.sagebionetworks.request.throttle.enabled");
+	}
+
+	@Test
+	public void testGetRequestThrottleEnabledWithMistypedValue() {
+		when(mockProperties.getProperty(StackConstants.STACK_PROPERTY_NAME)).thenReturn("dev");
+		when(mockProperties.getProperty("org.sagebionetworks.request.throttle.enabled")).thenReturn("flase");
+		// call under test
+		assertTrue(config.getRequestThrottleEnabled());
+	}
+
+	@Test
+	public void testIntegrationSwitchesDefaultToEnabled() throws IOException {
+		Properties defaults = new Properties();
+		try (InputStream in = getClass().getResourceAsStream(ConfigurationPropertiesImpl.DEFAULT_PROPERTIES_FILENAME)) {
+			defaults.load(in);
+		}
+
+		for (String key : Arrays.asList("org.sagebionetworks.opensearch.enabled", "org.sagebionetworks.bedrock.enabled",
+				"org.sagebionetworks.grid.websocket.enabled", "org.sagebionetworks.request.throttle.enabled")) {
+			assertEquals("true", defaults.getProperty(key), key);
+		}
+	}
 }

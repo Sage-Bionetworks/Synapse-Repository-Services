@@ -9,6 +9,22 @@
 			"type": "string",
 			"$ref": "org.sagebionetworks.repo.model.auth.IdentityProviderName",
 			"description": "The name of the identity provider that authenticated the caller, either SYNAPSE or an OAuthProvider, taken from the access token presented with the request. Absent when nothing authenticated the caller."
+		},
+		"actorClientId": {
+			"type": "string",
+			"description": "The ID of the OAuth client acting for the caller, named by the 'act' claim of a TaskRun's access token. Absent when the caller presented no such token."
+		},
+		"taskId": {
+			"type": "integer",
+			"description": "The ID of the task of the TaskRun the caller's access token is bound to, from its 'synapse_task_id' claim. Absent when the caller presented no such token."
+		},
+		"taskRunId": {
+			"type": "integer",
+			"description": "The ID of the TaskRun the caller's access token is bound to, from its 'synapse_run_id' claim. Absent when the caller presented no such token."
+		},
+		"traceparent": {
+			"type": "string",
+			"description": "The W3C Trace Context traceparent of the call, from its traceparent header when that is valid, downgraded to version 00 when of a higher version, or else a new trace. Absent for work that does not arise from a web service request."
 		}
 	}
 }

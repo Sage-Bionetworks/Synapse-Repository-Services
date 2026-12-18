@@ -101,7 +101,7 @@ public class WebhookMessageDispatcherUnitTest {
 	@BeforeEach
 	public void before() {
 		when(mockConfig.getStackInstance()).thenReturn("123");
-		when(mockConfig.getStack()).thenReturn("dev");
+		when(mockConfig.getStackIssuer()).thenReturn("https://repo-prod.dev.sagebase.org/auth/v1");
 		
 		// This is automatically invoked by spring
 		dispatcher.configure(mockConfig);

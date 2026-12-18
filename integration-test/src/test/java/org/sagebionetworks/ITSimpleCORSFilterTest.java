@@ -2,6 +2,7 @@ package org.sagebionetworks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -41,7 +42,8 @@ public class ITSimpleCORSFilterTest {
     }
 
     @Test
-    public void testResponseHasCORSOnThrottle() throws Exception {
+    public void testResponseHasCORSOnThrottle(StackConfiguration config) throws Exception {
+        assumeTrue(config.getRequestThrottleEnabled());
         StringBuilder urlBuilder = new StringBuilder(StackConfigurationSingleton.singleton().getRepositoryServiceEndpoint());
         urlBuilder.append("/version");
         SimpleHttpRequest request = new SimpleHttpRequest();

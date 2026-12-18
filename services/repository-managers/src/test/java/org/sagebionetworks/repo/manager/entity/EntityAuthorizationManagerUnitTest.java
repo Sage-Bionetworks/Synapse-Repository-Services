@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_YOU_LACK_ACCESS_TO_REQUESTED_ENTITY_TEMPLATE;
 
@@ -44,6 +45,7 @@ import org.sagebionetworks.repo.model.dbo.entity.UserEntityPermissionsState;
 import org.sagebionetworks.repo.model.dbo.entity.UsersEntityPermissionsDao;
 import org.sagebionetworks.repo.model.dbo.file.download.v2.FileActionRequired;
 import org.sagebionetworks.repo.model.download.AuthenticateWithIdentityProvider;
+import org.sagebionetworks.repo.model.download.DownloadViaDelegatedClient;
 import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.download.EnableTwoFa;
@@ -1136,6 +1138,293 @@ public class EntityAuthorizationManagerUnitTest {
 		assertEquals(expected, result);
 
 		verify(manager).batchHasAccess(userInfo, entityIds, ACCESS_TYPE.DOWNLOAD);
+	}
+
+	@Test
+	public void testGetActionsRequiredForDownloadWithApprovedDelegatedClientRestrictionAndNoActor() {
+		EntityAuthorizationManagerImpl manager = entityAuthManager;
+
+		doReturn(List.of(new UsersEntityAccessInfo(accessContext, AuthorizationStatus.accessDenied("no")))).when(manager)
+				.batchHasAccess(userInfo, entityIds, ACCESS_TYPE.DOWNLOAD);
+
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withIsUnmet(false).withRequirementId(321L),
+				new UsersRequirementStatus().withIsUnmet(false).withRequirementId(432L).withDelegatedClientIds(List.of("1001", "1002"))));
+		userInfo.setContext(new CallersContext().setSessionId("session"));
+
+		// Downloading through an accepted client is all the user can do, so download permission is not suggested
+		List<FileActionRequired> expected = List.of(
+			new FileActionRequired().withFileId(entityIdLong)
+				.withAction(new DownloadViaDelegatedClient().setAccessRequirementId(432L).setDelegatedClientIds(List.of("1001", "1002")))
+		);
+
+		// Call under test
+		List<FileActionRequired> result = manager.getActionsRequiredForDownload(userInfo, entityIds);
+
+		assertEquals(expected, result);
+	}
+
+	@Test
+	public void testGetActionsRequiredForDownloadWithUnmetDelegatedClientRestrictionAndNoActor() {
+		EntityAuthorizationManagerImpl manager = entityAuthManager;
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withIsUnmet(true).withRequirementId(432L).withDelegatedClientIds(List.of("1001"))));
+		accessContext.withRestrictionStatus(restrictionStatus);
+		userInfo.setContext(null);
+
+		doReturn(List.of(new UsersEntityAccessInfo(accessContext, AuthorizationStatus.accessDenied("no")))).when(manager)
+				.batchHasAccess(userInfo, entityIds, ACCESS_TYPE.DOWNLOAD);
+
+		List<FileActionRequired> expected = List.of(
+			new FileActionRequired().withFileId(entityIdLong)
+				.withAction(new MeetAccessRequirement().setAccessRequirementId(432L)),
+			new FileActionRequired().withFileId(entityIdLong)
+				.withAction(new DownloadViaDelegatedClient().setAccessRequirementId(432L).setDelegatedClientIds(List.of("1001")))
+		);
+
+		// Call under test
+		List<FileActionRequired> result = manager.getActionsRequiredForDownload(userInfo, entityIds);
+
+		assertEquals(expected, result);
+	}
+
+	@Test
+	public void testGetActionsRequiredForDownloadWithApprovedDelegatedClientRestrictionAndListedActor() {
+		EntityAuthorizationManagerImpl manager = entityAuthManager;
+
+		doReturn(List.of(new UsersEntityAccessInfo(accessContext, AuthorizationStatus.accessDenied("no")))).when(manager)
+				.batchHasAccess(userInfo, entityIds, ACCESS_TYPE.DOWNLOAD);
+
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withIsUnmet(false).withRequirementId(432L).withDelegatedClientIds(List.of("1001"))));
+		userInfo.setContext(new CallersContext().setActorClientId("1001"));
+
+		List<FileActionRequired> expected = List.of(
+			new FileActionRequired().withFileId(entityIdLong)
+				.withAction(new RequestDownload().setBenefactorId(benefactorId))
+		);
+
+		// Call under test
+		List<FileActionRequired> result = manager.getActionsRequiredForDownload(userInfo, entityIds);
+
+		assertEquals(expected, result);
+	}
+
+	@Test
+	public void testGetActionsRequiredForDownloadWithAdminAndUnmetTwoFaAndDelegatedClientRestrictions() {
+		EntityAuthorizationManagerImpl manager = entityAuthManager;
+		UserInfo admin = createAdmin();
+		admin.setContext(new CallersContext().setSessionId("session"));
+		restrictionStatus.withRestrictionStatus(List.of(
+				new UsersRequirementStatus().withIsUnmet(true).withRequirementId(321L).withIsTwoFaRequired(true)
+						.withIdentityProviders(List.of(IdentityProviderName.NIH_RESEARCHER_AUTH_SERVICE)),
+				new UsersRequirementStatus().withIsUnmet(true).withRequirementId(432L).withDelegatedClientIds(List.of("1001"))));
+		accessContext.withRestrictionStatus(restrictionStatus);
+
+		doReturn(List.of(new UsersEntityAccessInfo(accessContext, AuthorizationStatus.accessDenied("no")))).when(manager)
+				.batchHasAccess(admin, entityIds, ACCESS_TYPE.DOWNLOAD);
+
+		// Once the delegated client requirement is met, the administrator's grant excuses every other requirement
+		List<FileActionRequired> expected = List.of(
+			new FileActionRequired().withFileId(entityIdLong)
+				.withAction(new MeetAccessRequirement().setAccessRequirementId(432L)),
+			new FileActionRequired().withFileId(entityIdLong)
+				.withAction(new DownloadViaDelegatedClient().setAccessRequirementId(432L).setDelegatedClientIds(List.of("1001")))
+		);
+
+		// Call under test
+		List<FileActionRequired> result = manager.getActionsRequiredForDownload(admin, entityIds);
+
+		assertEquals(expected, result);
+	}
+
+	/**
+	 * Stubs the permission and restriction state of the entity for the given user, with the given requirements on it.
+	 */
+	private void setupDownloadState(UserInfo user, UsersRequirementStatus... requirements) {
+		UsersRestrictionStatus restrictions = new UsersRestrictionStatus().withSubjectId(entityIdLong).withUserId(user.getId())
+				.withRestrictionStatus(List.of(requirements));
+		when(mockUsersEntityPermissionsDao.getEntityPermissionsAsMap(user, entityIds)).thenReturn(mapIdToState);
+		when(mockAccessRestrictionStatusDao.getEntityStatusAsMap(entityIds, user.getId(), user.getGroups()))
+				.thenReturn(Map.of(entityIdLong, restrictions));
+	}
+
+	private UserInfo createAdmin() {
+		UserInfo admin = new UserInfo(true, 999L, AuthorizationConstants.DEFAULT_REALM_ID);
+		admin.getGroups().add(admin.getId());
+		return admin;
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedDelegatedClientArAndSession() {
+		permissionsState.withHasDownload(true);
+		userInfo.setContext(new CallersContext().setSessionId("session"));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedDelegatedClientArAndRunTokenWithoutActor() {
+		permissionsState.withHasDownload(true);
+		// The run-as user's own run token is bound to a run but names no actor
+		userInfo.setContext(new CallersContext().setSessionId("session").setTaskId(11L).setTaskRunId(22L));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedDelegatedClientArAndListedActor() {
+		permissionsState.withHasDownload(true);
+		userInfo.setContext(new CallersContext().setActorClientId("1001").setTaskId(11L).setTaskRunId(22L));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false)
+				.withDelegatedClientIds(List.of("1001", "1002")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithExemptDelegatedClientArAndListedActor() {
+		permissionsState.withHasDownload(true).withHasUpdate(true).withHasDelete(true);
+		userInfo.setContext(new CallersContext().setActorClientId("1001"));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true)
+				.withIsExemptionEligible(true).withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithUnmetDelegatedClientArAndListedActor() {
+		permissionsState.withHasDownload(true);
+		userInfo.setContext(new CallersContext().setActorClientId("1001"));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedDelegatedClientArAndUnlistedActor() {
+		permissionsState.withHasDownload(true);
+		userInfo.setContext(new CallersContext().setActorClientId("1003"));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false)
+				.withDelegatedClientIds(List.of("1001", "1002")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedDelegatedClientArAsAdminAndSession() {
+		UserInfo admin = createAdmin();
+		admin.setContext(new CallersContext().setSessionId("session"));
+		setupDownloadState(admin, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(admin, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithUnmetDelegatedClientArAsAdminAndListedActor() {
+		UserInfo admin = createAdmin();
+		admin.setContext(new CallersContext().setActorClientId("1001"));
+		setupDownloadState(admin, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(admin, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedDelegatedClientArAsAdminAndListedActor() {
+		UserInfo admin = createAdmin();
+		admin.setContext(new CallersContext().setActorClientId("1001"));
+		setupDownloadState(admin, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(admin, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		// The run's access token carries none of its user's administrator powers, so it needs DOWNLOAD
+		assertEquals(AuthorizationStatus.accessDenied(String.format(ERR_MSG_YOU_LACK_ACCESS_TO_REQUESTED_ENTITY_TEMPLATE, ACCESS_TYPE.DOWNLOAD)),
+				status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithExemptDelegatedClientArAsAdminAndListedActor() {
+		UserInfo admin = createAdmin();
+		permissionsState.withHasUpdate(true).withHasDelete(true).withHasDownload(true);
+		admin.setContext(new CallersContext().setActorClientId("1001"));
+		setupDownloadState(admin, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true)
+				.withIsExemptionEligible(true).withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(admin, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithDelegatedClientArAsFileCreatorAndSession() {
+		// The creator of a file is not approved for a delegated client requirement by creating it
+		permissionsState.withHasDownload(true).withEntityCreatedBy(userInfo.getId());
+		userInfo.setContext(new CallersContext().setSessionId("session"));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true)
+				.withDelegatedClientIds(List.of("1001")));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithUnmetOrdinaryArAsAdmin() {
+		UserInfo admin = createAdmin();
+		admin.setContext(new CallersContext().setSessionId("session"));
+		setupDownloadState(admin, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(true));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(admin, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
+	}
+
+	@Test
+	public void testHasAccessDownloadWithApprovedOrdinaryArAndSession() {
+		permissionsState.withHasDownload(true);
+		userInfo.setContext(new CallersContext().setSessionId("session"));
+		setupDownloadState(userInfo, new UsersRequirementStatus().withRequirementId(1L).withIsUnmet(false));
+
+		// call under test
+		AuthorizationStatus status = entityAuthManager.hasAccess(userInfo, entityId, ACCESS_TYPE.DOWNLOAD);
+
+		assertEquals(AuthorizationStatus.authorized(), status);
 	}
 
 	@Test

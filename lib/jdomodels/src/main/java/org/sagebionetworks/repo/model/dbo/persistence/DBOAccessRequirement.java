@@ -8,6 +8,7 @@ import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_R
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_CREATED_BY;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_CREATED_ON;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_CURRENT_REVISION_NUMBER;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_ETAG;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS;
@@ -44,6 +45,7 @@ public class DBOAccessRequirement implements MigratableDatabaseObject<DBOAccessR
 	private Long currentRevNumber;
 	private Boolean isTwoFaRequired;
 	private String identityProviders;
+	private String delegatedClientIds;
 	
 	private static FieldColumn[] FIELDS = new FieldColumn[] {
 		new FieldColumn("id", COL_ACCESS_REQUIREMENT_ID, true).withIsBackupId(true),
@@ -55,7 +57,8 @@ public class DBOAccessRequirement implements MigratableDatabaseObject<DBOAccessR
 		new FieldColumn("accessType", COL_ACCESS_REQUIREMENT_ACCESS_TYPE),
 		new FieldColumn("concreteType", COL_ACCESS_REQUIREMENT_CONCRETE_TYPE),
 		new FieldColumn("isTwoFaRequired", COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED),
-		new FieldColumn("identityProviders", COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS)
+		new FieldColumn("identityProviders", COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS),
+		new FieldColumn("delegatedClientIds", COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS)
 	};
 
 	private static final MigratableTableTranslation<DBOAccessRequirement, DBOAccessRequirement> MIGRATION_MAPPER = new BasicMigratableTableTranslation<>() {
@@ -86,6 +89,7 @@ public class DBOAccessRequirement implements MigratableDatabaseObject<DBOAccessR
 				ar.setConcreteType(rs.getString(COL_ACCESS_REQUIREMENT_CONCRETE_TYPE));
 				ar.setIsTwoFaRequired(rs.getBoolean(COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED));
 				ar.setIdentityProviders(rs.getString(COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS));
+				ar.setDelegatedClientIds(rs.getString(COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS));
 				return ar;
 			}
 
@@ -206,10 +210,22 @@ public class DBOAccessRequirement implements MigratableDatabaseObject<DBOAccessR
 		this.identityProviders = identityProviders;
 	}
 
+	/**
+	 * @return The JSON array of the IDs of the OAuth clients that must act for an accessor, or null if
+	 *         the requirement does not restrict the client acting for the accessor.
+	 */
+	public String getDelegatedClientIds() {
+		return delegatedClientIds;
+	}
+
+	public void setDelegatedClientIds(String delegatedClientIds) {
+		this.delegatedClientIds = delegatedClientIds;
+	}
+
 	@Override
 	public int hashCode() {
 		return Objects.hash(accessType, concreteType, createdBy, createdOn, currentRevNumber, eTag, id, isTwoFaRequired,
-				identityProviders, name);
+				identityProviders, delegatedClientIds, name);
 	}
 
 	@Override
@@ -225,7 +241,8 @@ public class DBOAccessRequirement implements MigratableDatabaseObject<DBOAccessR
 				&& Objects.equals(createdBy, other.createdBy) && createdOn == other.createdOn
 				&& Objects.equals(currentRevNumber, other.currentRevNumber) && Objects.equals(eTag, other.eTag)
 				&& Objects.equals(id, other.id) && Objects.equals(isTwoFaRequired, other.isTwoFaRequired)
-				&& Objects.equals(identityProviders, other.identityProviders) && Objects.equals(name, other.name);
+				&& Objects.equals(identityProviders, other.identityProviders)
+				&& Objects.equals(delegatedClientIds, other.delegatedClientIds) && Objects.equals(name, other.name);
 	}
 
 	@Override

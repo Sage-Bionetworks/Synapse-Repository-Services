@@ -9,6 +9,10 @@
     {
       "name": "refresh_token",
       "description": "Refresh Token grant type"
+    },
+    {
+      "name": "token_exchange",
+      "description": "RFC 8693 Token Exchange grant type, sent as grant_type=urn:ietf:params:oauth:grant-type:token-exchange"
     }
   ]
 }

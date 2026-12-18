@@ -1,0 +1,25 @@
+{
+  "description": "A task to create, in the same project and with the same run-as user, when a run completes with the outcome SUCCEEDED. The new task has ExternalExecutionTaskProperties whose input is the completed run, and it is run immediately.",
+  "properties": {
+    "dataType": {
+      "type": "string",
+      "description": "The new task's dataType, which must contain '&#36;{batchId}'. '&#36;{sourceId}' is replaced with the source task's sourceId and '&#36;{batchId}' with the run's batchId. A submission whose dataType would exceed 256 characters is rejected."
+    },
+    "assigneePrincipalId": {
+      "type": "string",
+      "description": "Optional. The principal ID of the user or team assigned to the new task."
+    },
+    "executorId": {
+      "type": "string",
+      "description": "The ID of the TaskExecutorRegistration that runs the new task."
+    },
+    "heartbeatSeconds": {
+      "type": "integer",
+      "description": "Optional. The new task's heartbeatSeconds: the longest a RUNNING run of the new task may go without a change, from 600 to 86400 seconds; 600 when omitted."
+    },
+    "onErrorNotifyPrincipalId": {
+      "type": "string",
+      "description": "Optional. The new task's onErrorNotifyPrincipalId: the principal ID of the user or team, besides the run-as user, that Synapse messages when a run of the new task needs attention. The run-as user must be allowed to message this principal when they save the source task; a bootstrap group, such as all users, is refused."
+    }
+  }
+}

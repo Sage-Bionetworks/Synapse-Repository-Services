@@ -1,0 +1,38 @@
+{
+  "description": "One entry of a TaskRun's append-only history: what happened to the run, when, and whose request caused it.",
+  "properties": {
+    "eventId": {
+      "type": "integer",
+      "description": "The unique ID of this event."
+    },
+    "runId": {
+      "type": "integer",
+      "description": "The ID of the run."
+    },
+    "type": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskRunEventType",
+      "description": "What happened."
+    },
+    "occurredOn": {
+      "type": "string",
+      "description": "When it happened.",
+      "format": "date-time"
+    },
+    "principalId": {
+      "type": "string",
+      "description": "Optional. The principal ID of the user whose request caused the event; absent when Synapse caused it on its own."
+    },
+    "attempt": {
+      "type": "integer",
+      "description": "For INVOCATION_ATTEMPTED, the number of the attempt, starting at 1."
+    },
+    "httpStatus": {
+      "type": "integer",
+      "description": "For INVOCATION_ATTEMPTED, the HTTP status of the executor's answer; absent when the executor did not answer."
+    },
+    "message": {
+      "type": "string",
+      "description": "Optional. At most 1024 characters: the executor's message for STATUS_REPORTED, the reason for NEEDS_ATTENTION and NEXT_TASK_FAILED, the outcome for COMPLETED."
+    }
+  }
+}

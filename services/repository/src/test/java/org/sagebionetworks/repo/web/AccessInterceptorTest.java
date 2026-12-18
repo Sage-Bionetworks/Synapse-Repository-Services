@@ -11,10 +11,13 @@ import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,8 +31,11 @@ import org.sagebionetworks.repo.manager.audit.AccessRecorder;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.model.AuthenticationMethod;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
+import org.sagebionetworks.repo.model.TraceParentThreadLocal;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.audit.AccessRecord;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.util.TestClock;
 import org.sagebionetworks.util.VirtualMachineIdProvider;
 
@@ -109,6 +115,43 @@ public class AccessInterceptorTest {
 		when(mockConfiguration.getStack()).thenReturn(stack);
 		when(mockClock.currentTimeMillis()).thenReturn(1704924598760L, 1704924598860L);
 	}
+
+	@AfterEach
+	public void after() {
+		CallersContextThreadLocal.clear();
+	}
+
+	@Test
+	public void testPreHandleWithActorClientId() throws Exception {
+		CallersContextThreadLocal.set(userId, new CallersContext().setActorClientId("1001"));
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		verify(mockRecorder).save(recordCaptor.capture());
+
+		assertEquals("1001", recordCaptor.getValue().getActorClientId());
+	}
+
+	@Test
+	public void testPreHandleWithActorClientIdOfOtherPrincipal() throws Exception {
+		CallersContextThreadLocal.set(userId + 1, new CallersContext().setActorClientId("1001"));
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		verify(mockRecorder).save(recordCaptor.capture());
+
+		assertNull(recordCaptor.getValue().getActorClientId());
+	}
+
+	@Test
+	public void testPreHandleWithNoCallersContext() throws Exception {
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		verify(mockRecorder).save(recordCaptor.capture());
+
+		assertNull(recordCaptor.getValue().getActorClientId());
+	}
 	
 	
 	
@@ -131,6 +174,30 @@ public class AccessInterceptorTest {
 		verify(mockRecorder).save(recordCaptor.capture());
 		
 		assertNull(recordCaptor.getValue().getImpersonatingUserId());
+	}
+
+	@Test
+	public void testPreHandleWithTraceparent() throws Exception {
+		String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+		when(mockRequest.getHeader("traceparent")).thenReturn(traceparent);
+
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+
+		assertEquals(Optional.of(traceparent), TraceParentThreadLocal.getThreadsTraceParent());
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		assertEquals(Optional.empty(), TraceParentThreadLocal.getThreadsTraceParent());
+	}
+
+	@Test
+	public void testPreHandleWithoutTraceparent() throws Exception {
+		// call under test
+		interceptor.preHandle(mockRequest, mockResponse, mockHandler);
+
+		String traceparent = TraceParentThreadLocal.getThreadsTraceParent().get();
+		assertTrue(Pattern.matches("00-[0-9a-f]{32}-[0-9a-f]{16}-01", traceparent), traceparent);
+		interceptor.afterCompletion(mockRequest, mockResponse, mockHandler, null);
+		assertEquals(Optional.empty(), TraceParentThreadLocal.getThreadsTraceParent());
 	}
 
 	@Test

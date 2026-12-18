@@ -794,6 +794,12 @@ public interface StackConfiguration {
 	public String getMarkdownServiceEndpoint();
 
 	/**
+	 * @return the issuer of the stack's own tokens, the URL of its OIDC discovery document without
+	 *         '/.well-known/openid-configuration': of webhook message tokens and of every token of a TaskRun
+	 */
+	public String getStackIssuer();
+
+	/**
 	 * @return the Synapse base URL
 	 */
 	public String getSynapseBaseUrl();
@@ -1004,4 +1010,28 @@ public interface StackConfiguration {
 	 * @return The Claude Opus model ID.
 	 */
 	String getModelIdClaudeOpus();
+
+	/**
+	 * @return false when the stack has no OpenSearch Serverless collection or OpenSearch domain, so search clients are
+	 *         built without looking either up and every search call fails.
+	 */
+	boolean getOpenSearchEnabled();
+
+	/**
+	 * @return false when the stack has no Bedrock agents or AgentCore resources, so they are not looked up at
+	 *         startup and the AI agent features are unavailable.
+	 */
+	boolean getBedrockEnabled();
+
+	/**
+	 * @return false when the stack has no API Gateway websocket API for the grid, so it is not looked up at startup and
+	 *         real-time grid sessions are unavailable.
+	 */
+	boolean getGridWebsocketEnabled();
+
+	/**
+	 * @return false, only on a stack other than production whose property is "false" (trimmed, in any case), to turn
+	 *         off the per-user request throttles, for a stack with a single developer.
+	 */
+	boolean getRequestThrottleEnabled();
 }

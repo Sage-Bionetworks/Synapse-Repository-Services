@@ -14,9 +14,9 @@ import org.sagebionetworks.repo.manager.oauth.ValidatedAccessToken;
 import org.sagebionetworks.repo.model.AuthenticationMethod;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
-import org.sagebionetworks.repo.model.IdentityProviderThreadLocal;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.RealmDao;
-import org.sagebionetworks.repo.model.auth.IdentityProviderName;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.web.ForbiddenException;
 import org.sagebionetworks.repo.web.OAuthException;
 import org.sagebionetworks.util.ThreadLocalProvider;
@@ -75,7 +75,7 @@ public class AuthenticationFilter implements Filter {
 		}
 		
 		Long userId = null;
-		IdentityProviderName identityProvider = null;
+		CallersContext callersContext = null;
 		String impersonatingUserId = null;
 		boolean isAnonymous = false;
 
@@ -84,7 +84,11 @@ public class AuthenticationFilter implements Filter {
 					// validate token and get userid parameter
 					ValidatedAccessToken validatedAccessToken = oidcManager.validateAccessToken(accessToken);
 					userId = Long.parseLong(validatedAccessToken.userId());
-					identityProvider = validatedAccessToken.identityProvider();
+					callersContext = new CallersContext()
+							.setIdentityProvider(validatedAccessToken.identityProvider())
+							.setActorClientId(validatedAccessToken.actorClientId())
+							.setTaskId(validatedAccessToken.taskId())
+							.setTaskRunId(validatedAccessToken.taskRunId());
 					impersonatingUserId = validatedAccessToken.impersonatingUserId();
 					if (authenticationMethod == null) { // accessToken came in as sessionToken
 						authenticationMethod = AuthenticationMethod.BEARERTOKEN;
@@ -115,10 +119,11 @@ public class AuthenticationFilter implements Filter {
 
 		// Put the userId on thread local, so this thread always knows who is calling
 		currentUserIdThreadLocal.set(userId);
-		// Likewise the identity provider, which UserInfo picks up as it is built so that an
-		// authorization decision anywhere in this request can see how the caller authenticated.
-		if (identityProvider!=null) {
-			IdentityProviderThreadLocal.set(userId, identityProvider);
+		// Likewise what the token says about the caller, which UserInfo picks up as it is built so that an
+		// authorization decision anywhere in this request can see how the caller authenticated and which
+		// client acts for them.
+		if (callersContext!=null) {
+			CallersContextThreadLocal.set(userId, callersContext);
 		}
 		
 		// Pass the request along, including the user Id and access token
@@ -141,7 +146,7 @@ public class AuthenticationFilter implements Filter {
 		} finally {
 			// not strictly necessary, but just in case
 			currentUserIdThreadLocal.set(null);
-			IdentityProviderThreadLocal.clear();
+			CallersContextThreadLocal.clear();
 		}
 	}
 

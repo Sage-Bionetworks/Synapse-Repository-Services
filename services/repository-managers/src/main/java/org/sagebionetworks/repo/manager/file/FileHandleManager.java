@@ -23,6 +23,7 @@ import org.sagebionetworks.repo.web.FileHandleLinkedException;
 import org.sagebionetworks.repo.web.NotFoundException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
 import java.util.Date;
 import java.util.List;
@@ -52,6 +53,15 @@ public interface FileHandleManager {
 	 * @throws DatastoreException 
 	 */
 	FileHandle getRawFileHandle(UserInfo userInfo, String handleId) throws DatastoreException, NotFoundException;
+
+	/**
+	 * Get a file handle whose content the server will read for the user, as a CSV upload to a table does. Only the
+	 * creator of the FileHandle, or an admin, can access it, and only when its storage does not require entity
+	 * authorization, since the content then reaches the caller through no entity.
+	 * 
+	 * @throws UnauthorizedException if the user may not access the file handle
+	 */
+	FileHandle getRawFileHandleForContentRead(UserInfo userInfo, String handleId);
 
 	/**
 	 * Gets the raw file handle. Note that this method does not check authorization, and should only be used for
@@ -270,6 +280,16 @@ public interface FileHandleManager {
 	 * @return
 	 */
 	String downloadFileToString(String fileHandleId) throws IOException;
+
+	/**
+	 * Opens an S3 file's content, decompressed when its Content-Encoding is gzip. The caller closes the stream.
+	 *
+	 * @throws IllegalArgumentException if the file handle is not an S3 file handle
+	 * @throws IOException              if the content cannot be read; when its Content-Encoding is gzip but the content
+	 *                                  is not valid gzip, this method or a read of the stream throws a
+	 *                                  {@link java.util.zip.ZipException} or {@link java.io.EOFException}
+	 */
+	InputStream openDecoded(String fileHandleId) throws IOException;
 
 	/**
 	 * 

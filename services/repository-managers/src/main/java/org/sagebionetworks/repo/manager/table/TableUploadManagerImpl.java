@@ -42,7 +42,7 @@ public class TableUploadManagerImpl implements TableUploadManager {
 		File tempFile = null;
 		try{
 			// Get the filehandle
-			S3FileHandle fileHandle = (S3FileHandle) fileHandleManager.getRawFileHandle(user, request.getUploadFileHandleId());
+			S3FileHandle fileHandle = (S3FileHandle) fileHandleManager.getRawFileHandleForContentRead(user, request.getUploadFileHandleId());
 			if(fileHandle.getContentSize() == null) {
 				throw new IllegalArgumentException("File content size cannot be null.");
 			}

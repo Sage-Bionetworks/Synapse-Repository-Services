@@ -63,7 +63,14 @@ public class AuthorizationUtils {
 		}
 	}
 	
+	/**
+	 * @return whether the user is an administrator or a member of the Access and Compliance Team; a caller that a client
+	 *         acts for never is, so that a delegated access token carries none of the user's ACT powers
+	 */
 	public static boolean isACTTeamMemberOrAdmin(UserInfo userInfo) throws DatastoreException, UnauthorizedException {
+		if (userInfo.getActorClientId().isPresent()) {
+			return false;
+		}
 		if (userInfo.isAdmin()) {
 			return true;
 		}

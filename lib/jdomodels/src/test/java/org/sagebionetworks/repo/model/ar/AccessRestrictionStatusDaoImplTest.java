@@ -689,6 +689,110 @@ public class AccessRestrictionStatusDaoImplTest {
 		), Set.copyOf(results.get(0).getAccessRestrictions()));
 	}
 
+	@Test
+	public void testGetEntityStatusWithApprovedRestrictionAndDelegatedClientIds() {
+		setupNodeHierarchy(userTwoId);
+
+		ManagedACTAccessRequirement managedAr = managedHelper.create(ar -> {
+			ar.setCreatedBy(userThreeId.toString());
+			ar.getSubjectIds().get(0).setId(project.getId());
+			ar.setDelegatedClientIds(new ArrayList<>(List.of("1001", "1002")));
+		});
+		// A second requirement without any delegated client restriction
+		ManagedACTAccessRequirement unrestrictedAr = managedHelper.create(ar -> {
+			ar.setCreatedBy(userThreeId.toString());
+			ar.getSubjectIds().get(0).setId(project.getId());
+		});
+
+		accessApprovalHelper.create(a -> {
+			a.setCreatedBy(userThreeId.toString());
+			a.setSubmitterId(userTwoId.toString());
+			a.setRequirementId(managedAr.getId());
+			a.setRequirementVersion(managedAr.getVersionNumber());
+			a.setState(ApprovalState.APPROVED);
+			a.setAccessorId(userOneId.toString());
+		});
+
+		Long subjectId = KeyFactory.stringToKey(project.getId());
+
+		// call under test
+		List<UsersRestrictionStatus> results = new ArrayList<>(
+				accessRestrictionStatusDao.getEntityStatusAsMap(List.of(subjectId), userOneId, Set.of(userOneId)).values());
+
+		assertEquals(1, results.size());
+		assertEquals(Set.of(
+				new UsersRequirementStatus()
+						.withRequirementId(managedAr.getId())
+						.withRequirementType(AccessRequirementType.MANAGED_ATC)
+						.withIsUnmet(false)
+						.withIsTwoFaRequired(false)
+						.withDelegatedClientIds(List.of("1001", "1002"))
+						.withIsExemptionEligible(false),
+				new UsersRequirementStatus()
+						.withRequirementId(unrestrictedAr.getId())
+						.withRequirementType(AccessRequirementType.MANAGED_ATC)
+						.withIsUnmet(true)
+						.withIsTwoFaRequired(false)
+						.withDelegatedClientIds(List.of())
+						.withIsExemptionEligible(false)
+		), Set.copyOf(results.get(0).getAccessRestrictions()));
+	}
+
+	@Test
+	public void testGetEntityStatusWithDelegatedClientIdsAsFileCreator() {
+		setupNodeHierarchy(userTwoId);
+
+		ManagedACTAccessRequirement delegatedClientAr = managedHelper.create(ar -> {
+			ar.setCreatedBy(userThreeId.toString());
+			ar.getSubjectIds().get(0).setId(project.getId());
+			ar.setDelegatedClientIds(new ArrayList<>(List.of("1001")));
+		});
+		ManagedACTAccessRequirement ordinaryAr = managedHelper.create(ar -> {
+			ar.setCreatedBy(userThreeId.toString());
+			ar.getSubjectIds().get(0).setId(project.getId());
+		});
+
+		List<Long> subjectIds = KeyFactory.stringToKey(Arrays.asList(file.getId(), folder.getId()));
+
+		// call under test
+		List<UsersRestrictionStatus> results = new ArrayList<>(
+				accessRestrictionStatusDao.getEntityStatusAsMap(subjectIds, userTwoId, Set.of(userTwoId)).values());
+
+		assertEquals(2, results.size());
+		// The creator of a file is approved for the ordinary requirement, but not for the delegated client one
+		assertEquals(Set.of(
+				new UsersRequirementStatus()
+						.withRequirementId(delegatedClientAr.getId())
+						.withRequirementType(AccessRequirementType.MANAGED_ATC)
+						.withIsUnmet(true)
+						.withIsTwoFaRequired(false)
+						.withDelegatedClientIds(List.of("1001"))
+						.withIsExemptionEligible(false),
+				new UsersRequirementStatus()
+						.withRequirementId(ordinaryAr.getId())
+						.withRequirementType(AccessRequirementType.MANAGED_ATC)
+						.withIsUnmet(false)
+						.withIsTwoFaRequired(false)
+						.withIsExemptionEligible(false)
+		), Set.copyOf(results.get(0).getAccessRestrictions()));
+		// Creating a folder approves the creator for neither
+		assertEquals(Set.of(
+				new UsersRequirementStatus()
+						.withRequirementId(delegatedClientAr.getId())
+						.withRequirementType(AccessRequirementType.MANAGED_ATC)
+						.withIsUnmet(true)
+						.withIsTwoFaRequired(false)
+						.withDelegatedClientIds(List.of("1001"))
+						.withIsExemptionEligible(false),
+				new UsersRequirementStatus()
+						.withRequirementId(ordinaryAr.getId())
+						.withRequirementType(AccessRequirementType.MANAGED_ATC)
+						.withIsUnmet(true)
+						.withIsTwoFaRequired(false)
+						.withIsExemptionEligible(false)
+		), Set.copyOf(results.get(1).getAccessRestrictions()));
+	}
+
 	/**
 	 * Test eligible exemption for user.
 	 */

@@ -34,8 +34,11 @@ import org.sagebionetworks.ids.IdType;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
 import org.sagebionetworks.repo.model.BucketAndKey;
 import org.sagebionetworks.repo.model.DatastoreException;
+import org.sagebionetworks.repo.model.EntityType;
+import org.sagebionetworks.repo.model.Node;
 import org.sagebionetworks.repo.model.ObjectType;
 import org.sagebionetworks.repo.model.StorageLocationDAO;
+import org.sagebionetworks.repo.model.NodeDAO;
 import org.sagebionetworks.repo.model.dao.FileHandleMetadataType;
 import org.sagebionetworks.repo.model.dbo.DBOBasicDao;
 import org.sagebionetworks.repo.model.dbo.FileMetadataUtils;
@@ -45,10 +48,17 @@ import org.sagebionetworks.repo.model.file.ExternalObjectStoreFileHandle;
 import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.file.FileHandleResults;
 import org.sagebionetworks.repo.model.file.FileHandleStatus;
+import org.sagebionetworks.repo.model.file.GoogleCloudFileHandle;
 import org.sagebionetworks.repo.model.file.ProxyFileHandle;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.message.ChangeMessage;
 import org.sagebionetworks.repo.model.message.ChangeType;
+import org.sagebionetworks.repo.model.file.UploadType;
+import org.sagebionetworks.repo.model.jdo.KeyFactory;
+import org.sagebionetworks.repo.model.jdo.NodeTestUtils;
+import org.sagebionetworks.repo.model.project.ExternalObjectStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
+import org.sagebionetworks.repo.model.project.StorageLocationSetting;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
@@ -72,8 +82,11 @@ public class DBOFileHandleDaoImplTest {
 	private DBOChangeDAO changeDAO;
 	@Autowired
 	private StorageLocationDAO storageLocationDao;
+	@Autowired
+	private NodeDAO nodeDao;
 	
 	private List<Long> storageLocationsToDelete;
+	private List<String> nodesToDelete;
 	private String creatorUserGroupId;
 	private String creatorUserGroupId2;
 	private Long creatorUserGroupIdL;
@@ -83,6 +96,7 @@ public class DBOFileHandleDaoImplTest {
 	public void before(){
 		fileHandleDao.truncateTable();
 		storageLocationsToDelete = new LinkedList<>();
+		nodesToDelete = new LinkedList<>();
 		creatorUserGroupIdL = BOOTSTRAP_PRINCIPAL.THE_ADMIN_USER.getPrincipalId();
 		creatorUserGroupId = creatorUserGroupIdL.toString();
 		assertNotNull(creatorUserGroupId);
@@ -93,6 +107,9 @@ public class DBOFileHandleDaoImplTest {
 	
 	@AfterEach
 	public void after(){
+		for (String nodeId : nodesToDelete) {
+			nodeDao.deleteTree(nodeId, 100);
+		}
 		fileHandleDao.truncateTable();
 		for (Long storageLocationId : storageLocationsToDelete) {
 			storageLocationDao.delete(storageLocationId);
@@ -210,14 +227,148 @@ public class DBOFileHandleDaoImplTest {
 		List<String> allFileHandleId = Arrays.asList(meta3.getId(), meta1.getId(),	meta2.getId());
 		// Match to user one.
 		Set<String> expected = Sets.newHashSet(meta1.getId(), meta2.getId());
-		Set<String> createdByIds = fileHandleDao.getFileHandleIdsCreatedByUser(creatorUserGroupIdL, allFileHandleId);
+		Set<String> createdByIds = fileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(creatorUserGroupIdL, allFileHandleId);
 		assertEquals(expected, createdByIds);
 		
 		// Match to user two.
 		expected = Sets.newHashSet(meta3.getId());
-		createdByIds = fileHandleDao.getFileHandleIdsCreatedByUser(creatorUserGroupId2L, allFileHandleId);
+		createdByIds = fileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(creatorUserGroupId2L, allFileHandleId);
 		assertEquals(expected, createdByIds);
 		
+	}
+
+	private Long createStorageLocation(StorageLocationSetting setting, Boolean requireEntityAuthorization) {
+		setting.setUploadType(UploadType.S3);
+		setting.setRequireEntityAuthorization(requireEntityAuthorization);
+		setting.setCreatedBy(creatorUserGroupIdL);
+		setting.setCreatedOn(new Date());
+		Long id = storageLocationDao.create(setting);
+		storageLocationsToDelete.add(id);
+		return id;
+	}
+
+	private Long createExternalS3StorageLocation(String bucket, String baseKey, Boolean requireEntityAuthorization) {
+		ExternalS3StorageLocationSetting setting = new ExternalS3StorageLocationSetting();
+		setting.setBucket(bucket);
+		setting.setBaseKey(baseKey);
+		return createStorageLocation(setting, requireEntityAuthorization);
+	}
+
+	private S3FileHandle createS3FileHandle(String createdBy, Long storageLocationId, String bucket, String key) {
+		S3FileHandle handle = TestUtils.createS3FileHandle(createdBy, idGenerator.generateNewId(IdType.FILE_IDS).toString());
+		handle.setStorageLocationId(storageLocationId);
+		handle.setBucketName(bucket);
+		handle.setKey(key);
+		return handle;
+	}
+
+	@Test
+	public void testGetFileHandleIdsRequiringEntityAuthorizationWithMixedStorageLocations() {
+		Long protectedLocation = createExternalS3StorageLocation(UUID.randomUUID().toString(), null, true);
+		Long unprotectedLocation = createExternalS3StorageLocation(UUID.randomUUID().toString(), null, false);
+		Long defaultLocation = createExternalS3StorageLocation(UUID.randomUUID().toString(), null, null);
+		// An object store's creator never proved they own its bucket, so only its own files are protected
+		Long protectedObjectStore = createStorageLocation(new ExternalObjectStorageLocationSetting().setBucket("bucketName")
+				.setEndpointUrl("https://objects.example.com"), true);
+
+		S3FileHandle protectedOne = createS3FileHandle(creatorUserGroupId, protectedLocation, "bucketName", "key");
+		S3FileHandle protectedTwo = createS3FileHandle(creatorUserGroupId2, protectedLocation, "bucketName", "key");
+		S3FileHandle unprotected = createS3FileHandle(creatorUserGroupId, unprotectedLocation, "bucketName", "key");
+		S3FileHandle withDefault = createS3FileHandle(creatorUserGroupId, defaultLocation, "bucketName", "key");
+		S3FileHandle withoutLocation = createS3FileHandle(creatorUserGroupId, null, "bucketName", "key");
+		S3FileHandle inObjectStore = createS3FileHandle(creatorUserGroupId, protectedObjectStore, "bucketName", "key");
+		fileHandleDao.createBatch(List.of(protectedOne, protectedTwo, unprotected, withDefault, withoutLocation, inObjectStore));
+
+		List<String> ids = List.of(withoutLocation.getId(), protectedOne.getId(), unprotected.getId(), protectedTwo.getId(),
+				withDefault.getId(), inObjectStore.getId(), "-1");
+
+		// call under test
+		Set<String> result = fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(ids);
+
+		assertEquals(Set.of(protectedOne.getId(), protectedTwo.getId(), inObjectStore.getId()), result);
+	}
+
+	@Test
+	public void testGetFileHandleIdsRequiringEntityAuthorizationWithTwinLocation() {
+		String bucket = UUID.randomUUID().toString();
+		String wholeBucket = UUID.randomUUID().toString();
+		createExternalS3StorageLocation(bucket, "data", true);
+		createExternalS3StorageLocation(wholeBucket, null, true);
+		// The creator of the flagged location makes an unflagged twin on the same bucket
+		Long twin = createExternalS3StorageLocation(bucket, null, false);
+		Long elsewhere = createExternalS3StorageLocation(UUID.randomUUID().toString(), null, false);
+
+		S3FileHandle underBaseKey = createS3FileHandle(creatorUserGroupId, twin, bucket, "data/batch-1/a.csv");
+		S3FileHandle besideBaseKey = createS3FileHandle(creatorUserGroupId, twin, bucket, "data-other/a.csv");
+		S3FileHandle baseKeyItself = createS3FileHandle(creatorUserGroupId, twin, bucket, "data");
+		S3FileHandle outsideBaseKey = createS3FileHandle(creatorUserGroupId, twin, bucket, "other/a.csv");
+		S3FileHandle inWholeBucket = createS3FileHandle(creatorUserGroupId, elsewhere, wholeBucket, "any/a.csv");
+		S3FileHandle otherBucket = createS3FileHandle(creatorUserGroupId, elsewhere, UUID.randomUUID().toString(), "data/a.csv");
+		// A Google Cloud bucket of the same name is another bucket
+		GoogleCloudFileHandle otherProvider = TestUtils.createGoogleCloudFileHandle(creatorUserGroupId,
+				idGenerator.generateNewId(IdType.FILE_IDS).toString());
+		otherProvider.setBucketName(bucket);
+		otherProvider.setKey("data/batch-1/a.csv");
+		fileHandleDao.createBatch(List.of(underBaseKey, besideBaseKey, baseKeyItself, outsideBaseKey, inWholeBucket, otherBucket,
+				otherProvider));
+
+		List<String> ids = List.of(underBaseKey.getId(), besideBaseKey.getId(), baseKeyItself.getId(), outsideBaseKey.getId(),
+				inWholeBucket.getId(), otherBucket.getId(), otherProvider.getId());
+
+		// call under test
+		Set<String> result = fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(ids);
+
+		assertEquals(Set.of(underBaseKey.getId(), inWholeBucket.getId()), result);
+	}
+
+	@Test
+	public void testGetFileHandleIdsRequiringEntityAuthorizationWithEmptyList() {
+		// call under test
+		assertEquals(Collections.emptySet(), fileHandleDao.getFileHandleIdsRequiringEntityAuthorization(Collections.emptyList()));
+	}
+
+	@Test
+	public void testGetFileHandleIdsCreatedByUserNotRequiringEntityAuthorizationWithProtectedFiles() {
+		String bucket = UUID.randomUUID().toString();
+		Long protectedLocation = createExternalS3StorageLocation(bucket, "data", true);
+		Long twin = createExternalS3StorageLocation(bucket, null, false);
+
+		S3FileHandle inProtectedLocation = createS3FileHandle(creatorUserGroupId, protectedLocation, bucket, "data/a.csv");
+		S3FileHandle inTwinUnderBaseKey = createS3FileHandle(creatorUserGroupId, twin, bucket, "data/b.csv");
+		S3FileHandle inTwinOutsideBaseKey = createS3FileHandle(creatorUserGroupId, twin, bucket, "other/c.csv");
+		S3FileHandle otherCreator = createS3FileHandle(creatorUserGroupId2, twin, bucket, "other/d.csv");
+		fileHandleDao.createBatch(List.of(inProtectedLocation, inTwinUnderBaseKey, inTwinOutsideBaseKey, otherCreator));
+
+		List<String> ids = List.of(inProtectedLocation.getId(), inTwinUnderBaseKey.getId(), inTwinOutsideBaseKey.getId(),
+				otherCreator.getId());
+
+		// call under test
+		Set<String> result = fileHandleDao.getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(creatorUserGroupIdL, ids);
+
+		assertEquals(Set.of(inTwinOutsideBaseKey.getId()), result);
+	}
+
+	@Test
+	public void testIsDataFileOfAnotherEntityWithHandlesOnTheSameObject() {
+		S3FileHandle data = createS3FileHandle(creatorUserGroupId, null, "bucketName", "data/a.csv");
+		S3FileHandle sameObject = createS3FileHandle(creatorUserGroupId, null, "bucketName", "data/a.csv");
+		S3FileHandle otherObject = createS3FileHandle(creatorUserGroupId, null, "bucketName", "data/b.csv");
+		fileHandleDao.createBatch(List.of(data, sameObject, otherObject));
+		Node project = nodeDao.createNewNode(NodeTestUtils.createNew(UUID.randomUUID().toString(), creatorUserGroupIdL));
+		nodesToDelete.add(project.getId());
+		Node file = NodeTestUtils.createNew("a.csv", creatorUserGroupIdL, project.getId());
+		file.setNodeType(EntityType.file);
+		file.setFileHandleId(data.getId());
+		Long fileId = KeyFactory.stringToKey(nodeDao.createNewNode(file).getId());
+
+		// call under test
+		assertTrue(fileHandleDao.isDataFileOfAnotherEntity(data.getId(), null));
+		assertFalse(fileHandleDao.isDataFileOfAnotherEntity(data.getId(), fileId));
+		// another handle on the object of the entity's data file
+		assertTrue(fileHandleDao.isDataFileOfAnotherEntity(sameObject.getId(), null));
+		assertTrue(fileHandleDao.isDataFileOfAnotherEntity(sameObject.getId(), fileId + 1));
+		assertFalse(fileHandleDao.isDataFileOfAnotherEntity(sameObject.getId(), fileId));
+		assertFalse(fileHandleDao.isDataFileOfAnotherEntity(otherObject.getId(), null));
 	}
 	
 	@Test

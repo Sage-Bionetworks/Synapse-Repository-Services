@@ -49,9 +49,9 @@
 		},
 		"grant_types_supported": {
 			"type": "array",
-			"description": "List of the OAuth 2.0 grant types that Synapse supports.",
+			"description": "List of the OAuth 2.0 grant type values, as sent in the grant_type parameter, that Synapse supports.",
 			"items":{
-				"$ref": "org.sagebionetworks.repo.model.oauth.OAuthGrantType"
+				"type": "string"
 			}
 		},
 		"subject_types_supported": {

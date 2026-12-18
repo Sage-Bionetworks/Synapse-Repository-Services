@@ -115,10 +115,19 @@ public class StubFileMetadataDao implements FileHandleDao {
 	}
 
 	@Override
-	public Set<String> getFileHandleIdsCreatedByUser(Long createdById,
-			List<String> fileHandleIds) throws NotFoundException {
-		// TODO Auto-generated method stub
-		return null;
+	public Set<String> getFileHandleIdsCreatedByUserNotRequiringEntityAuthorization(Long createdById,
+			List<String> fileHandleIds) {
+		throw new UnsupportedOperationException();
+	}
+
+	@Override
+	public Set<String> getFileHandleIdsRequiringEntityAuthorization(List<String> fileHandleIds) {
+		throw new UnsupportedOperationException();
+	}
+
+	@Override
+	public boolean isDataFileOfAnotherEntity(String fileHandleId, Long entityId) {
+		throw new UnsupportedOperationException();
 	}
 
 	@Override

@@ -122,8 +122,12 @@ public class UserInfo {
 		this.creationDate = creationDate;
 	}
 
+	/**
+	 * @return whether the user is an administrator; a caller that a client acts for never is, so that a delegated
+	 *         access token carries none of the user's administrator powers
+	 */
 	public boolean isAdmin() {
-		return isAdmin;
+		return isAdmin && !getActorClientId().isPresent();
 	}
 	public void setCertified(boolean certified) {
 		this.isCertified = certified;
@@ -154,6 +158,14 @@ public class UserInfo {
 	 */
 	public Optional<IdentityProviderName> getAuthenticatingIdentityProvider() {
 		return context == null ? Optional.empty() : Optional.ofNullable(context.getIdentityProvider());
+	}
+
+	/**
+	 * @return The ID of the OAuth client acting for this caller, named by the 'act' claim of a delegated
+	 *         access token, or {@link Optional#empty()} if no client acts for the caller.
+	 */
+	public Optional<String> getActorClientId() {
+		return context == null ? Optional.empty() : Optional.ofNullable(context.getActorClientId());
 	}
 
 	@Override

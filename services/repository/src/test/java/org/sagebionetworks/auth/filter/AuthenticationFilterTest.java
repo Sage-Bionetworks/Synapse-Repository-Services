@@ -46,8 +46,9 @@ import org.sagebionetworks.repo.manager.oauth.ValidatedAccessToken;
 import org.sagebionetworks.repo.model.AuthenticationMethod;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
-import org.sagebionetworks.repo.model.IdentityProviderThreadLocal;
+import org.sagebionetworks.repo.model.CallersContextThreadLocal;
 import org.sagebionetworks.repo.model.RealmDao;
+import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.principal.PrincipalAlias;
 import org.sagebionetworks.repo.web.OAuthErrorCode;
@@ -215,7 +216,7 @@ public class AuthenticationFilterTest {
 		when(mockHttpRequest.getHeader(AuthorizationConstants.AUTHORIZATION_HEADER_NAME)).thenReturn(BEARER_TOKEN_HEADER);
 		when(mockHttpRequest.getHeaderNames()).thenReturn(Collections.enumeration(HEADER_NAMES));
 		when(mockHttpRequest.getHeaders("Authorization")).thenReturn(Collections.enumeration(Collections.singletonList(BEARER_TOKEN_HEADER)));
-		when(mockOidcManager.validateAccessToken(anyString())).thenReturn(new ValidatedAccessToken(""+userId, null, "999"));
+		when(mockOidcManager.validateAccessToken(anyString())).thenReturn(new ValidatedAccessToken(""+userId, null, "999", null, null, null));
 		when(mockRealmDao.getRealmForAnonymousPrincipal(""+userId)).thenReturn(Optional.empty());
 
 		// method under test
@@ -245,19 +246,20 @@ public class AuthenticationFilterTest {
 	}
 
 	@Test
-	public void testFilterWithIdentityProviderBoundForCaller() throws Exception {
+	public void testFilterWithCallersContextBoundForCaller() throws Exception {
 		when(mockHttpRequest.getHeader(AuthorizationConstants.SESSION_TOKEN_PARAM)).thenReturn(null);
 		when(mockHttpRequest.getHeader(AuthorizationConstants.AUTHORIZATION_HEADER_NAME)).thenReturn(BEARER_TOKEN_HEADER);
 		when(mockHttpRequest.getHeaderNames()).thenReturn(Collections.enumeration(HEADER_NAMES));
 		when(mockHttpRequest.getHeaders("Authorization")).thenReturn(Collections.enumeration(Collections.singletonList(BEARER_TOKEN_HEADER)));
-		when(mockOidcManager.validateAccessToken(anyString())).thenReturn(new ValidatedAccessToken(""+userId, IdentityProviderName.ORCID));
+		when(mockOidcManager.validateAccessToken(anyString()))
+				.thenReturn(new ValidatedAccessToken(""+userId, IdentityProviderName.ORCID, null, "789", 9L, 10L));
 		when(mockRealmDao.getRealmForAnonymousPrincipal(""+userId)).thenReturn(Optional.empty());
 
-		AtomicReference<Optional<IdentityProviderName>> callersDuringRequest = new AtomicReference<>();
-		AtomicReference<Optional<IdentityProviderName>> otherPrincipalsDuringRequest = new AtomicReference<>();
+		AtomicReference<Optional<CallersContext>> callersDuringRequest = new AtomicReference<>();
+		AtomicReference<Optional<CallersContext>> otherPrincipalsDuringRequest = new AtomicReference<>();
 		doAnswer(invocation -> {
-			callersDuringRequest.set(IdentityProviderThreadLocal.get(userId));
-			otherPrincipalsDuringRequest.set(IdentityProviderThreadLocal.get(userId + 1));
+			callersDuringRequest.set(CallersContextThreadLocal.get(userId));
+			otherPrincipalsDuringRequest.set(CallersContextThreadLocal.get(userId + 1));
 			return null;
 		}).when(mockFilterChain).doFilter(any(), any());
 
@@ -265,9 +267,10 @@ public class AuthenticationFilterTest {
 		filter.doFilter(mockHttpRequest, mockHttpResponse, mockFilterChain);
 
 		// Only the principal the token authenticated is bound, and only while the request is served
-		assertEquals(Optional.of(IdentityProviderName.ORCID), callersDuringRequest.get());
+		assertEquals(Optional.of(new CallersContext().setIdentityProvider(IdentityProviderName.ORCID).setActorClientId("789").setTaskId(9L).setTaskRunId(10L)),
+				callersDuringRequest.get());
 		assertEquals(Optional.empty(), otherPrincipalsDuringRequest.get());
-		assertEquals(Optional.empty(), IdentityProviderThreadLocal.get(userId));
+		assertEquals(Optional.empty(), CallersContextThreadLocal.get(userId));
 	}
 
 	@Test

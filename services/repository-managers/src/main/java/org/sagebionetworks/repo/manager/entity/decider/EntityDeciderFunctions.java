@@ -4,6 +4,7 @@ import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ACCE
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ANONYMOUS_USERS_HAVE_ONLY_READ_ACCESS_PERMISSION;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_CANNOT_REMOVE_ACL_OF_PROJECT;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_CERTIFIED_USER_CONTENT;
+import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_ENTITY_IN_TRASH_TEMPLATE;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_IDENTITY_PROVIDER_NOT_ACCEPTED;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS;
@@ -265,6 +266,37 @@ public enum EntityDeciderFunctions implements AccessDecider {
 		if (c.getRestrictionStatus().getAccessRestrictions().stream()
 				.anyMatch(requirement -> !requirement.isIdentityProviderRequirementMet(callersIdentityProvider))) {
 			return Optional.of(new UsersEntityAccessInfo(c, AuthorizationStatus.accessDenied(ERR_MSG_IDENTITY_PROVIDER_NOT_ACCEPTED)));
+		} else {
+			return Optional.empty();
+		}
+	}),
+	/**
+	 * Denies access if the user is neither approved for nor exempt from an access requirement that restricts the
+	 * client acting for an accessor
+	 */
+	DENY_IF_DELEGATED_CLIENT_AR_NOT_APPROVED_OR_EXEMPT((c) -> {
+		// Runs ahead of the administrator grant, so administrators are bound too.
+		boolean isUserDataContributor = UserAccessRestrictionUtils.isUserDataContributor(c.getPermissionsState());
+		if (c.getRestrictionStatus().getAccessRestrictions().stream()
+				.anyMatch(requirement -> requirement.hasDelegatedClientRequirement()
+						&& UserAccessRestrictionUtils.isUnmetAndNotExempt(requirement, isUserDataContributor))) {
+			return Optional.of(new UsersEntityAccessInfo(c, AuthorizationStatus.accessDenied(ERR_MSG_THERE_ARE_UNMET_ACCESS_REQUIREMENTS)));
+		} else {
+			return Optional.empty();
+		}
+	}),
+	/**
+	 * Denies access if an access requirement restricts the client acting for an accessor, and no such client acts
+	 * for the caller
+	 */
+	DENY_IF_DELEGATED_CLIENT_REQUIREMENT_NOT_MET((c) -> {
+		// Applies whether the user is approved for, has not met, or is exempt from the requirement: an exemption
+		// waives the approval, never the client. Runs ahead of the administrator grant, so administrators are
+		// bound too.
+		String actorClientId = c.getUser().getActorClientId().orElse(null);
+		if (c.getRestrictionStatus().getAccessRestrictions().stream()
+				.anyMatch(requirement -> !requirement.isDelegatedClientRequirementMet(actorClientId))) {
+			return Optional.of(new UsersEntityAccessInfo(c, AuthorizationStatus.accessDenied(ERR_MSG_DELEGATED_CLIENT_NOT_ACCEPTED)));
 		} else {
 			return Optional.empty();
 		}

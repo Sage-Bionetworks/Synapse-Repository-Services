@@ -1,0 +1,16 @@
+{
+  "description": "A single page of the registered executors, ordered by executorId.",
+  "properties": {
+    "page": {
+      "type": "array",
+      "items": {
+        "$ref": "org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration"
+      },
+      "description": "Required. The executor registrations on this page, ordered by executorId."
+    },
+    "nextPageToken": {
+      "type": "string",
+      "description": "Optional. Forward this token to get the next page. Absent on the last page."
+    }
+  }
+}

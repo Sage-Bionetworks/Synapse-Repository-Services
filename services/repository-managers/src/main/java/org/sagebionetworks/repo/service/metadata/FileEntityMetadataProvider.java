@@ -71,19 +71,19 @@ public class FileEntityMetadataProvider implements EntityValidator<FileEntity>, 
 
 	@Override
 	public void entityCreated(UserInfo userInfo, FileEntity entity) {
-		sendFileUploadEvent(userInfo.getId(), entity);
+		sendFileUploadEvent(userInfo, entity);
 	}
 
 	@Override
 	public void entityUpdated(UserInfo userInfo, FileEntity entity, boolean wasNewVersionCreated) {
 		// A new file handle is attached only if a new version was created
 		if (wasNewVersionCreated) {
-			sendFileUploadEvent(userInfo.getId(), entity);
+			sendFileUploadEvent(userInfo, entity);
 		}
 	}
 
-	private void sendFileUploadEvent(Long userId, FileEntity entity) {
-		FileEvent fileEvent = FileEventUtils.buildFileEvent(FileEventType.FILE_UPLOAD, userId, entity.getDataFileHandleId(),
+	private void sendFileUploadEvent(UserInfo userInfo, FileEntity entity) {
+		FileEvent fileEvent = FileEventUtils.buildFileEvent(FileEventType.FILE_UPLOAD, userInfo, entity.getDataFileHandleId(), null,
 				entity.getId(), FileHandleAssociateType.FileEntity, configuration.getStack(), configuration.getStackInstance());
 		messenger.publishMessageAfterCommit(fileEvent);
 	}

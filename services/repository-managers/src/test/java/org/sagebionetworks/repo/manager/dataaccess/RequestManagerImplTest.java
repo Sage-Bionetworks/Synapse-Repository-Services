@@ -307,6 +307,23 @@ public class RequestManagerImplTest {
 	}
 
 	@Test
+	public void testCreateWithDelegatedClientRequirementAndNoActor() {
+		// A request is how the user gets approved, which they do directly; only the download needs a delegated client
+		when(mockFileHandleAuthorizationManager.canAccessRawFileHandlesByIds(mockUser, List.of())).thenReturn(AuthorizationStatus.authorized());
+		ManagedACTAccessRequirement accessRequirement = new ManagedACTAccessRequirement().setVersionNumber(3L)
+				.setDelegatedClientIds(List.of("1001"));
+		when(mockAccessRequirementDao.get(accessRequirementId)).thenReturn(accessRequirement);
+		when(mockUser.getId()).thenReturn(1L);
+		when(mockRequestDao.create(any(Request.class))).thenReturn(request);
+
+		// call under test
+		assertEquals(request, manager.create(mockUser, createNewRequest()));
+
+		verify(mockRequestDao).create(any(Request.class));
+		verify(mockUser, never()).getActorClientId();
+	}
+
+	@Test
 	public void testCreateWithJsonSchemaAccessRequirementAndOtherIdentityProvider() {
 		when(mockFileHandleAuthorizationManager.canAccessRawFileHandlesByIds(mockUser, List.of())).thenReturn(AuthorizationStatus.authorized());
 		JsonSchemaAccessRequirement accessRequirement = new JsonSchemaAccessRequirement().setVersionNumber(2L)

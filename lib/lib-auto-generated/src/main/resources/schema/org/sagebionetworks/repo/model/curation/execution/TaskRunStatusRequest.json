@@ -1,0 +1,13 @@
+{
+  "description": "An executor's heartbeat for a RUNNING run.",
+  "properties": {
+    "progress": {
+      "type": "integer",
+      "description": "The run's progress, from 0 to 100."
+    },
+    "message": {
+      "type": "string",
+      "description": "A short description of what the run is doing."
+    }
+  }
+}

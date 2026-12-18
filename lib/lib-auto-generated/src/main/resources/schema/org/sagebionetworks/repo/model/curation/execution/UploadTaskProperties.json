@@ -1,0 +1,62 @@
+{
+  "description": "The properties of an Upload Task: where a contributor's batch is stored and reported, the sidecar schema a submission must satisfy, and the executor that registers the batch as the run-as user.",
+  "implements": [
+    {
+      "$ref": "org.sagebionetworks.repo.model.curation.CurationTaskProperties"
+    }
+  ],
+  "properties": {
+    "sourceId": {
+      "type": "string",
+      "description": "The identifier of the data source whose batches this task receives."
+    },
+    "dataStorageLocationId": {
+      "type": "integer",
+      "description": "The ID of the storage location in which the executor registers the batch's files."
+    },
+    "dataFolderId": {
+      "type": "string",
+      "description": "The synId of the folder that receives the registered files."
+    },
+    "submissionsFolderId": {
+      "type": "string",
+      "description": "The synId of the folder in which each submitted sidecar is stored as a FileEntity version."
+    },
+    "reportFolderId": {
+      "type": "string",
+      "description": "The synId of the folder that receives each batch's report."
+    },
+    "sidecarSchemaId": {
+      "type": "string",
+      "description": "The $id of the JSON schema every submitted sidecar must validate against."
+    },
+    "reportSchemaId": {
+      "type": "string",
+      "description": "The $id of the JSON schema bound to each batch's report."
+    },
+    "attestationTextVersion": {
+      "type": "string",
+      "description": "Optional. The version of the attestation text a contributor must accept with each submission. When omitted, a submission may accept any version."
+    },
+    "executorId": {
+      "type": "string",
+      "description": "The ID of the TaskExecutorRegistration that runs this task."
+    },
+    "runAsPrincipalId": {
+      "type": "integer",
+      "description": "The principal ID of the user the executor acts as. Only that user may save this value, with their own credentials rather than an executor's access token, and saving it records their consent for the executor."
+    },
+    "heartbeatSeconds": {
+      "type": "integer",
+      "description": "Optional. The longest a RUNNING run of this task may go without a change, from 600 to 86400 seconds; 600 when omitted. The executor reports the run's status at least this often, and a run that stays silent longer needs attention and loses its tokens. A run keeps the value its task had when the run was created."
+    },
+    "onErrorNotifyPrincipalId": {
+      "type": "string",
+      "description": "Optional. The principal ID of the user or team, besides the run-as user, that Synapse messages when a run of this task needs attention or its next task cannot be created. The run-as user sends the message, so they must be allowed to message this principal when they save the task; a bootstrap group, such as all users, is refused."
+    },
+    "nextTaskTemplate": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.NextTaskTemplate",
+      "description": "Optional. The task created and run each time a run of this task completes with the outcome SUCCEEDED, once per batch."
+    }
+  }
+}

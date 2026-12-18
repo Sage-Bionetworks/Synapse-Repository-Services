@@ -22,6 +22,10 @@
 			"type": "string",
 			"description": "A description of the storage location. This description is shown when a user has to choose which upload destination to use."
 		},
+		"requireEntityAuthorization": {
+			"type": "boolean",
+			"description": "If true, the files of this location are protected, as are the files of any location whose bucket and key fall under this location's bucket and base key when this is an external S3 or Google Cloud location. A protected file is served only through the FileEntity whose data file it is, to a caller whom that entity's authorization lets download it, so the entity's access requirements apply to the file's creator and to administrators too. A protected file can be the data file of one FileEntity only, through any of the file handles on its bucket and key, and can be attached to no other object, such as a RecordSet, a wiki, a message, a table cell or a form. It can't be copied, its URL can't be requested by its file handle ID alone, and Synapse reads none of its content for a caller, as a CSV upload to a table would. A location can't both require entity authorization and enable STS. Defaults to false."
+		},
 		"etag": {
 			"type": "string",
 			"description": "Synapse employs an Optimistic Concurrency Control (OCC) scheme to handle concurrent updates. Since the E-Tag changes every time a Project Setting is updated it is used to detect when a client's current representation of a Project Setting is out-of-date.",

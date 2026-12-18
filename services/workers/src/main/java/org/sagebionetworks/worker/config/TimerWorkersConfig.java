@@ -3,6 +3,7 @@ package org.sagebionetworks.worker.config;
 import org.sagebionetworks.LoggerProvider;
 import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.auth.workers.ExpiredAccessTokenWorker;
+import org.sagebionetworks.curation.worker.TaskRunInvocationWorker;
 import org.sagebionetworks.dataaccess.workers.EDucSignatureNotificationWorker;
 import org.sagebionetworks.database.semaphore.CountingSemaphore;
 import org.sagebionetworks.docusign.DocuSignClient;
@@ -206,6 +207,24 @@ public class TimerWorkersConfig {
 			// This does not need to run more than every ten minutes
 			.withRepeatInterval(600170)
 			.withStartDelay(912)
+			.build();
+	}
+
+	@Bean
+	public SimpleTriggerFactoryBean taskRunInvocationWorkerTrigger(TaskRunInvocationWorker worker) {
+		SemaphoreGatedWorkerStackConfiguration config = new SemaphoreGatedWorkerStackConfiguration();
+
+		config.setSemaphoreLockKey("taskRunInvocationWorker");
+		config.setProgressingRunner(worker);
+		// One slow executor must not hold up every other executor's runs; claimAttempt keeps each run to one worker
+		config.setSemaphoreMaxLockCount(4);
+		config.setSemaphoreLockTimeoutSec(60);
+		config.setGate(stackStatusGate);
+
+		return new WorkerTriggerBuilder()
+			.withStack(new SemaphoreGatedWorkerStack(countingSemaphore, config))
+			.withRepeatInterval(2_017)
+			.withStartDelay(1_033)
 			.build();
 	}
 

@@ -123,6 +123,19 @@ import org.sagebionetworks.repo.model.curation.CurationTask;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskRequest;
 import org.sagebionetworks.repo.model.curation.ListCurationTaskResponse;
 import org.sagebionetworks.repo.model.curation.TaskStatus;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskExecutorResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunEventResponse;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunRequest;
+import org.sagebionetworks.repo.model.curation.execution.ListTaskRunResponse;
+import org.sagebionetworks.repo.model.curation.execution.TaskExecutorRegistration;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunCompleteRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunContext;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunStatusRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionRequest;
+import org.sagebionetworks.repo.model.curation.execution.TaskSubmissionResponse;
 import org.sagebionetworks.repo.model.dao.WikiPageKey;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationRequest;
 import org.sagebionetworks.repo.model.dataaccess.AccessApprovalNotificationResponse;
@@ -275,6 +288,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthClient;
 import org.sagebionetworks.repo.model.oauth.OAuthClientAuthorizationHistoryList;
 import org.sagebionetworks.repo.model.oauth.OAuthClientIdAndSecret;
 import org.sagebionetworks.repo.model.oauth.OAuthClientList;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthGrantType;
 import org.sagebionetworks.repo.model.oauth.OAuthProvider;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
@@ -2250,6 +2264,30 @@ public interface SynapseClient extends BaseClient {
 	 * @throws SynapseException
 	 */
 	void deleteOAuthClient(String id) throws SynapseException;
+
+	/**
+	 * Create or replace an OAuth client's token exchange policy. A replacement carries the current policy's etag. Only
+	 * the Access and Compliance Team or an administrator may call this.
+	 * 
+	 * @throws org.sagebionetworks.client.exceptions.SynapseConflictingUpdateException if the etag is stale, or a policy
+	 *                                                                                  with no etag is put for a client
+	 *                                                                                  that has one
+	 */
+	OAuthClientTokenExchangePolicy putOAuthClientTokenExchangePolicy(String clientId, OAuthClientTokenExchangePolicy policy)
+			throws SynapseException;
+
+	/**
+	 * Get an OAuth client's token exchange policy. Any signed-in user may call this.
+	 * 
+	 * @throws org.sagebionetworks.client.exceptions.SynapseNotFoundException if the client has no policy
+	 */
+	OAuthClientTokenExchangePolicy getOAuthClientTokenExchangePolicy(String clientId) throws SynapseException;
+
+	/**
+	 * Delete an OAuth client's token exchange policy, and with it the client's refresh tokens. Only the Access and
+	 * Compliance Team or an administrator may call this.
+	 */
+	void deleteOAuthClientTokenExchangePolicy(String clientId) throws SynapseException;
 	
 	/**
 	 * Get the access control list for an OAuth Client
@@ -2300,6 +2338,14 @@ public interface SynapseClient extends BaseClient {
 	 */
 	OAuthAuthorizationResponse authorizeClient(OIDCAuthorizationRequest authorizationRequest) throws SynapseException;
 			
+	/**
+	 * RFC 8693 token exchange of a TaskRun's subject token for the run's access and refresh tokens. The request must be
+	 * authorized with the executor client's Basic credentials, see {@link #setBasicAuthorizationCredentials}.
+	 * 
+	 * @param subjectToken the subject token Synapse sent the executor
+	 */
+	OIDCTokenResponse getTokenResponseWithTokenExchange(String subjectToken) throws SynapseException;
+
 	 /** 
 	 *  Get access, refresh and id tokens, as per https://openid.net/specs/openid-connect-core-1_0.html#TokenResponse
 	 *  
@@ -4977,6 +5023,86 @@ public interface SynapseClient extends BaseClient {
     String startComputeTaskExecution(Long taskId) throws SynapseException;
 
     ComputeTaskExecutionResponse getComputeTaskExecutionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException;
+
+    TaskExecutorRegistration createTaskExecutor(TaskExecutorRegistration registration) throws SynapseException;
+
+    TaskExecutorRegistration getTaskExecutor(String executorId) throws SynapseException;
+
+    /**
+     * Get a page of every executor registration, ordered by executorId.
+     */
+    ListTaskExecutorResponse listTaskExecutors(ListTaskExecutorRequest request) throws SynapseException;
+
+    TaskExecutorRegistration updateTaskExecutor(TaskExecutorRegistration registration) throws SynapseException;
+
+    void deleteTaskExecutor(String executorId) throws SynapseException;
+
+    /**
+     * Start an asynchronous job that validates a batch's sidecar and submits it to an Upload Task, which creates a
+     * PENDING TaskRun.
+     * 
+     * @return the job's token for {@link #getTaskSubmissionResult(Long, String)}
+     */
+    String startTaskSubmission(Long taskId, TaskSubmissionRequest request) throws SynapseException;
+
+    /**
+     * Start a submission with the W3C traceparent header, which the run keeps when it is valid.
+     * 
+     * @return the job's token for {@link #getTaskSubmissionResult(Long, String)}
+     */
+    String startTaskSubmission(Long taskId, TaskSubmissionRequest request, String traceparent) throws SynapseException;
+
+    /**
+     * Get the result of a submission job, whose run is the PENDING TaskRun the submission created.
+     * 
+     * @throws SynapseResultNotReadyException if the job has not finished
+     */
+    TaskSubmissionResponse getTaskSubmissionResult(Long taskId, String asyncToken) throws SynapseException, SynapseResultNotReadyException;
+
+    /**
+     * As the task's run-as user, start a run of an External Execution task, which creates a PENDING TaskRun.
+     */
+    TaskRun startTaskRun(Long taskId) throws SynapseException;
+
+    /**
+     * Start a run of an External Execution task with the W3C traceparent header, which the run keeps when it is valid.
+     */
+    TaskRun startTaskRun(Long taskId, String traceparent) throws SynapseException;
+
+    TaskRunContext getTaskRunContext(Long taskId, Long runId) throws SynapseException;
+
+    /**
+     * Get a page of a task's runs, newest first.
+     */
+    ListTaskRunResponse listTaskRuns(Long taskId, ListTaskRunRequest request) throws SynapseException;
+
+    /**
+     * Must be authorized with the run's own access token.
+     */
+    TaskRun updateTaskRunStatus(Long taskId, Long runId, TaskRunStatusRequest request) throws SynapseException;
+
+    /**
+     * Must be authorized with the run's own access token, which completion revokes.
+     */
+    TaskRun completeTaskRun(Long taskId, Long runId, TaskRunCompleteRequest request) throws SynapseException;
+
+    /**
+     * Get a page of a run's events, oldest first. The caller needs READ on the task's project, or to be in the Access
+     * and Compliance Team; a run's own access token may not call this.
+     */
+    ListTaskRunEventResponse listTaskRunEvents(Long taskId, Long runId, ListTaskRunEventRequest request) throws SynapseException;
+
+    /**
+     * Get a page of every task's runs, newest first. Only the Access and Compliance Team or an administrator may call
+     * this.
+     */
+    ListTaskRunResponse listAllTaskRuns(ListTaskRunRequest request) throws SynapseException;
+
+    /**
+     * Cancel a run that is not COMPLETED, which revokes its tokens. Only the Access and Compliance Team or an
+     * administrator may call this.
+     */
+    TaskRun cancelTaskRun(Long taskId, Long runId) throws SynapseException;
 
     RealmIdList listRealmIds() throws SynapseException ;
     

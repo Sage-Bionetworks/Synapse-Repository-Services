@@ -43,6 +43,12 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 public class SpringAiConfiguration {
 
 	/**
+	 * The identifier of every Bedrock resource (agents, code interpreter, memory) of a stack with Bedrock turned off,
+	 * which names no resource.
+	 */
+	static final String BEDROCK_DISABLED_ID = "bedrock-disabled";
+
+	/**
 	 * Spring AI parses LLM tool-call argument JSON through two separate shared, strict ObjectMappers,
 	 * both of which reject literal control characters (e.g. a raw newline, code 10) inside JSON string
 	 * values. Bedrock/Claude routinely emit multi-line text as a tool argument (for example the
@@ -122,6 +128,9 @@ public class SpringAiConfiguration {
 	@Bean
 	public String codeInterpreterIdentifier(AwsCredentialsProvider credentialProvider,
 			StackConfiguration stackConfig) {
+		if (!stackConfig.getBedrockEnabled()) {
+			return BEDROCK_DISABLED_ID;
+		}
 		String expectedName = stackConfig.getStack() + "_" + stackConfig.getStackInstance() + "_code_interpreter";
 		try (BedrockAgentCoreControlClient controlClient = BedrockAgentCoreControlClient.builder()
 				.credentialsProvider(credentialProvider)
@@ -168,6 +177,9 @@ public class SpringAiConfiguration {
 	 * prefix (mirrors {@link #lookupCodeInterpreterIdentifier}).
 	 */
 	private String lookupMemoryIdentifier(AwsCredentialsProvider credentialProvider, StackConfiguration stackConfig) {
+		if (!stackConfig.getBedrockEnabled()) {
+			return BEDROCK_DISABLED_ID;
+		}
 		String expectedPrefix = stackConfig.getStack() + "_" + stackConfig.getStackInstance() + "_curie_memory";
 		try (BedrockAgentCoreControlClient controlClient = BedrockAgentCoreControlClient.builder()
 				.credentialsProvider(credentialProvider)

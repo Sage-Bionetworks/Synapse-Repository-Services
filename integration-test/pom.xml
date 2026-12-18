@@ -123,6 +123,8 @@
 							<org.sagebionetworks.docusign.account.id>${org.sagebionetworks.docusign.account.id}</org.sagebionetworks.docusign.account.id>
 							<org.sagebionetworks.docusign.user.id>${org.sagebionetworks.docusign.user.id}</org.sagebionetworks.docusign.user.id>
 							<org.sagebionetworks.docusign.integration.key>${org.sagebionetworks.docusign.integration.key}</org.sagebionetworks.docusign.integration.key>
+							<!-- This stack's own URL, which its OIDC discovery document names as the issuer -->
+							<org.sagebionetworks.oauth.stack.issuer>http://localhost:8080/${org.sagebionetworks.repository.context}/auth/v1</org.sagebionetworks.oauth.stack.issuer>
 						</systemProperties>
 					</container>
 					<configuration>

@@ -32,6 +32,10 @@
 		"sessionId": {
 			"type": "string",
 			"description": "The session ID from the access record associated with this event.  When present, can be used to join access records with download records."
+		},
+		"actorClientId": {
+			"type": "string",
+			"description": "When the event was triggered by a request made with a delegated access token, the ID of the OAuth client acting for the user, named by the token's 'act' claim. Absent otherwise."
 		}
     }
 }

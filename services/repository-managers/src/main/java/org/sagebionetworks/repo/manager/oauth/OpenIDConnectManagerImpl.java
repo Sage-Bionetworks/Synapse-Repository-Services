@@ -13,12 +13,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.sagebionetworks.StackConfiguration;
 import org.sagebionetworks.manager.util.OAuthPermissionUtils;
 import org.sagebionetworks.repo.manager.NotificationManager;
 import org.sagebionetworks.repo.manager.UserManager;
@@ -31,8 +34,17 @@ import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.auth.OAuthClientDao;
 import org.sagebionetworks.repo.model.auth.OAuthDao;
 import org.sagebionetworks.repo.model.auth.TokenType;
+import org.sagebionetworks.repo.model.curation.execution.TaskRun;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEvent;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunEventType;
+import org.sagebionetworks.repo.model.curation.execution.TaskRunState;
+import org.sagebionetworks.repo.model.dbo.auth.OAuthClientTokenExchangePolicyDao;
+import org.sagebionetworks.repo.model.dbo.auth.UserStatusDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskExecutorDao;
+import org.sagebionetworks.repo.model.dbo.curation.TaskRunDao;
 import org.sagebionetworks.repo.model.oauth.OAuthAuthorizationResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthClient;
+import org.sagebionetworks.repo.model.oauth.OAuthClientTokenExchangePolicy;
 import org.sagebionetworks.repo.model.oauth.OAuthRefreshTokenInformation;
 import org.sagebionetworks.repo.model.oauth.OAuthResponseType;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
@@ -60,6 +72,7 @@ import org.springframework.stereotype.Service;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwsHeader;
 import io.jsonwebtoken.Jwt;
+import io.jsonwebtoken.JwtException;
 
 @Service
 public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
@@ -70,6 +83,10 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 	
 	// token_type=Bearer, as per https://openid.net/specs/openid-connect-core-1_0.html#TokenResponse
 	private static final String TOKEN_TYPE_BEARER = "Bearer";
+
+	// An interactive consent's hash is of a scope and claims string that ends with "null" or "]", which this never
+	// does, so the two cannot collide
+	private static final String EXECUTOR_CONSENT_HASH_PREFIX = "executor:";
 
 	private static final Map<OIDCClaimName, OIDCClaimsRequestDetails> EMAIL_CLAIMS;
 	static {
@@ -108,12 +125,23 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 	private Clock clock;
 
 	private Map<OIDCClaimName, OIDCClaimProvider> claimProviders;
+
+	private TaskRunDao taskRunDao;
+
+	private UserStatusDao userStatusDao;
+
+	private TaskExecutorDao taskExecutorDao;
+
+	private OAuthClientTokenExchangePolicyDao exchangePolicyDao;
+
+	private StackConfiguration stackConfiguration;
 	
 	@Autowired
 	public OpenIDConnectManagerImpl(OAuthClientDao oauthClientDao, OAuthRefreshTokenManager oauthRefreshTokenManager,
 			PersonalAccessTokenManager personalAccessTokenManager, AuthenticationDAO authDao, OAuthDao oauthDao,
 			OIDCTokenManager oidcTokenManager, NotificationManager notificationManager, UserManager userManager, Clock clock,
-			Map<OIDCClaimName, OIDCClaimProvider> claimProviders) {
+			Map<OIDCClaimName, OIDCClaimProvider> claimProviders, TaskRunDao taskRunDao, UserStatusDao userStatusDao,
+			TaskExecutorDao taskExecutorDao, OAuthClientTokenExchangePolicyDao exchangePolicyDao, StackConfiguration stackConfiguration) {
 		this.oauthClientDao = oauthClientDao;
 		this.oauthRefreshTokenManager = oauthRefreshTokenManager;
 		this.personalAccessTokenManager = personalAccessTokenManager;
@@ -124,6 +152,11 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		this.userManager = userManager;
 		this.clock = clock;
 		this.claimProviders = claimProviders;
+		this.taskRunDao = taskRunDao;
+		this.userStatusDao = userStatusDao;
+		this.taskExecutorDao = taskExecutorDao;
+		this.exchangePolicyDao = exchangePolicyDao;
+		this.stackConfiguration = stackConfiguration;
 	}
 	
 	// For testing
@@ -254,6 +287,34 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 	@Override
 	@WriteTransaction
+	public void grantExecutorConsent(Long userId, String clientId) {
+		OAuthClientTokenExchangePolicy policy = exchangePolicyDao.get(clientId).filter(p -> Boolean.TRUE.equals(p.getAllowExecutionConsent()))
+				.orElseThrow(() -> new IllegalArgumentException("The OAuth client " + clientId + " has no exchange policy that allows execution consent."));
+		oauthDao.saveAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(policy.getMaxScopes()), clock.now());
+	}
+
+	@Override
+	public boolean hasExecutorConsent(Long userId, String clientId) {
+		return exchangePolicyDao.get(clientId).map(policy -> hasExecutorConsent(userId, clientId, policy)).orElse(false);
+	}
+
+	/*
+	 * A consent is to the policy's maxScopes, so a change to them leaves every consent unmatched
+	 */
+	private boolean hasExecutorConsent(Long userId, String clientId, OAuthClientTokenExchangePolicy policy) {
+		if (!Boolean.TRUE.equals(policy.getAllowExecutionConsent())) {
+			return false;
+		}
+		Date notBefore = new Date(clock.currentTimeMillis() - AUTHORIZATION_TIME_OUT_MILLIS);
+		return oauthDao.lookupAuthorizationConsent(userId, Long.valueOf(clientId), getExecutorScopeHash(policy.getMaxScopes()), notBefore);
+	}
+
+	static String getExecutorScopeHash(List<OAuthScope> scopes) {
+		return DigestUtils.sha256Hex(EXECUTOR_CONSENT_HASH_PREFIX + scopes.stream().map(OAuthScope::name).sorted().collect(Collectors.joining(" ")));
+	}
+
+	@Override
+	@WriteTransaction
 	public OAuthAuthorizationResponse authorizeClient(UserInfo userInfo,
 			OIDCAuthorizationRequest authorizationRequest) {
 		if (userInfo.isUserAnonymous()) {
@@ -357,7 +418,23 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 			identityProviderName = IdentityProviderName.valueOf(identityProviderNameString);
 		}
 		String impersonatingUserId = claims.get(OIDCClaimName.impersonating_user_id.name(), String.class);
-		return new ValidatedAccessToken(userId, identityProviderName, StringUtils.isNotEmpty(impersonatingUserId) ? impersonatingUserId : null);
+		// A run's access token names its client and its run in signed claims, so it stays bound when the run is gone
+		return new ValidatedAccessToken(userId, identityProviderName, StringUtils.isNotEmpty(impersonatingUserId) ? impersonatingUserId : null,
+				getClientIdClaim(claims, ClaimsJsonUtil.ACT, Claims.SUBJECT), getLongClaim(claims, ClaimsJsonUtil.SYNAPSE_TASK_ID),
+				getLongClaim(claims, ClaimsJsonUtil.SYNAPSE_RUN_ID));
+	}
+
+	/*
+	 * The client named by the 'act' or 'may_act' claim, or null if the token has none
+	 */
+	private static String getClientIdClaim(Claims claims, String claimName, String clientIdName) {
+		Map<?, ?> claim = claims.get(claimName, Map.class);
+		return claim == null ? null : (String) claim.get(clientIdName);
+	}
+
+	private static Long getLongClaim(Claims claims, String claimName) {
+		String value = claims.get(claimName, String.class);
+		return value == null ? null : Long.valueOf(value);
 	}
 	
 	void addClaimsToMap(final String userId,final String subject,  Map<OIDCClaimName, OIDCClaimsRequestDetails> claims, String oauthEndpoint, Map<OIDCClaimName,Object> result) {
@@ -505,6 +582,14 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant);
 		}
 
+		// An executor's refresh tokens are bound to runs; one whose run is gone can no longer act for the user
+		Optional<TaskRun> boundRun = taskRunDao.getRunIdForRefreshToken(Long.valueOf(refreshTokenMetadata.getTokenId())).flatMap(taskRunDao::get);
+		if (boundRun.isEmpty() && taskExecutorDao.isExecutorClient(verifiedClientId)) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant, "The refresh token is bound to no run.");
+		}
+		// Every token of a run has one issuer, which an executor can check against the stack's discovery document
+		String issuer = boundRun.isPresent() ? stackConfiguration.getStackIssuer() : oauthEndpoint;
+
 		if (scopes.isEmpty()) {
 			// Per RFC-6479 Section 6, if [the requested scope is] omitted[, it] is treated as equal to the scope originally granted by the resource owner. https://tools.ietf.org/html/rfc6749#section-6
 			scopes = refreshTokenMetadata.getScopes();
@@ -515,6 +600,10 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 
 		// In the JWT, we will need to supply both the current time and the date/time of the initial authorization
 		long now = clock.currentTimeMillis();
+		// Rotation keeps the refresh token's authorizedOn, the time of the token exchange that started the run's delegation
+		long accessTokenLifetimeSeconds = boundRun.isPresent()
+				? authorizeRunRefresh(exchangePolicyDao.get(verifiedClientId).orElse(null), refreshTokenMetadata.getAuthorizedOn(), scopes, now)
+				: AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS;
 		Date authTime = authDao.getAuthenticatedOn(Long.parseLong(refreshTokenMetadata.getPrincipalId()));
 
 		// The following implements 'pairwise' subject_type, https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationResponse
@@ -531,8 +620,8 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		Map<OIDCClaimName, OIDCClaimsRequestDetails> userInfoClaims = EnumKeyedJsonMapUtil.convertKeysToEnums(refreshTokenMetadata.getClaims().getUserinfo(), OIDCClaimName.class);
 		if (scopes.contains(OAuthScope.openid)) {
 			String idTokenId = UUID.randomUUID().toString();
-			Map<OIDCClaimName,Object> userInfo = getUserInfo(refreshTokenMetadata.getPrincipalId(), ppid, scopes, idTokenClaims, oauthEndpoint);
-			String idToken = oidcTokenManager.createOIDCIdToken(oauthEndpoint, ppid, oauthClientId, now, null, authTime, idTokenId,
+			Map<OIDCClaimName,Object> userInfo = getUserInfo(refreshTokenMetadata.getPrincipalId(), ppid, scopes, idTokenClaims, issuer);
+			String idToken = oidcTokenManager.createOIDCIdToken(issuer, ppid, oauthClientId, now, null, authTime, idTokenId,
 					refreshTokenMetadata.getIdentityProviderName(), userInfo);
 			result.setId_token(idToken);
 		} else {
@@ -540,14 +629,56 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 			userInfoClaims = Collections.emptyMap();
 		}
 
+		Map<String, Object> additionalClaims = boundRun.map(run -> runAccessTokenClaims(oauthClientId, run)).orElse(Collections.emptyMap());
+
 		String accessTokenId = UUID.randomUUID().toString();
-		String accessToken = oidcTokenManager.createOIDCaccessToken(Long.valueOf(refreshTokenMetadata.getPrincipalId()), oauthEndpoint, ppid,
-				oauthClientId, now, AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS,  authTime, refreshTokenMetadata.getTokenId(), accessTokenId,
-				refreshTokenMetadata.getIdentityProviderName(), scopes, userInfoClaims);
+		String accessToken = oidcTokenManager.createOIDCaccessToken(Long.valueOf(refreshTokenMetadata.getPrincipalId()), issuer, ppid,
+				oauthClientId, now, accessTokenLifetimeSeconds,  authTime, refreshTokenMetadata.getTokenId(), accessTokenId,
+				refreshTokenMetadata.getIdentityProviderName(), scopes, userInfoClaims, additionalClaims);
 		result.setAccess_token(accessToken);
 		result.setToken_type(TOKEN_TYPE_BEARER);
-		result.setExpires_in(AuthorizationConstants.ACCESS_TOKEN_EXPIRATION_TIME_SECONDS);
+		result.setExpires_in(accessTokenLifetimeSeconds);
 		return result;
+	}
+
+	/**
+	 * Authorizes the refresh of a run's access token under its client's exchange policy.
+	 * 
+	 * @param policy      the client's exchange policy, or null if it has none
+	 * @param delegatedOn when the token exchange started the run's delegation
+	 * @param scopes      the scopes of the refreshed access token
+	 * @param now         the time of the refresh, in milliseconds
+	 * @return the lifetime of the refreshed access token, in seconds
+	 * @throws OAuthBadRequestException invalid_grant if the policy is missing, disallows refresh or execution consent, or
+	 *                                  the delegation has outlived its maxDelegationLifetimeSeconds; invalid_scope if
+	 *                                  the scopes exceed its maxScopes
+	 */
+	static long authorizeRunRefresh(OAuthClientTokenExchangePolicy policy, Date delegatedOn, List<OAuthScope> scopes, long now) {
+		if (policy == null || !Boolean.TRUE.equals(policy.getAllowRefresh())) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant, "The client's exchange policy does not allow refresh.");
+		}
+		if (!Boolean.TRUE.equals(policy.getAllowExecutionConsent())) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant, "The client's exchange policy does not allow execution consent.");
+		}
+		long lifetimeSeconds = getRunAccessTokenLifetimeSeconds(policy, delegatedOn, now);
+		if (lifetimeSeconds <= 0) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_grant,
+					"The delegation has outlived the client's exchange policy's maxDelegationLifetimeSeconds.");
+		}
+		if (!policy.getMaxScopes().containsAll(scopes)) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_scope);
+		}
+		return lifetimeSeconds;
+	}
+
+	/**
+	 * @return how long an access token of a run issued at now may live: the policy's accessTokenLifetimeSeconds or the
+	 *         rest of a delegation that started at delegatedOn and lasts the policy's maxDelegationLifetimeSeconds,
+	 *         whichever is shorter; not positive once the delegation is over
+	 */
+	static long getRunAccessTokenLifetimeSeconds(OAuthClientTokenExchangePolicy policy, Date delegatedOn, long now) {
+		long remainingSeconds = policy.getMaxDelegationLifetimeSeconds() - (now - delegatedOn.getTime()) / 1000L;
+		return Math.min(policy.getAccessTokenLifetimeSeconds(), remainingSeconds);
 	}
 
 	/**
@@ -847,5 +978,122 @@ public class OpenIDConnectManagerImpl implements OpenIDConnectManager {
 		return response;
 	}
 
+
+
+	@WriteTransaction
+	@Override
+	public OIDCTokenResponse generateTokenResponseWithTokenExchange(String subjectToken, String verifiedClientId, String scope) {
+		ValidateArgument.required(subjectToken, "Subject Token");
+		ValidateArgument.required(verifiedClientId, "OAuth Client ID");
+
+		validateClientVerificationStatus(verifiedClientId);
+
+		Claims subjectTokenClaims;
+		try {
+			subjectTokenClaims = oidcTokenManager.parseJWT(subjectToken).getBody();
+		} catch (IllegalArgumentException | OAuthUnauthenticatedException | JwtException e) {
+			throw invalidSubjectToken();
+		}
+
+		// A token presented by any client but the one it names is left unconsumed
+		if (!TokenType.TASK_RUN_SUBJECT_TOKEN.name().equals(subjectTokenClaims.get(OIDCClaimName.token_type.name(), String.class))
+				|| !verifiedClientId.equals(subjectTokenClaims.getAudience())
+				|| !verifiedClientId.equals(getClientIdClaim(subjectTokenClaims, ClaimsJsonUtil.MAY_ACT, ClaimsJsonUtil.MAY_ACT_CLIENT_ID))) {
+			throw invalidSubjectToken();
+		}
+		if (!oidcTokenManager.consumeTaskRunSubjectToken(subjectTokenClaims.getId())) {
+			throw invalidSubjectToken();
+		}
+
+		String ppid = subjectTokenClaims.getSubject();
+		Long userId = Long.valueOf(getUserIdFromPPID(ppid, verifiedClientId));
+		if (userStatusDao.isDisabled(userId)) {
+			throw invalidSubjectToken();
+		}
+
+		Long runId = getLongClaim(subjectTokenClaims, ClaimsJsonUtil.SYNAPSE_RUN_ID);
+		Long taskId = getLongClaim(subjectTokenClaims, ClaimsJsonUtil.SYNAPSE_TASK_ID);
+		// A delete of the registration or of the policy revokes the client's refresh tokens, so it must not miss the one
+		// issued here: the shared locks make it wait, and are taken before the run's lock, in the order the deletes take them
+		String executorId = taskExecutorDao.getExecutorIdForShare(verifiedClientId).orElseThrow(OpenIDConnectManagerImpl::invalidSubjectToken);
+		OAuthClientTokenExchangePolicy policy = exchangePolicyDao.getForShare(verifiedClientId).orElseThrow(OpenIDConnectManagerImpl::invalidSubjectToken);
+		TaskRun run = taskRunDao.getForUpdate(runId)
+				.filter(r -> (r.getState() == TaskRunState.PENDING || r.getState() == TaskRunState.RUNNING) && userId.toString().equals(r.getRunAs())
+						&& r.getTaskId().equals(taskId) && executorId.equals(r.getExecutorId()))
+				.orElseThrow(OpenIDConnectManagerImpl::invalidSubjectToken);
+
+		List<OAuthScope> grantedScopes = ClaimsJsonUtil.getScopeFromClaims(subjectTokenClaims);
+		// The run-as user may have revoked the client, or the policy changed, since the subject token was minted
+		if (!hasExecutorConsent(userId, verifiedClientId, policy)) {
+			throw invalidSubjectToken();
+		}
+		List<OAuthScope> scopes = parseScopeString(scope);
+		if (scopes.isEmpty()) {
+			scopes = grantedScopes;
+		} else if (!grantedScopes.containsAll(scopes)) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_scope);
+		}
+		// The policy's maxScopes may have shrunk since the subject token was minted
+		if (!policy.getMaxScopes().containsAll(scopes)) {
+			throw new OAuthBadRequestException(OAuthErrorCode.invalid_scope);
+		}
+
+		// The refresh token is created even when the policy disallows refresh, since the run's binding and revocation
+		// hang off it
+		OAuthRefreshTokenAndMetadata refreshToken = oauthRefreshTokenManager.createRefreshToken(userManager.getUserInfo(userId), verifiedClientId,
+				scopes, normalizeClaims(null), null);
+		String refreshTokenId = refreshToken.getMetadata().getTokenId();
+		if (!taskRunDao.bindRefreshToken(runId, Long.valueOf(refreshTokenId))) {
+			throw invalidSubjectToken();
+		}
+
+		if (run.getState() == TaskRunState.PENDING) {
+			taskRunDao.update(run.setState(TaskRunState.RUNNING));
+		}
+		taskRunDao.addEvent(new TaskRunEvent().setRunId(runId).setType(TaskRunEventType.TOKEN_EXCHANGED).setPrincipalId(userId.toString()));
+
+		// The exchange starts the run's delegation
+		long now = clock.currentTimeMillis();
+		long accessTokenLifetimeSeconds = getRunAccessTokenLifetimeSeconds(policy, new Date(now), now);
+		String accessToken = oidcTokenManager.createOIDCaccessToken(userId, stackConfiguration.getStackIssuer(), ppid, verifiedClientId, now,
+				accessTokenLifetimeSeconds, authDao.getAuthenticatedOn(userId), refreshTokenId, UUID.randomUUID().toString(),
+				null, scopes, Collections.emptyMap(), runAccessTokenClaims(verifiedClientId, run));
+
+		return new OIDCTokenResponse()
+				.setAccess_token(accessToken)
+				.setRefresh_token(Boolean.TRUE.equals(policy.getAllowRefresh()) ? refreshToken.getRefreshToken() : null)
+				.setToken_type(TOKEN_TYPE_BEARER)
+				.setExpires_in(accessTokenLifetimeSeconds)
+				.setIssued_token_type(AuthorizationConstants.OAUTH2_ACCESS_TOKEN_TOKEN_TYPE);
+	}
+
+	/*
+	 * The same error for every problem with a subject token or its run, so that it never says which check failed
+	 */
+	private static OAuthBadRequestException invalidSubjectToken() {
+		return new OAuthBadRequestException(OAuthErrorCode.invalid_grant, "Invalid subject token.");
+	}
+
+	/*
+	 * The 'act' claim names the client acting for the user, as per https://www.rfc-editor.org/rfc/rfc8693#section-4.1
+	 */
+	private static Map<String, Object> runAccessTokenClaims(String clientId, TaskRun run) {
+		return Map.of(ClaimsJsonUtil.ACT, Map.of(Claims.SUBJECT, clientId),
+				ClaimsJsonUtil.SYNAPSE_TASK_ID, run.getTaskId().toString(),
+				ClaimsJsonUtil.SYNAPSE_RUN_ID, run.getRunId().toString());
+	}
+
+	@Override
+	public String createTaskRunSubjectToken(Long runAsUserId, String executorClientId, Long taskId, Long runId, List<OAuthScope> scopes,
+			long lifetimeSeconds, String oauthEndpoint) {
+		ValidateArgument.required(runAsUserId, "runAsUserId");
+		ValidateArgument.required(executorClientId, "executorClientId");
+		ValidateArgument.required(taskId, "taskId");
+		ValidateArgument.required(runId, "runId");
+		ValidateArgument.required(scopes, "scopes");
+		ValidateArgument.required(oauthEndpoint, "oauthEndpoint");
+		return oidcTokenManager.createTaskRunSubjectToken(runAsUserId, oauthEndpoint, ppid(runAsUserId.toString(), executorClientId), executorClientId,
+				taskId, runId, scopes, lifetimeSeconds);
+	}
 
 }

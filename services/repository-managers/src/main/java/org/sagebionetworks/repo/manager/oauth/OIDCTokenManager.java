@@ -58,6 +58,42 @@ public interface OIDCTokenManager {
 			String refreshTokenId, String accessTokenId, IdentityProviderName identityProviderName, List<OAuthScope> scopes, Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims);
 
 	/**
+	 * Like {@link #createOIDCaccessToken(Long, String, String, String, long, long, Date, String, String, IdentityProviderName, List, Map)},
+	 * with claims beyond the standard ones.
+	 *
+	 * @param additionalClaims claims, keyed by name, to add to the access token
+	 */
+	String createOIDCaccessToken(Long userId, String issuer, String subject, String oauthClientId, long now, long expirationTimeSeconds, Date authTime,
+			String refreshTokenId, String accessTokenId, IdentityProviderName identityProviderName, List<OAuthScope> scopes, Map<OIDCClaimName, OIDCClaimsRequestDetails> oidcClaims,
+			Map<String, Object> additionalClaims);
+
+	/**
+	 * Create the single-use subject token that starts a TaskRun: a token of type TASK_RUN_SUBJECT_TOKEN, naming the
+	 * client that may act for the user and the run's task and run, that expires after the given lifetime. A record for the token is persisted so that it can be consumed once with
+	 * {@link #consumeTaskRunSubjectToken(String)}.
+	 *
+	 * @param userId        the user the run acts as
+	 * @param issuer        the token issuer, Synapse
+	 * @param subject       the pairwise ID of the user for the client
+	 * @param oauthClientId the executor's OAuth client, the token's audience and the client that may act
+	 * @param taskId        the ID of the run's task
+	 * @param runId         the ID of the run
+	 * @param scopes        the scopes the run's access token may be granted
+	 * @param expirationTimeSeconds how long the token lives
+	 * @return a serialized JSON Web Token
+	 */
+	String createTaskRunSubjectToken(Long userId, String issuer, String subject, String oauthClientId, Long taskId, Long runId,
+			List<OAuthScope> scopes, long expirationTimeSeconds);
+
+	/**
+	 * Delete the record of a subject token, so that it cannot be consumed again.
+	 *
+	 * @param tokenId the subject token's 'jti'
+	 * @return true if the record existed, false if the token was already consumed or never existed
+	 */
+	boolean consumeTaskRunSubjectToken(String tokenId);
+
+	/**
 	 * Create a personal access token which is used as a bearer token to authorize requests.  The
 	 * authority is specified by the 'scopes' and 'oidcClaims' param's.
 	 * @param issuer the token issuer, Synapse

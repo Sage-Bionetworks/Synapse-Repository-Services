@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.manager.schema;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 import org.json.JSONObject;
 import org.sagebionetworks.repo.model.annotation.v2.Annotations;
@@ -27,6 +28,15 @@ public interface JsonSchemaValidationManager {
 	 * @return
 	 */
 	List<ValidationResults> validateBatch(JsonSchema schema, List<JsonSubject> subjects);
+
+	/**
+	 * Builds the given schema's validator once, for validating many batches of subjects against it.
+	 * 
+	 * @param schema
+	 * @return a function that validates a batch of subjects against the schema, as
+	 *         {@link #validateBatch(JsonSchema, List)} does
+	 */
+	Function<List<JsonSubject>, List<ValidationResults>> getBatchValidator(JsonSchema schema);
 	
 	/**
 	 * Derived annotation are value-key-pairs that are derived from a combination of

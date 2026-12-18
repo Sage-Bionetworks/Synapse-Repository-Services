@@ -1281,6 +1281,7 @@ public class UrlHelpers {
 	
 	public static final String OAUTH_2_CLIENT_ID = OAUTH_2_CLIENT+ID;
 	public static final String OAUTH_2_CLIENT_ID_VERIFICATION_PRECHECK = OAUTH_2_CLIENT+ID+"/verificationPrecheck";
+	public static final String OAUTH_2_CLIENT_ID_EXCHANGE_POLICY = OAUTH_2_CLIENT+ID+"/exchangePolicy";
 	public static final String OAUTH_2_CLIENT_SECRET = OAUTH_2_CLIENT+"/secret"+ID;
 	public static final String OAUTH_2_CONSENT = AUTH_OAUTH_2+"/consent";
 	public static final String OAUTH_2_CONSENT_CHECK = AUTH_OAUTH_2+"/consentcheck";
@@ -1346,6 +1347,20 @@ public class UrlHelpers {
     public static final String CURATION_TASK_EXECUTE = CURATION_TASK_ID + "/execute";
     public static final String CURATION_TASK_EXECUTE_ASYNC_START = CURATION_TASK_EXECUTE + ASYNC_START_REQUEST;
     public static final String CURATION_TASK_EXECUTE_ASYNC_GET = CURATION_TASK_EXECUTE + ASYNC_GET_REQUEST;
+    public static final String CURATION_TASK_SUBMISSION = CURATION_TASK_ID + "/submission";
+    public static final String CURATION_TASK_SUBMISSION_ASYNC_START = CURATION_TASK_SUBMISSION + ASYNC_START_REQUEST;
+    public static final String CURATION_TASK_SUBMISSION_ASYNC_GET = CURATION_TASK_SUBMISSION + ASYNC_GET_REQUEST;
+    public static final String CURATION_TASK_RUN = CURATION_TASK_ID + "/run";
+    public static final String CURATION_TASK_RUN_LIST = CURATION_TASK_RUN + LIST;
+    public static final String CURATION_TASK_RUN_ID = CURATION_TASK_RUN + "/{runId}";
+    public static final String CURATION_TASK_RUN_STATUS = CURATION_TASK_RUN_ID + "/status";
+    public static final String CURATION_TASK_RUN_COMPLETE = CURATION_TASK_RUN_ID + "/complete";
+    public static final String CURATION_TASK_RUN_EVENT_LIST = CURATION_TASK_RUN_ID + "/event" + LIST;
+    public static final String CURATION_TASK_RUN_CANCEL = CURATION_TASK_RUN_ID + "/cancel";
+    public static final String CURATION_RUN_LIST = "/curation/run" + LIST;
+    public static final String CURATION_EXECUTOR = "/curation/executor";
+    public static final String CURATION_EXECUTOR_LIST = CURATION_EXECUTOR + LIST;
+    public static final String CURATION_EXECUTOR_ID = CURATION_EXECUTOR + "/{executorId}";
 
 	/**
 	 * API for creating integration test users

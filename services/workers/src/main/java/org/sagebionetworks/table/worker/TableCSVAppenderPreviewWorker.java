@@ -59,7 +59,7 @@ public class TableCSVAppenderPreviewWorker implements AsyncJobRunner<UploadToTab
 		CSVReader reader = null;
 		try {
 			// Get the filehandle
-			S3FileHandle fileHandle = (S3FileHandle) fileHandleManager.getRawFileHandle(user, request.getUploadFileHandleId());
+			S3FileHandle fileHandle = (S3FileHandle) fileHandleManager.getRawFileHandleForContentRead(user, request.getUploadFileHandleId());
 			// Get the metadat for this file
 			ObjectMetadata fileMetadata = s3Client.getObjectMetadata(fileHandle.getBucketName(), fileHandle.getKey());
 			long progressCurrent = 0L;

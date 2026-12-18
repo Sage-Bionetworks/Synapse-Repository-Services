@@ -1,0 +1,50 @@
+{
+  "description": "A trusted OAuth client registered to run curation tasks. Synapse invokes it with a single-use subject token that it exchanges for an access token bound to one run. Only the Access and Compliance Team may create or change a registration.",
+  "properties": {
+    "executorId": {
+      "type": "string",
+      "description": "The unique ID of this executor."
+    },
+    "oauthClientId": {
+      "type": "string",
+      "description": "The ID of the verified OAuth client that is the executor."
+    },
+    "endpointUrl": {
+      "type": "string",
+      "description": "The https URL Synapse POSTs {taskId, runId, subjectToken} to. Exactly one of endpointUrl and launch is set."
+    },
+    "launch": {
+      "$ref": "org.sagebionetworks.repo.model.curation.execution.CirroLaunch",
+      "description": "How Synapse launches the executor on Cirro. Exactly one of endpointUrl and launch is set."
+    },
+    "supportedTaskProperties": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The concreteTypes of the CurationTaskProperties this executor can run."
+    },
+    "description": {
+      "type": "string",
+      "description": "What this executor does."
+    },
+    "traceUrlTemplate": {
+      "type": "string",
+      "description": "Optional. The https URL of the executor's view of a trace, containing {traceId} or {xrayTraceId}, which a client replaces with the trace ID of a run's traceparent: {traceId} as its 32 hex digits, {xrayTraceId} in X-Ray's 1-<first 8>-<last 24> form."
+    },
+    "createdBy": {
+      "type": "string",
+      "description": "The principal ID of the user who registered this executor."
+    },
+    "createdOn": {
+      "type": "string",
+      "description": "When this executor was registered.",
+      "format": "date-time"
+    },
+    "modifiedOn": {
+      "type": "string",
+      "description": "When this registration last changed.",
+      "format": "date-time"
+    }
+  }
+}

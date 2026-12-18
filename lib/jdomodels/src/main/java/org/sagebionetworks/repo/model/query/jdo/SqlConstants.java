@@ -226,6 +226,7 @@ public class SqlConstants {
 	public static final String COL_ACCESS_REQUIREMENT_ACCESS_TYPE				= "ACCESS_TYPE";
 	public static final String COL_ACCESS_REQUIREMENT_IS_TWO_FA_REQUIRED		= "IS_TWO_FA_REQUIRED";
 	public static final String COL_ACCESS_REQUIREMENT_IDENTITY_PROVIDERS		= "IDENTITY_PROVIDERS";
+	public static final String COL_ACCESS_REQUIREMENT_DELEGATED_CLIENT_IDS		= "DELEGATED_CLIENT_IDS";
 	public static final String COL_ACCESS_REQUIREMENT_CONCRETE_TYPE				= "CONCRETE_TYPE";
 	public static final String DDL_FILE_ACCESS_REQUIREMENT						= "schema/AccessRequirement-ddl.sql";
 	
@@ -1507,6 +1508,44 @@ public class SqlConstants {
     public static final String COL_CURATION_TASK_STATE_UPDATED_BY = "STATE_UPDATED_BY";
     public static final String COL_CURATION_TASK_STATE_UPDATED_ON = "STATE_UPDATED_ON";
     public static final String COL_CURATION_TASK_DUE_DATE = "DUE_DATE";
+
+    public static final String TABLE_TASK_EXECUTOR = "TASK_EXECUTOR";
+    public static final String COL_TASK_EXECUTOR_CLIENT_ID = "CLIENT_ID";
+    public static final String COL_TASK_EXECUTOR_EXECUTOR_ID = "EXECUTOR_ID";
+    public static final String COL_TASK_EXECUTOR_ETAG = "ETAG";
+    public static final String COL_TASK_EXECUTOR_REGISTRATION = "REGISTRATION";
+    public static final String DDL_TASK_EXECUTOR = "schema/TaskExecutor-ddl.sql";
+
+    public static final String TABLE_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY = "OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY";
+    public static final String COL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY_CLIENT_ID = "CLIENT_ID";
+    public static final String COL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY_ETAG = "ETAG";
+    public static final String COL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY_POLICY = "POLICY";
+    public static final String DDL_OAUTH_CLIENT_TOKEN_EXCHANGE_POLICY = "schema/OAuthClientTokenExchangePolicy-ddl.sql";
+
+    public static final String TABLE_CURATION_TASK_RUN = "CURATION_TASK_RUN";
+    public static final String COL_CURATION_TASK_RUN_ID = "ID";
+    public static final String COL_CURATION_TASK_RUN_ETAG = "ETAG";
+    public static final String COL_CURATION_TASK_RUN_TASK_ID = "TASK_ID";
+    public static final String COL_CURATION_TASK_RUN_STATE = "STATE";
+    public static final String COL_CURATION_TASK_RUN_ATTEMPTS = "ATTEMPTS";
+    public static final String COL_CURATION_TASK_RUN_NEXT_ATTEMPT_ON = "NEXT_ATTEMPT_ON";
+    public static final String COL_CURATION_TASK_RUN_REFRESH_TOKEN_ID = "REFRESH_TOKEN_ID";
+    public static final String COL_CURATION_TASK_RUN_RESULT_FILE_HANDLE_ID = "RESULT_FILE_HANDLE_ID";
+    public static final String COL_CURATION_TASK_RUN_MODIFIED_ON = "MODIFIED_ON";
+    public static final String COL_CURATION_TASK_RUN_HEARTBEAT_SECONDS = "HEARTBEAT_SECONDS";
+    public static final String COL_CURATION_TASK_RUN_RUN = "RUN";
+    public static final String DDL_CURATION_TASK_RUN = "schema/CurationTaskRun-ddl.sql";
+
+    public static final String TABLE_CURATION_TASK_RUN_EVENT = "CURATION_TASK_RUN_EVENT";
+    public static final String COL_CURATION_TASK_RUN_EVENT_RUN_ID = "RUN_ID";
+    public static final String COL_CURATION_TASK_RUN_EVENT_ID = "ID";
+    public static final String COL_CURATION_TASK_RUN_EVENT_EVENT_TYPE = "EVENT_TYPE";
+    public static final String COL_CURATION_TASK_RUN_EVENT_CREATED_ON = "CREATED_ON";
+    public static final String COL_CURATION_TASK_RUN_EVENT_PRINCIPAL_ID = "PRINCIPAL_ID";
+    public static final String COL_CURATION_TASK_RUN_EVENT_ATTEMPT = "ATTEMPT";
+    public static final String COL_CURATION_TASK_RUN_EVENT_HTTP_STATUS = "HTTP_STATUS";
+    public static final String COL_CURATION_TASK_RUN_EVENT_MESSAGE = "MESSAGE";
+    public static final String DDL_CURATION_TASK_RUN_EVENT = "schema/CurationTaskRunEvent-ddl.sql";
 
 
     // Table to track a record set validation summary for a specific version

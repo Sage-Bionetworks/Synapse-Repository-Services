@@ -97,6 +97,15 @@ public interface OAuthRefreshTokenDao {
 	 * @param clientId
 	 */
 	void deleteAllTokensForUserClientPair(String userId, String clientId);
+
+	/**
+	 * Delete every refresh token of the given client, whichever user it belongs to. The client's access tokens that
+	 * a refresh token issued go with it, and so does each token's binding to a curation task run, whose row is locked
+	 * before its token's.
+	 * 
+	 * @param clientId
+	 */
+	void deleteAllTokensForClient(String clientId);
 	
 	/**
 	 * Deletes the least-recently used active refresh tokens between a particular user and particular client, if the client has more tokens than the limit.
