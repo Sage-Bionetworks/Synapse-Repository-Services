@@ -1,0 +1,52 @@
+<!-- The local stack's configuration (stack dev, instance local). Maven reads it to build the checkout and to start cargo,
+	and the WARs read it again at startup, so every property here is a system property of the stack. Nothing here is a
+	real credential: AWS is LocalStack, which accepts any key. -->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+	<profiles>
+		<profile>
+			<id>synapse-local</id>
+			<activation>
+				<activeByDefault>true</activeByDefault>
+			</activation>
+			<properties>
+				<org.sagebionetworks.stack>dev</org.sagebionetworks.stack>
+				<org.sagebionetworks.stack.instance>local</org.sagebionetworks.stack.instance>
+				<org.sagebionetworks.developer>local</org.sagebionetworks.developer>
+				<org.sagebionetworks.stack.iam.id>test</org.sagebionetworks.stack.iam.id>
+				<org.sagebionetworks.stack.iam.key>test</org.sagebionetworks.stack.iam.key>
+				<!-- The role that an STS folder's credentials assume, which LocalStack's STS needs named and does not check -->
+				<org.sagebionetworks.sts.iam.arn>arn:aws:iam::000000000000:role/synapse-local-sts</org.sagebionetworks.sts.iam.arn>
+
+				<org.sagebionetworks.repository.database.connection.url>jdbc:mysql://mysql:3306/devlocal?allowPublicKeyRetrieval=true&amp;useSSL=false</org.sagebionetworks.repository.database.connection.url>
+				<org.sagebionetworks.repository.database.username>devlocal</org.sagebionetworks.repository.database.username>
+				<org.sagebionetworks.id.generator.database.connection.url>jdbc:mysql://mysql:3306/devlocal?allowPublicKeyRetrieval=true&amp;useSSL=false</org.sagebionetworks.id.generator.database.connection.url>
+				<org.sagebionetworks.id.generator.database.username>devlocal</org.sagebionetworks.id.generator.database.username>
+				<org.sagebionetworks.table.cluster.endpoint.0>mysql</org.sagebionetworks.table.cluster.endpoint.0>
+				<org.sagebionetworks.table.cluster.schema.0>devlocaltables</org.sagebionetworks.table.cluster.schema.0>
+
+				<!-- Integration points LocalStack's free edition lacks, or that need an account of their own -->
+				<org.sagebionetworks.opensearch.enabled>false</org.sagebionetworks.opensearch.enabled>
+				<org.sagebionetworks.bedrock.enabled>false</org.sagebionetworks.bedrock.enabled>
+				<org.sagebionetworks.grid.websocket.enabled>false</org.sagebionetworks.grid.websocket.enabled>
+				<org.sagebionetworks.google.cloud.enabled>false</org.sagebionetworks.google.cloud.enabled>
+				<org.sagebionetworks.doi.datacite.enabled>false</org.sagebionetworks.doi.datacite.enabled>
+				<org.sagebionetworks.docusign.enabled>false</org.sagebionetworks.docusign.enabled>
+				<org.sagebionetworks.search.enabled>false</org.sagebionetworks.search.enabled>
+
+				<!-- One developer, whose web client bursts past the per-user limits -->
+				<org.sagebionetworks.request.throttle.enabled>false</org.sagebionetworks.request.throttle.enabled>
+				<org.sagebionetworks.max.concurrent.repo.connections>100</org.sagebionetworks.max.concurrent.repo.connections>
+
+				<!-- The Sage services the stack calls, pointed at this machine: the markdown service that renders notifications,
+					and the "am I production?" check that gates them; the web client's pages, which messages link to; and the OAuth
+					consent page (synapse-web-monorepo's synapse-oauth-signin) that the OIDC discovery document names -->
+				<org.sagebionetworks.markdown.service.endpoint.template>http://localhost:8089/md2html</org.sagebionetworks.markdown.service.endpoint.template>
+				<org.sagebionetworks.repositoryservice.endpoint.prod>http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1</org.sagebionetworks.repositoryservice.endpoint.prod>
+				<org.sagebionetworks.synapse.base.url>http://127.0.0.1:8888/</org.sagebionetworks.synapse.base.url>
+				<org.sagebionetworks.notification.portal.endpoint>http://127.0.0.1:8888/#!SignedToken:Settings/</org.sagebionetworks.notification.portal.endpoint>
+				<org.sagebionetworks.profile.setting.portal.endpoint>http://127.0.0.1:8888/#!Profile:edit</org.sagebionetworks.profile.setting.portal.endpoint>
+				<org.sagebionetworks.oauth.authorization.endpoint>http://127.0.0.1:3010/</org.sagebionetworks.oauth.authorization.endpoint>
+			</properties>
+		</profile>
+	</profiles>
+</settings>

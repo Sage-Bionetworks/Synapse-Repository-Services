@@ -1,0 +1,21 @@
+# The web client built with synapse-react-client from the synapse-web-monorepo checkout, which the monorepo's build makes
+# in its packages/synapse-react-client/dist, in place of the release that the web client's package.json names.
+# ./local/synapse adds this file when SYNAPSE_LOCAL_REACT_CLIENT=1; see local/README.md.
+services:
+  web-build:
+    # The web client's packages are installed, the local build is laid over the release's files, and the web client is
+    # built. The release's dist/ is removed rather than written over, since pnpm can hard-link a package's files to its
+    # store. The marker tells a later build without the setting that pnpm must install the packages again.
+    command:
+      - bash
+      - -c
+      - >-
+        mvn frontend:install-node-and-corepack@install-node-and-corepack frontend:corepack@install
+        && rm -rf node_modules/synapse-react-client/dist
+        && cp -R /react-client node_modules/synapse-react-client/dist
+        && touch node_modules/synapse-react-client/dist/.local-synapse-stack
+        && mvn package -DskipTests
+        && { [ -f node_modules/synapse-react-client/dist/.local-synapse-stack ]
+        || { echo "The web client's build installed its packages again, over the local synapse-react-client." >&2; exit 1; }; }
+    volumes:
+      - ${SYNAPSE_LOCAL_MONOREPO:-/nonexistent}/packages/synapse-react-client/dist:/react-client:ro

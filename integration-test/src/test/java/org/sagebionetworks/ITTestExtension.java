@@ -8,7 +8,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.ParameterContext;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.jupiter.api.extension.ParameterResolver;
-import org.sagebionetworks.aws.SynapseAWSCredentialsProviderChain;
+import org.sagebionetworks.aws.AwsClientFactory;
 import org.sagebionetworks.client.SynapseAdminClient;
 import org.sagebionetworks.client.SynapseAdminClientImpl;
 import org.sagebionetworks.client.SynapseClient;
@@ -24,11 +24,8 @@ import org.sagebionetworks.util.DefaultClock;
 import org.sagebionetworks.warehouse.WarehouseTestHelper;
 import org.sagebionetworks.warehouse.WarehouseTestHelperImpl;
 
-import com.amazonaws.regions.Regions;
 import com.amazonaws.services.athena.AmazonAthena;
-import com.amazonaws.services.athena.AmazonAthenaClientBuilder;
 import com.amazonaws.services.s3.AmazonS3;
-import com.amazonaws.services.s3.AmazonS3ClientBuilder;
 
 import dev.samstevens.totp.code.CodeGenerator;
 import dev.samstevens.totp.code.DefaultCodeGenerator;
@@ -165,10 +162,8 @@ public class ITTestExtension implements BeforeAllCallback, AfterAllCallback, Par
 		
 		adminSynapse.clearAllLocks();
 		
-		s3Client = AmazonS3ClientBuilder.standard().withRegion(Regions.US_EAST_1)
-				.withCredentials(SynapseAWSCredentialsProviderChain.getInstance()).build();
-		AmazonAthena athenaClient = AmazonAthenaClientBuilder.standard().withRegion(Regions.US_EAST_1)
-				.withCredentials(SynapseAWSCredentialsProviderChain.getInstance()).build();
+		s3Client = AwsClientFactory.createAmazonS3Client().getUSStandardAmazonClient();
+		AmazonAthena athenaClient = AwsClientFactory.createAmazonAthenaClient();
 		warehouseHelper = new WarehouseTestHelperImpl(s3Client, athenaClient, new DefaultClock(), config);
 	}
 

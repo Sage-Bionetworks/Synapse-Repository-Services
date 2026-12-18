@@ -1,0 +1,11 @@
+# The debuggers' ports, on 127.0.0.1 only: anything that reaches a debugger's port runs code in its JVM.
+# ./local/synapse adds this file when SYNAPSE_LOCAL_DEBUG=1; see local/README.md.
+services:
+  backend:
+    ports:
+      # Tomcat's JVM, which serves the repo and workers WARs
+      - "127.0.0.1:8989:8989"
+      # The integration tests' JVM, with ./local/synapse it --debug, which runs in the backend's network
+      - "127.0.0.1:5005:5005"
+    environment:
+      SYNAPSE_LOCAL_DEBUG_JVMARGS: -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8989

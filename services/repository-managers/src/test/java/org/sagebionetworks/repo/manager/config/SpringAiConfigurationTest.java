@@ -1,17 +1,27 @@
 package org.sagebionetworks.repo.manager.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.sagebionetworks.StackConfiguration;
 import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.util.json.JsonParser;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.services.bedrockagentcore.BedrockAgentCoreClient;
 
 /**
  * Verifies that {@link SpringAiConfiguration#configureToolArgumentJsonParsing()} makes Spring AI's
@@ -25,8 +35,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * (via {@code ModelOptionsUtils.jsonToMap}) when re-serializing a prior tool-call's arguments into the
  * next request.</li>
  * </ul>
+ * It also verifies that a stack with Bedrock turned off looks up no AgentCore resource.
  */
+@ExtendWith(MockitoExtension.class)
 public class SpringAiConfigurationTest {
+
+	@Mock
+	private StackConfiguration mockConfig;
+	@Mock
+	private AwsCredentialsProvider mockCredentialProvider;
+	@Mock
+	private BedrockAgentCoreClient mockAgentCoreClient;
 
 	// A tool-call arguments payload with a raw (unescaped) newline inside the string value,
 	// exactly as the model emits multi-line text (Python script, SQL query, etc.).
@@ -65,5 +84,27 @@ public class SpringAiConfigurationTest {
 		Map<String, Object> parsed = ModelOptionsUtils.jsonToMap(MULTILINE_TOOL_ARGS);
 
 		assertEquals("import os\nprint(os.getcwd())", parsed.get("script"));
+	}
+
+	@Test
+	public void testCodeInterpreterIdentifierWithBedrockDisabled() {
+		when(mockConfig.getBedrockEnabled()).thenReturn(false);
+
+		// call under test
+		String identifier = new SpringAiConfiguration().codeInterpreterIdentifier(mockCredentialProvider, mockConfig);
+
+		assertEquals(SpringAiConfiguration.BEDROCK_DISABLED_ID, identifier);
+		verifyNoInteractions(mockCredentialProvider);
+	}
+
+	@Test
+	public void testCurieChatMemoryRepositoryWithBedrockDisabled() {
+		when(mockConfig.getBedrockEnabled()).thenReturn(false);
+
+		// call under test
+		assertNotNull(new SpringAiConfiguration().curieChatMemoryRepository(mockAgentCoreClient, mockCredentialProvider,
+				mockConfig));
+
+		verifyNoInteractions(mockCredentialProvider, mockAgentCoreClient);
 	}
 }

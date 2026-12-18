@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -132,7 +133,8 @@ public class ITSearchQueryTest {
 	 * from controller wiring regressions.
 	 */
 	@Test
-	public void testAsyncQueryWithDefaultAnalyzer() throws Exception {
+	public void testAsyncQueryWithDefaultAnalyzer(StackConfiguration stackConfig) throws Exception {
+		assumeTrue(stackConfig.getOpenSearchEnabled());
 		Project project = new Project();
 		project.setName("ITAsyncQuery_Default_" + UUID.randomUUID());
 		project = synapse.createEntity(project);
@@ -331,7 +333,8 @@ public class ITSearchQueryTest {
 	 * matching is an exact token lookup.
 	 */
 	@Test
-	public void testAutocompleteWithEdgeNgram() throws Exception {
+	public void testAutocompleteWithEdgeNgram(StackConfiguration stackConfig) throws Exception {
+		assumeTrue(stackConfig.getOpenSearchEnabled());
 		Project project = new Project();
 		project.setName("ITSearchAutocomplete_EdgeNgram_" + UUID.randomUUID());
 		project = synapse.createEntity(project);
