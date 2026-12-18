@@ -1,0 +1,6 @@
+.m2/
+.state/
+.stack-builder/
+.cache/
+.checkouts/
+.env

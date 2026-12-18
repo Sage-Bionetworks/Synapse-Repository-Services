@@ -23,7 +23,10 @@ mvn clean install -DskipTests                           # Full build
 mvn clean install -pl <module-path> -DskipTests          # Single module
 mvn test -pl <module-path>                               # Unit tests for module
 mvn test -pl <module-path> -Dtest=<TestClassName>        # Single test class
+./local/synapse up                                       # Run the checkout as a local stack on MySQL and LocalStack (local/README.md)
 ```
+
+To get every tool but Docker itself without installing it, open the `local-synapse-stack` devcontainer (`.devcontainer/local-synapse-stack/README.md`).
 
 ## Maven Dependency Management
 
