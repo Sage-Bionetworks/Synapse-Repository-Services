@@ -26,7 +26,9 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.PrintWriter;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -104,6 +106,31 @@ public class DockerClientAuthFilterTest {
 		assertNotNull(request);
 		assertEquals(request.getParameter(AuthorizationConstants.USER_ID_PARAM),
 				BOOTSTRAP_PRINCIPAL.ANONYMOUS_USER.getPrincipalId().toString());
+	}
+
+	@Test
+	public void testDoFilterWithForgedInternalParameters() throws Exception {
+		Map<String, String[]> requestParams = new HashMap<String, String[]>();
+		// user is trying to 'sneak in' a validated userId, varying the case
+		requestParams.put(AuthorizationConstants.USER_ID_PARAM.toUpperCase(), new String[] {"101010101"});
+		requestParams.put(AuthorizationConstants.ANONYMOUS_PARAM, new String[] {"false"});
+		requestParams.put("n", new String[] {"10"});
+		when(mockRequest.getParameterMap()).thenReturn(requestParams);
+		when(mockRequest.getHeaderNames()).thenReturn(Collections.enumeration(HEADER_NAMES));
+		when(mockRequest.getHeaders(AUTHORIZATION_HEADER_NAME)).thenReturn(Collections.emptyEnumeration());
+
+		// call under test
+		filter.doFilter(mockRequest, mockResponse, mockFilterChain);
+
+		ArgumentCaptor<HttpServletRequest> requestCaptor = ArgumentCaptor.forClass(HttpServletRequest.class);
+		verify(mockFilterChain).doFilter(requestCaptor.capture(), eq(mockResponse));
+		HttpServletRequest request = requestCaptor.getValue();
+		String anonymousUserId = BOOTSTRAP_PRINCIPAL.ANONYMOUS_USER.getPrincipalId().toString();
+		assertEquals(anonymousUserId, request.getParameter(AuthorizationConstants.USER_ID_PARAM));
+		assertEquals(anonymousUserId, request.getParameter(AuthorizationConstants.USER_ID_PARAM.toUpperCase()));
+		assertNull(request.getParameter(AuthorizationConstants.ANONYMOUS_PARAM));
+		assertEquals("10", request.getParameter("n"));
+		assertEquals(2, request.getParameterMap().size());
 	}
 
 	@Test

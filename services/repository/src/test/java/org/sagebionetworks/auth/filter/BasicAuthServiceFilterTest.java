@@ -2,6 +2,7 @@ package org.sagebionetworks.auth.filter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -15,6 +16,8 @@ import java.io.PrintWriter;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import jakarta.servlet.FilterChain;
@@ -176,6 +179,64 @@ public class BasicAuthServiceFilterTest {
 		assertNotEquals(mockRequest, requestCaptor.getValue());
 		
 		assertEquals(SERVICE_NAME, requestCaptor.getValue().getHeader(AuthorizationConstants.SYNAPSE_HEADER_SERVICE_NAME));
+	}
+
+	@Test
+	public void testDoFilterInternalWithForgedInternalParameters() throws Exception {
+		when(mockRequest.getHeaderNames()).thenReturn(mockHeaderNames);
+		when(mockRequest.getParameterMap()).thenReturn(forgedInternalParameters());
+		when(mockKeyAndSecretProvider.getServiceName()).thenReturn(SERVICE_NAME);
+		when(mockKeyAndSecretProvider.validate(any(), any())).thenReturn(true);
+
+		Optional<UserNameAndPassword> credentials = Optional.of(new UserNameAndPassword(KEY, SECRET));
+
+		// Call under test
+		filter.validateCredentialsAndDoFilterInternal(mockRequest, mockResponse, mockFilterChain, credentials);
+
+		ArgumentCaptor<HttpServletRequest> requestCaptor = ArgumentCaptor.forClass(HttpServletRequest.class);
+		verify(mockFilterChain).doFilter(requestCaptor.capture(), eq(mockResponse));
+		HttpServletRequest modRequest = requestCaptor.getValue();
+
+		// a non-admin service sets no userId, so none may reach the controllers
+		assertNull(modRequest.getParameter(AuthorizationConstants.USER_ID_PARAM));
+		assertNull(modRequest.getParameter(AuthorizationConstants.ANONYMOUS_PARAM));
+		assertEquals("10", modRequest.getParameter("limit"));
+		assertEquals(1, modRequest.getParameterMap().size());
+	}
+
+	@Test
+	public void testDoFilterInternalWithAdminServiceAndForgedInternalParameters() throws Exception {
+		when(mockRequest.getHeaderNames()).thenReturn(mockHeaderNames);
+		when(mockRequest.getParameterMap()).thenReturn(forgedInternalParameters());
+		when(mockKeyAndSecretProvider.getServiceName()).thenReturn(SERVICE_NAME);
+		when(mockKeyAndSecretProvider.validate(any(), any())).thenReturn(true);
+		when(filter.isAdminService()).thenReturn(true);
+
+		Optional<UserNameAndPassword> credentials = Optional.of(new UserNameAndPassword(KEY, SECRET));
+
+		// Call under test
+		filter.validateCredentialsAndDoFilterInternal(mockRequest, mockResponse, mockFilterChain, credentials);
+
+		ArgumentCaptor<HttpServletRequest> requestCaptor = ArgumentCaptor.forClass(HttpServletRequest.class);
+		verify(mockFilterChain).doFilter(requestCaptor.capture(), eq(mockResponse));
+		HttpServletRequest modRequest = requestCaptor.getValue();
+
+		String adminUserId = BOOTSTRAP_PRINCIPAL.THE_ADMIN_USER.getPrincipalId().toString();
+		assertEquals(adminUserId, modRequest.getParameter(AuthorizationConstants.USER_ID_PARAM));
+		assertEquals(adminUserId, modRequest.getParameter(AuthorizationConstants.USER_ID_PARAM.toUpperCase()));
+		assertNull(modRequest.getParameter(AuthorizationConstants.ANONYMOUS_PARAM));
+		assertEquals("10", modRequest.getParameter("limit"));
+		assertEquals(2, modRequest.getParameterMap().size());
+	}
+
+	// a caller trying to 'sneak in' internal parameters, in both exact and varied case
+	private static Map<String, String[]> forgedInternalParameters() {
+		Map<String, String[]> params = new HashMap<String, String[]>();
+		params.put(AuthorizationConstants.USER_ID_PARAM, new String[] {"101010101"});
+		params.put(AuthorizationConstants.USER_ID_PARAM.toUpperCase(), new String[] {"202020202"});
+		params.put(AuthorizationConstants.ANONYMOUS_PARAM.toUpperCase(), new String[] {"true"});
+		params.put("limit", new String[] {"10"});
+		return params;
 	}
 
 }

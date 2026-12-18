@@ -49,6 +49,7 @@ import org.sagebionetworks.repo.manager.ProjectSettingsManager;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.manager.file.transfer.TransferUtils;
 import org.sagebionetworks.repo.manager.limits.ProjectStorageLimitsManager;
+import org.sagebionetworks.repo.manager.storagelocation.processors.ExternalS3StorageLocationProcessor;
 import org.sagebionetworks.repo.model.ACCESS_TYPE;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
 import org.sagebionetworks.repo.model.DatastoreException;
@@ -154,6 +155,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 
 	public static final String MUST_INCLUDE_EITHER = "Must include either FileHandles or pre-signed URLs or preview pre-signed URLs";
 
+	public static final String UNAUTHORIZED_PREVIEW_ID_MSG = "FileHandle.previewId must be the id of a file handle created by the caller.";
 	public static final String UNAUTHORIZED_PROXY_FILE_HANDLE_MSG = "Only the creator of the ProxyStorageLocationSettings or a user with the 'create' permission on ProxyStorageLocationSettings.benefactorId can create a ProxyFileHandle using this storage location ID.";
 	
 	public static final long PRESIGNED_URL_EXPIRE_TIME_S = 60*15; // 15 minutes
@@ -1110,6 +1112,10 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		if(!fileHandle.getBucketName().equals(esls.getBucket())){
 			throw new IllegalArgumentException("The bucket for ExternalS3StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" does not match the provided bucket: "+fileHandle.getBucketName());
 		}
+		// Storage locations created in the default bucket before that was disallowed must not be usable either.
+		if (ExternalS3StorageLocationProcessor.isDefaultBucket(config, esls.getBucket())) {
+			throw new IllegalArgumentException(ExternalS3StorageLocationProcessor.DEFAULT_BUCKET_MSG);
+		}
 
 		// For backwards compatibility, only check base key if stsEnabled is true.
 		if (Boolean.TRUE.equals(esls.getStsEnabled())) {
@@ -1129,6 +1135,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		if(!esls.getCreatedBy().equals(userInfo.getId())){
 			throw new UnauthorizedException("Only the creator of ExternalS3StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" can create an external S3FileHandle with storageLocationId = "+fileHandle.getStorageLocationId());
 		}
+		validatePreviewIdCreatedByUser(userInfo, fileHandle);
 		ObjectMetadata summary;
 		try {
 			summary = s3Client.getObjectMetadata(fileHandle.getBucketName(), fileHandle.getKey());
@@ -1190,6 +1197,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		if(!esls.getCreatedBy().equals(userInfo.getId())){
 			throw new UnauthorizedException("Only the creator of ExternalGoogleCloudStorageLocationSetting.id="+fileHandle.getStorageLocationId()+" can create an external GoogleCloudFileHandle with storageLocationId = "+fileHandle.getStorageLocationId());
 		}
+		validatePreviewIdCreatedByUser(userInfo, fileHandle);
 		Blob summary;
 		try {
 			summary = googleCloudStorageClient.getObject(fileHandle.getBucketName(), fileHandle.getKey());
@@ -1218,6 +1226,25 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		return (GoogleCloudFileHandle) fileHandleDao.createFile(fileHandle);
 	}
 
+
+	/**
+	 * A client-supplied previewId is trusted only when it names a file handle the user created.
+	 */
+	void validatePreviewIdCreatedByUser(UserInfo userInfo, CloudProviderFileHandleInterface fileHandle) {
+		if (fileHandle.getPreviewId() == null) {
+			return;
+		}
+		String previewCreator;
+		try {
+			previewCreator = fileHandleDao.getHandleCreator(fileHandle.getPreviewId());
+		} catch (NotFoundException e) {
+			// Answer as for another user's file handle, so the response does not reveal which ids exist.
+			previewCreator = null;
+		}
+		if (!userInfo.getId().toString().equals(previewCreator)) {
+			throw new UnauthorizedException(UNAUTHORIZED_PREVIEW_ID_MSG);
+		}
+	}
 
 	@Override
 	public ProxyFileHandle createExternalFileHandle(UserInfo userInfo, ProxyFileHandle proxyFileHandle) {

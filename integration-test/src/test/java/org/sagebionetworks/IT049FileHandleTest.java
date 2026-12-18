@@ -3,6 +3,7 @@ package org.sagebionetworks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -30,6 +31,7 @@ import org.sagebionetworks.aws.AwsClientFactory;
 import org.sagebionetworks.aws.SynapseS3Client;
 import org.sagebionetworks.client.AsynchJobType;
 import org.sagebionetworks.client.SynapseClient;
+import org.sagebionetworks.client.exceptions.SynapseBadRequestException;
 import org.sagebionetworks.client.exceptions.SynapseClientException;
 import org.sagebionetworks.client.exceptions.SynapseException;
 import org.sagebionetworks.client.exceptions.SynapseNotFoundException;
@@ -116,6 +118,9 @@ public class IT049FileHandleTest {
 	@BeforeAll
 	public static void beforeClass(StackConfiguration config) throws Exception {
 		synapseS3Client = AwsClientFactory.createAmazonS3Client();
+		if (!synapseS3Client.doesBucketExist(config.getExternalS3TestBucketName())) {
+			synapseS3Client.createBucket(config.getExternalS3TestBucketName());
+		}
 		if (config.getGoogleCloudEnabled()) {
 			googleCloudStorageClient = SynapseGoogleCloudClientFactory.createGoogleCloudStorageClient();
 		}
@@ -566,22 +571,22 @@ public class IT049FileHandleTest {
 
 		// Upload the owner.txt to S3 so we can create the external storage location
 		String baseKey = "integration-test/IT049FileHandleTest/testCreateExternalS3FileHandleFromExistingFile/" + UUID.randomUUID().toString();
-		uploadOwnerTxtToS3(config.getS3Bucket(), baseKey, synapse.getMyProfile().getUserName());
+		uploadOwnerTxtToS3(config.getExternalS3TestBucketName(), baseKey, synapse.getMyProfile().getUserName());
 		String key = baseKey + "/" + FILE_NAME;
 
 		// upload the little image to S3, but not through Synapse
-		putToS3WaitForConsistency(config.getS3Bucket(), key, imageFile);
+		putToS3WaitForConsistency(config.getExternalS3TestBucketName(), key, imageFile);
 
 		// Create the storage location setting
 		ExternalS3StorageLocationSetting storageLocationSetting = new ExternalS3StorageLocationSetting();
-		storageLocationSetting.setBucket(config.getS3Bucket());
+		storageLocationSetting.setBucket(config.getExternalS3TestBucketName());
 		storageLocationSetting.setBaseKey(baseKey);
 		storageLocationSetting.setUploadType(UploadType.S3);
 		storageLocationSetting = synapse.createStorageLocationSetting(storageLocationSetting);
 
 		S3FileHandle fh = new S3FileHandle();
 		fh.setStorageLocationId(storageLocationSetting.getStorageLocationId());
-		fh.setBucketName(config.getS3Bucket());
+		fh.setBucketName(config.getExternalS3TestBucketName());
 		fh.setKey(key);
 		fh.setContentMd5(md5);
 
@@ -590,6 +595,23 @@ public class IT049FileHandleTest {
 		assertNotNull(result);
 		toDelete.add(result);
 		assertNotNull(result.getFileName());
+	}
+
+	@Test
+	public void testCreateExternalS3StorageLocationInDefaultBucket() throws Exception {
+		// Any user can place an owner.txt in the default bucket, so the bucket owner check alone does not keep them out
+		String baseKey = "integration-test/IT049FileHandleTest/testCreateExternalS3StorageLocationInDefaultBucket/" + UUID.randomUUID().toString();
+		uploadOwnerTxtToS3(config.getS3Bucket(), baseKey, synapse.getMyProfile().getUserName());
+
+		ExternalS3StorageLocationSetting storageLocationSetting = new ExternalS3StorageLocationSetting();
+		storageLocationSetting.setBucket(config.getS3Bucket());
+		storageLocationSetting.setBaseKey(baseKey);
+		storageLocationSetting.setUploadType(UploadType.S3);
+
+		assertThrows(SynapseBadRequestException.class, () -> {
+			// Method under test
+			synapse.createStorageLocationSetting(storageLocationSetting);
+		});
 	}
 
 	// See PLFM-5769
@@ -602,11 +624,11 @@ public class IT049FileHandleTest {
 		// Upload the owner.txt to S3 so we can create the external storage location
 		String baseKey = "integration-test/IT049FileHandleTest/testMultipartUploadToExternalS3/" + UUID.randomUUID().toString();
 
-		uploadOwnerTxtToS3(config.getS3Bucket(), baseKey, synapse.getMyProfile().getUserName());
+		uploadOwnerTxtToS3(config.getExternalS3TestBucketName(), baseKey, synapse.getMyProfile().getUserName());
 
 		// upload the little image using multi-part upload
 		ExternalS3StorageLocationSetting storageLocationSetting = new ExternalS3StorageLocationSetting();
-		storageLocationSetting.setBucket(config.getS3Bucket());
+		storageLocationSetting.setBucket(config.getExternalS3TestBucketName());
 		storageLocationSetting.setBaseKey(baseKey);
 		storageLocationSetting.setUploadType(UploadType.S3);
 		storageLocationSetting = synapse.createStorageLocationSetting(storageLocationSetting);

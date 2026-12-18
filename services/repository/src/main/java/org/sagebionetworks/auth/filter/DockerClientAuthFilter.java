@@ -1,7 +1,6 @@
 package org.sagebionetworks.auth.filter;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -131,7 +130,7 @@ public class DockerClientAuthFilter extends BasicAuthenticationFilter {
 			HttpAuthUtil.setImpersonatingUserId(modHeaders, userIdAndAccessToken.get().getImpersonatingUserId());
 		}
 		
-		Map<String, String[]> modParams = new HashMap<String, String[]>(request.getParameterMap());
+		Map<String, String[]> modParams = HttpAuthUtil.filterInternalRequestParameters(request);
 		modParams.put(AuthorizationConstants.USER_ID_PARAM, new String[] { userId });
 		HttpServletRequest modRqst = new ModHttpServletRequest(request, modHeaders, modParams);
 		
