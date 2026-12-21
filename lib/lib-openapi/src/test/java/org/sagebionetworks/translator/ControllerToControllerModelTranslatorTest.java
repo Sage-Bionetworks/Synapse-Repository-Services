@@ -1159,6 +1159,16 @@ public class ControllerToControllerModelTranslatorTest {
 	}
 
 	@Test
+	public void testPopulateSchemaMapForConcreteTypeWithBooleanResult() {
+		String className = "org.sagebionetworks.repo.model.BooleanResult";
+		Map<String, ObjectSchema> schemaMap = new HashMap<>();
+		// call under test
+		translator.populateSchemaMapForConcreteType(className, TypeKind.DECLARED, schemaMap);
+
+		assertEquals(Map.of(className, translator.generateBooleanResultObjectSchema()), schemaMap);
+	}
+
+	@Test
 	public void testPopulateSchemaMapForConcreteTypeWithNullSchemaMap() {
 		IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> {
 			// call under test
@@ -1512,6 +1522,22 @@ public class ControllerToControllerModelTranslatorTest {
 		ObjectSchema resultSchema= translator.generateEnumObjectSchema(enumName);
 
 		assertEquals(expectedEnumSchema, resultSchema);
+	}
+
+	@Test
+	public void testGenerateBooleanResultObjectSchema() {
+		ObjectSchema expectedResultSchema = new ObjectSchemaImpl();
+		expectedResultSchema.setType(TYPE.BOOLEAN);
+		expectedResultSchema.setRequired(true);
+		ObjectSchema expectedSchema = new ObjectSchemaImpl();
+		expectedSchema.setId("org.sagebionetworks.repo.model.BooleanResult");
+		expectedSchema.setType(TYPE.OBJECT);
+		expectedSchema.putProperty("result", expectedResultSchema);
+
+		// call under test
+		ObjectSchema resultSchema = translator.generateBooleanResultObjectSchema();
+
+		assertEquals(expectedSchema, resultSchema);
 	}
 
 	@Test
@@ -2550,7 +2576,8 @@ public class ControllerToControllerModelTranslatorTest {
 
 	@Test
 	public void testGetJsonSchemaTypeForClassWithBooleanResult() {
-		assertEquals(Optional.of(Type._boolean), translator.getJsonSchemaBasicTypeForClass("org.sagebionetworks.repo.model.BooleanResult"));
+		// A BooleanResult is serialized as an object, not as a bare boolean (PLFM-10007)
+		assertEquals(Optional.empty(), translator.getJsonSchemaBasicTypeForClass("org.sagebionetworks.repo.model.BooleanResult"));
 	}
 
 	@Test
