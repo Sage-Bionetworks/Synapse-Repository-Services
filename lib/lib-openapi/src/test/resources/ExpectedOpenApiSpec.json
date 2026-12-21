@@ -465,7 +465,7 @@
       "parameters": [],
       "responses": {"200": {
         "description": "a BooleanResult",
-        "content": {"application/json": {"schema": {"type": "boolean"}}}
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/org.sagebionetworks.repo.model.BooleanResult"}}}
       }}
     }},
     "/repo/v1/complex-pet/jsonobject/{testJsonObject}": {"get": {
@@ -622,6 +622,11 @@
   },
   "components": {
     "schemas": {
+      "org.sagebionetworks.repo.model.BooleanResult": {
+        "type": "object",
+        "properties": {"result": {"type": "boolean"}},
+        "required": ["result"]
+      },
       "org.sagebionetworks.openapi.pet.Dog": {
         "type": "object",
         "properties": {

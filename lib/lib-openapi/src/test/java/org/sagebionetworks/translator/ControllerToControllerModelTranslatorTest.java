@@ -60,6 +60,7 @@ import org.sagebionetworks.controller.model.RequestBodyModel;
 import org.sagebionetworks.controller.model.ResponseModel;
 import org.sagebionetworks.javadoc.velocity.schema.SchemaUtils;
 import org.sagebionetworks.openapi.pet.Husky;
+import org.sagebionetworks.repo.model.BooleanResult;
 import org.sagebionetworks.repo.model.oauth.OAuthScope;
 import org.sagebionetworks.repo.model.schema.JsonSchema;
 import org.sagebionetworks.repo.model.schema.Type;
@@ -75,6 +76,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.source.doctree.DocCommentTree;
 import com.sun.source.doctree.DocTree;
 import com.sun.source.doctree.IdentifierTree;
@@ -1156,6 +1158,36 @@ public class ControllerToControllerModelTranslatorTest {
 		Map<String, ObjectSchema> expectedSchemaMap = new HashMap<>();
 		SchemaUtils.recursiveAddTypes(expectedSchemaMap, Husky.class.getName(), null);
 		assertEquals(expectedSchemaMap, schemaMap);
+	}
+
+	@Test
+	public void testPopulateSchemaMapForConcreteTypeWithBooleanResult() {
+		String className = "org.sagebionetworks.repo.model.BooleanResult";
+		ObjectSchema expectedResultSchema = new ObjectSchemaImpl();
+		expectedResultSchema.setType(TYPE.BOOLEAN);
+		expectedResultSchema.setRequired(true);
+		ObjectSchema expectedSchema = new ObjectSchemaImpl();
+		expectedSchema.setId(className);
+		expectedSchema.setType(TYPE.OBJECT);
+		expectedSchema.putProperty("result", expectedResultSchema);
+		Map<String, ObjectSchema> schemaMap = new HashMap<>();
+
+		// call under test
+		translator.populateSchemaMapForConcreteType(className, TypeKind.DECLARED, schemaMap);
+
+		assertEquals(Map.of(className, expectedSchema), schemaMap);
+	}
+
+	@Test
+	public void testPopulateSchemaMapForConcreteTypeWithBooleanResultMatchesSerializedProperties() {
+		String className = BooleanResult.class.getName();
+		Map<String, ObjectSchema> schemaMap = new HashMap<>();
+
+		// call under test
+		translator.populateSchemaMapForConcreteType(className, TypeKind.DECLARED, schemaMap);
+
+		Map<?, ?> serialized = new ObjectMapper().convertValue(new BooleanResult(true), Map.class);
+		assertEquals(serialized.keySet(), schemaMap.get(className).getProperties().keySet());
 	}
 
 	@Test
@@ -2550,7 +2582,11 @@ public class ControllerToControllerModelTranslatorTest {
 
 	@Test
 	public void testGetJsonSchemaTypeForClassWithBooleanResult() {
-		assertEquals(Optional.of(Type._boolean), translator.getJsonSchemaBasicTypeForClass("org.sagebionetworks.repo.model.BooleanResult"));
+		// A BooleanResult is serialized as an object, not as a bare boolean (PLFM-10007)
+		// call under test
+		Optional<Type> type = translator.getJsonSchemaBasicTypeForClass("org.sagebionetworks.repo.model.BooleanResult");
+
+		assertEquals(Optional.empty(), type);
 	}
 
 	@Test

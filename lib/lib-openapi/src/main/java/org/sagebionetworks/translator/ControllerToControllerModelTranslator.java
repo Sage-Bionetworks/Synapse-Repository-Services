@@ -37,6 +37,7 @@ import org.sagebionetworks.controller.model.ParameterModel;
 import org.sagebionetworks.controller.model.RequestBodyModel;
 import org.sagebionetworks.controller.model.ResponseModel;
 import org.sagebionetworks.javadoc.velocity.schema.SchemaUtils;
+import org.sagebionetworks.repo.model.BooleanResult;
 import org.sagebionetworks.repo.model.schema.Type;
 import org.sagebionetworks.repo.web.rest.doc.ControllerInfo;
 import org.sagebionetworks.repo.web.rest.doc.IncludeInOpenApiDoc;
@@ -89,7 +90,6 @@ public class ControllerToControllerModelTranslator {
 			Map.entry("boolean", Type._boolean),
 			Map.entry("int", Type.integer),
 			Map.entry("long", Type.number),
-			Map.entry("org.sagebionetworks.repo.model.BooleanResult", Type._boolean),
 			Map.entry("org.json.JSONObject", Type.object),
 			Map.entry("org.sagebionetworks.schema.ObjectSchema", Type.object));
 
@@ -444,9 +444,15 @@ public class ControllerToControllerModelTranslator {
 		ValidateArgument.required(type, "type");
 		ValidateArgument.required(schemaMap, "schemaMap");
 
-		if (!TypeKind.VOID.equals(type) && getJsonSchemaBasicTypeForClass(className).isEmpty()) {
-			SchemaUtils.recursiveAddTypes(schemaMap, className, null);
+		if (TypeKind.VOID.equals(type) || getJsonSchemaBasicTypeForClass(className).isPresent()) {
+			return;
 		}
+		// BooleanResult is hand-written, not generated from a JSON schema, so it has no effective schema to look up
+		if (BooleanResult.class.getName().equals(className)) {
+			schemaMap.put(className, generateBooleanResultObjectSchema());
+			return;
+		}
+		SchemaUtils.recursiveAddTypes(schemaMap, className, null);
 	}
 
 	/**
@@ -627,6 +633,24 @@ public class ControllerToControllerModelTranslator {
 		arraySchema.setItems(itemsSchema);
 
 		return  arraySchema;
+	}
+
+	/**
+	 * Generates the object schema of a BooleanResult: an object whose required boolean {@code result} property holds
+	 * the answer, which is how the service serializes it (PLFM-10007).
+	 *
+	 * @return an ObjectSchema for a BooleanResult
+	 */
+	ObjectSchema generateBooleanResultObjectSchema() {
+		ObjectSchema resultSchema = new ObjectSchemaImpl();
+		resultSchema.setType(TYPE.BOOLEAN);
+		resultSchema.setRequired(true);
+
+		ObjectSchema booleanResultSchema = new ObjectSchemaImpl();
+		booleanResultSchema.setId(BooleanResult.class.getName());
+		booleanResultSchema.setType(TYPE.OBJECT);
+		booleanResultSchema.putProperty("result", resultSchema);
+		return booleanResultSchema;
 	}
 
 	/**
