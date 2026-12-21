@@ -37,6 +37,7 @@ import org.sagebionetworks.controller.model.ParameterModel;
 import org.sagebionetworks.controller.model.RequestBodyModel;
 import org.sagebionetworks.controller.model.ResponseModel;
 import org.sagebionetworks.javadoc.velocity.schema.SchemaUtils;
+import org.sagebionetworks.repo.model.BooleanResult;
 import org.sagebionetworks.repo.model.schema.Type;
 import org.sagebionetworks.repo.web.rest.doc.ControllerInfo;
 import org.sagebionetworks.repo.web.rest.doc.IncludeInOpenApiDoc;
@@ -91,10 +92,6 @@ public class ControllerToControllerModelTranslator {
 			Map.entry("long", Type.number),
 			Map.entry("org.json.JSONObject", Type.object),
 			Map.entry("org.sagebionetworks.schema.ObjectSchema", Type.object));
-
-	// A hand-written response class, not generated from a JSON schema, so it has no EFFECTIVE_SCHEMA to read
-	static final String BOOLEAN_RESULT_CLASS_NAME = "org.sagebionetworks.repo.model.BooleanResult";
-	static final String BOOLEAN_RESULT_PROPERTY = "result";
 
 	static final Map<String, String> CUSTOM_GENERIC_CLASS_TO_GENERIC_PROPERTY = Map.of(
 			"org.sagebionetworks.reflection.model.PaginatedResults", "results",
@@ -450,7 +447,8 @@ public class ControllerToControllerModelTranslator {
 		if (TypeKind.VOID.equals(type) || getJsonSchemaBasicTypeForClass(className).isPresent()) {
 			return;
 		}
-		if (BOOLEAN_RESULT_CLASS_NAME.equals(className)) {
+		// BooleanResult is hand-written, not generated from a JSON schema, so it has no effective schema to look up
+		if (BooleanResult.class.getName().equals(className)) {
 			schemaMap.put(className, generateBooleanResultObjectSchema());
 			return;
 		}
@@ -649,9 +647,9 @@ public class ControllerToControllerModelTranslator {
 		resultSchema.setRequired(true);
 
 		ObjectSchema booleanResultSchema = new ObjectSchemaImpl();
-		booleanResultSchema.setId(BOOLEAN_RESULT_CLASS_NAME);
+		booleanResultSchema.setId(BooleanResult.class.getName());
 		booleanResultSchema.setType(TYPE.OBJECT);
-		booleanResultSchema.putProperty(BOOLEAN_RESULT_PROPERTY, resultSchema);
+		booleanResultSchema.putProperty("result", resultSchema);
 		return booleanResultSchema;
 	}
 
