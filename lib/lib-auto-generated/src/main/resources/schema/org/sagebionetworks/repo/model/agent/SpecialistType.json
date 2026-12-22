@@ -1,0 +1,19 @@
+{
+	"description": "The stable identifier of a Synapse specialist agent. Use these values in the 'delegatedSpecialists' of a supervisor registration. Synapse adds new specialists over time; see GET /agent/specialists for the current list.",
+	"name": "SpecialistType",
+	"type": "string",
+	"enum": [
+		{
+			"name": "TABLE_QUERY",
+			"description": "Describes Synapse tables and views (exact column names, types, allowed values, and facet values) and runs and validates Synapse SQL queries against them."
+		},
+		{
+			"name": "ENTITY_METADATA",
+			"description": "Retrieves and interprets a Synapse entity's details, annotations, bound JSON schema, and children."
+		},
+		{
+			"name": "COREMODELS",
+			"description": "External. Works with the CoreModels models and schemas used for data curation, through the CoreModels MCP server. Requests and responses leave Synapse."
+		}
+	]
+}

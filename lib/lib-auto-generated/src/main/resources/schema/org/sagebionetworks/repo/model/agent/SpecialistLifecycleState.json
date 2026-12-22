@@ -1,0 +1,19 @@
+{
+	"description": "The lifecycle state of a specialist.",
+	"name": "SpecialistLifecycleState",
+	"type": "string",
+	"enum": [
+		{
+			"name": "ACTIVE",
+			"description": "The specialist is available and may be added to new registrations."
+		},
+		{
+			"name": "DEPRECATED",
+			"description": "The specialist still works for existing registrations but is scheduled for retirement. New registrations should use the specialist named in 'replacedBy'."
+		},
+		{
+			"name": "RETIRED",
+			"description": "The specialist is no longer available. Registrations that include it are rejected, and sessions for existing registrations that include it fail with migration guidance."
+		}
+	]
+}

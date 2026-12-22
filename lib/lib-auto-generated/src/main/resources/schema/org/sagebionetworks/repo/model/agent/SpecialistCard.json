@@ -1,0 +1,71 @@
+{
+	"description": "The public description of a Synapse specialist. Describes what the specialist does, how a supervisor should ask it for help, what it returns, and what access it needs.",
+	"properties": {
+		"specialistType": {
+			"$ref": "org.sagebionetworks.repo.model.agent.SpecialistType",
+			"description": "The stable identifier of this specialist. Use this value in a registration's 'delegatedSpecialists'."
+		},
+		"displayName": {
+			"type": "string",
+			"description": "Human-readable name, for example 'Synapse Table Query Specialist'. Also used in trace events."
+		},
+		"description": {
+			"type": "string",
+			"description": "What this specialist does and when a supervisor should use it."
+		},
+		"provider": {
+			"type": "string",
+			"description": "Who provides the service behind this specialist, for example 'Synapse' or 'CoreModels'."
+		},
+		"external": {
+			"type": "boolean",
+			"description": "True when the specialist sends the requests it receives to a service outside Synapse. Anything your supervisor sends to an external specialist leaves Synapse."
+		},
+		"dataHandlingNotes": {
+			"type": "string",
+			"description": "Present for external specialists. What is sent to the external service and whose credentials the calls run under."
+		},
+		"version": {
+			"type": "string",
+			"description": "The specialist's semantic version (MAJOR.MINOR.PATCH). Compatible improvements increase MINOR or PATCH. An incompatible change is released as a new SpecialistType instead."
+		},
+		"lifecycleState": {
+			"$ref": "org.sagebionetworks.repo.model.agent.SpecialistLifecycleState",
+			"description": "The current lifecycle state of this specialist."
+		},
+		"replacedBy": {
+			"$ref": "org.sagebionetworks.repo.model.agent.SpecialistType",
+			"description": "Present when the specialist is DEPRECATED or RETIRED. The specialist to use instead."
+		},
+		"lifecycleNotes": {
+			"type": "string",
+			"description": "Present when the specialist is DEPRECATED or RETIRED. Migration guidance, including the planned retirement date where known."
+		},
+		"capabilities": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			},
+			"description": "Short list of the capabilities this specialist provides, for example 'describe table columns'."
+		},
+		"inputDescription": {
+			"type": "string",
+			"description": "How to phrase the natural-language request sent to this specialist. Use this to guide your supervisor's instructions."
+		},
+		"outputDescription": {
+			"type": "string",
+			"description": "What the specialist's natural-language response contains."
+		},
+		"requiredAccessLevel": {
+			"$ref": "org.sagebionetworks.repo.model.agent.AgentAccessLevel",
+			"description": "The minimum session access level at which this specialist is available. In a session with a lower access level, the specialist is not offered to the supervisor."
+		},
+		"exampleInvocations": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.SpecialistExample"
+			},
+			"description": "Example requests and responses that show typical use."
+		}
+	}
+}

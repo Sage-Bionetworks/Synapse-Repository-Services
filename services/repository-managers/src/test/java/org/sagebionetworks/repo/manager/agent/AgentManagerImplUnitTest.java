@@ -71,6 +71,10 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.AgentType;
+import org.sagebionetworks.repo.model.agent.internal.SupervisorAgentDefinition;
+import org.sagebionetworks.repo.model.agent.SpecialistType;
+import org.sagebionetworks.repo.model.agent.DelegatedSpecialist;
+import org.sagebionetworks.repo.model.agent.AgentModel;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
 import org.sagebionetworks.repo.model.agent.GridAgentSessionContext;
 import org.sagebionetworks.repo.model.agent.SessionContext;
@@ -180,6 +184,9 @@ public class AgentManagerImplUnitTest {
 	@Mock
 	private AgentChatAttachmentStager mockAttachmentStager;
 
+	@Mock
+	private SupervisorRegistrationValidator mockSupervisorRegistrationValidator;
+
 	private AgentManagerImpl manager;
 
 	private String stackBedrockAgentId;
@@ -248,7 +255,8 @@ public class AgentManagerImplUnitTest {
 				stackBedrockGridAgentId);
 
 		manager = Mockito.spy(new AgentManagerImpl(mockAgentDao, mockAgentClientProvider, idMap,
-				mockReturnControlHandlerProvider, mockClock, mockStatusDao, mockFeatureManager, mockContextValidator, mockCloudwatchConsumer, mockUserManager, mockCurieSupervisorFactory, mockAttachmentStager));
+				mockReturnControlHandlerProvider, mockClock, mockStatusDao, mockFeatureManager, mockContextValidator, mockCloudwatchConsumer, mockUserManager, mockCurieSupervisorFactory, mockAttachmentStager,
+				mockSupervisorRegistrationValidator));
 
 		when(mockLoggerProvider.getLogger(AgentManagerImpl.class.getName())).thenReturn(mockLogger);
 		manager.setLoggerProvider(mockLoggerProvider);
@@ -495,6 +503,20 @@ public class AgentManagerImplUnitTest {
 		// The anonymous session's access level was forced to public.
 		verify(mockAgentDao).createSession(anonymous.getId(), AgentAccessLevel.PUBLICLY_ACCESSIBLE,
 				agentRegistration.getAgentRegistrationId(), null);
+	}
+
+	@Test
+	public void testCreateSessionWithSupervisorRegistration() {
+		agentRegistration.setType(AgentType.SUPERVISOR).setAwsAgentId(null).setAwsAliasId(null);
+		when(mockAgentDao.getRegeistration(agentRegistration.getAgentRegistrationId()))
+				.thenReturn(Optional.of(agentRegistration));
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createSession(sageUser, createRequest);
+		}).getMessage();
+		assertEquals("Sessions for SUPERVISOR agents are not supported yet.", message);
+		verify(mockAgentDao, never()).createSession(any(), any(), any(), any());
 	}
 
 	@Test
@@ -1572,6 +1594,71 @@ public class AgentManagerImplUnitTest {
 		// call under test
 		var r = manager.createOrGetAgentRegistration(sageUser, agentRegistrationRequest);
 		assertEquals(agentRegistration, r);
+	}
+
+	@Test
+	public void testRegisterAgentWithExplicitCustomType() {
+		agentRegistrationRequest.setAgentType(AgentType.CUSTOM);
+		when(mockAgentDao.createOrGetRegistration(AgentType.CUSTOM, agentRegistrationRequest))
+				.thenReturn(agentRegistration);
+		// call under test
+		var r = manager.createOrGetAgentRegistration(sageUser, agentRegistrationRequest);
+		assertEquals(agentRegistration, r);
+		verifyNoInteractions(mockSupervisorRegistrationValidator);
+	}
+
+	@Test
+	public void testRegisterAgentWithSupervisorType() {
+		AgentRegistrationRequest request = new AgentRegistrationRequest().setAgentType(AgentType.SUPERVISOR)
+				.setName("Portal assistant").setInstructions("Help portal users.")
+				.setDelegatedSpecialists(List.of(new DelegatedSpecialist().setSpecialistType(SpecialistType.TABLE_QUERY)));
+		SupervisorAgentDefinition definition = new SupervisorAgentDefinition().setName("Portal assistant")
+				.setInstructions("Help portal users.").setModel(AgentModel.CLAUDE_SONNET)
+				.setDelegatedSpecialists(request.getDelegatedSpecialists());
+		AgentRegistration supervisorRegistration = new AgentRegistration().setAgentRegistrationId("7")
+				.setType(AgentType.SUPERVISOR).setRegisteredBy(sageUser.getId()).setName("Portal assistant");
+		when(mockSupervisorRegistrationValidator.toValidDefinition(request)).thenReturn(definition);
+		when(mockAgentDao.createOrGetSupervisorRegistration(sageUser.getId(), definition))
+				.thenReturn(supervisorRegistration);
+		// call under test
+		var r = manager.createOrGetAgentRegistration(sageUser, request);
+		assertEquals(supervisorRegistration, r);
+		verify(mockAgentDao, never()).createOrGetRegistration(any(), any());
+	}
+
+	@Test
+	public void testRegisterAgentWithSupervisorTypeAndInvalidDefinition() {
+		AgentRegistrationRequest request = new AgentRegistrationRequest().setAgentType(AgentType.SUPERVISOR);
+		when(mockSupervisorRegistrationValidator.toValidDefinition(request))
+				.thenThrow(new IllegalArgumentException("name is required."));
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createOrGetAgentRegistration(sageUser, request);
+		}).getMessage();
+		assertEquals("name is required.", message);
+		verifyNoInteractions(mockAgentDao);
+	}
+
+	@Test
+	public void testRegisterAgentWithBaselineType() {
+		agentRegistrationRequest.setAgentType(AgentType.BASELINE);
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createOrGetAgentRegistration(sageUser, agentRegistrationRequest);
+		}).getMessage();
+		assertEquals("BASELINE agents cannot be registered.", message);
+		verifyNoInteractions(mockAgentDao, mockSupervisorRegistrationValidator);
+	}
+
+	@Test
+	public void testRegisterAgentWithSupervisorTypeAndNonSager() {
+		AgentRegistrationRequest request = new AgentRegistrationRequest().setAgentType(AgentType.SUPERVISOR);
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createOrGetAgentRegistration(nonSageNonAdmin, request);
+		}).getMessage();
+		assertEquals("Currently, only internal users can register agents.", message);
+		verifyNoInteractions(mockAgentDao, mockSupervisorRegistrationValidator);
 	}
 
 	@Test

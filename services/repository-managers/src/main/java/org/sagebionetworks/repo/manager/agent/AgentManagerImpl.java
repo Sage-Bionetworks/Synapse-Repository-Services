@@ -99,13 +99,14 @@ public class AgentManagerImpl implements AgentManager {
 	private final UserManager userManager;
 	private final CurieSupervisorFactory curieSupervisorFactory;
 	private final AgentChatAttachmentStager attachmentStager;
+	private final SupervisorRegistrationValidator supervisorRegistrationValidator;
 
 	@Autowired
 	public AgentManagerImpl(AgentDao agentDao, AgentClientProvider agentClientProvider,
 			Map<AgentSuffix, String> stackBedrockAgentIds, ReturnControlHandlerProvider handlerProvider, Clock clock,
 			AsynchronousJobStatusDAO statusDao, FeatureManager featureManager, AgentContextValidator contextValidator,
 			Consumer consumer, UserManager userManager, CurieSupervisorFactory curieSupervisorFactory,
-			AgentChatAttachmentStager attachmentStager) {
+			AgentChatAttachmentStager attachmentStager, SupervisorRegistrationValidator supervisorRegistrationValidator) {
 		super();
 		this.agentDao = agentDao;
 		this.agentClientProvider = agentClientProvider;
@@ -126,6 +127,7 @@ public class AgentManagerImpl implements AgentManager {
 		this.userManager = userManager;
 		this.curieSupervisorFactory = curieSupervisorFactory;
 		this.attachmentStager = attachmentStager;
+		this.supervisorRegistrationValidator = supervisorRegistrationValidator;
 	}
 
 	@Autowired
@@ -165,6 +167,9 @@ public class AgentManagerImpl implements AgentManager {
 						? agentDao.createOrGetRegistration(AgentType.BASELINE,
 								new AgentRegistrationRequest().setAwsAgentId(baselineAgentId).setAwsAliasId(TSTALIASID))
 						: getAgentRegistration(request.getAgentRegistrationId());
+		// Chat is not routed to SUPERVISOR registrations until PLFM-10208, so a session for one could never chat.
+		ValidateArgument.requirement(!AgentType.SUPERVISOR.equals(registration.getType()),
+				"Sessions for SUPERVISOR agents are not supported yet.");
 		return agentDao.createSession(userInfo.getId(), request.getAgentAccessLevel(),
 				registration.getAgentRegistrationId(), context);
 	}
@@ -564,6 +569,17 @@ public class AgentManagerImpl implements AgentManager {
 		if (!AuthorizationUtils.isSageEmployeeOrAdmin(userInfo)) {
 			throw new UnauthorizedException("Currently, only internal users can register agents.");
 		}
+		// V1 clients do not send agentType, so a missing type means a CUSTOM (AWS Bedrock agent) registration.
+		AgentType agentType = request.getAgentType() == null ? AgentType.CUSTOM : request.getAgentType();
+		return switch (agentType) {
+		case SUPERVISOR -> agentDao.createOrGetSupervisorRegistration(userInfo.getId(),
+				supervisorRegistrationValidator.toValidDefinition(request));
+		case CUSTOM -> createOrGetCustomRegistration(request);
+		case BASELINE -> throw new IllegalArgumentException("BASELINE agents cannot be registered.");
+		};
+	}
+
+	AgentRegistration createOrGetCustomRegistration(AgentRegistrationRequest request) {
 		if (StringUtils.isBlank(request.getAwsAliasId())) {
 			request.setAwsAliasId(TSTALIASID);
 		}

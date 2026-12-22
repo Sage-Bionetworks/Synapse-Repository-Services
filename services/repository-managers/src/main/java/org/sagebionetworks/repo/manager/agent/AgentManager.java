@@ -25,6 +25,18 @@ public interface AgentManager {
 
 	TraceEventsResponse getChatTrace(UserInfo userInfo, TraceEventsRequest request);
 
+	/**
+	 * Register a custom agent, or get the existing registration of an identical agent. Only internal users may
+	 * register agents.
+	 *
+	 * @param userInfo The user registering the agent.
+	 * @param request  A SUPERVISOR definition, or the AWS IDs of a V1 CUSTOM agent. A request without an agentType
+	 *                 is treated as CUSTOM.
+	 * @return The new or existing registration.
+	 * @throws IllegalArgumentException when the request is not a valid registration, including any request for a
+	 *                                  BASELINE agent.
+	 * @throws org.sagebionetworks.repo.model.UnauthorizedException when the user is not an internal user.
+	 */
 	AgentRegistration createOrGetAgentRegistration(UserInfo userInfo, AgentRegistrationRequest request);
 
 	AgentRegistration getAgentRegistration(UserInfo userInfo, String agentRegistrationId);
