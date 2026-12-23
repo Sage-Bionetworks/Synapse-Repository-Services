@@ -12,6 +12,7 @@ import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.AgentType;
 import org.sagebionetworks.repo.model.agent.SessionContext;
 import org.sagebionetworks.repo.model.agent.TraceEvent;
+import org.sagebionetworks.repo.model.agent.internal.SupervisorAgentDefinition;
 
 public interface AgentDao {
 
@@ -27,9 +28,34 @@ public interface AgentDao {
 
 	void truncateAll();
 
+	/**
+	 * Get a registration of any type. For a SUPERVISOR registration, the result includes the supervisor
+	 * definition and the user who registered it.
+	 *
+	 * @param registrationId The ID of the registration.
+	 * @return The registration, or {@link Optional#empty()} when it does not exist.
+	 */
 	Optional<AgentRegistration> getRegeistration(String registrationId);
 
+	/**
+	 * Create or get the BASELINE or CUSTOM registration identified by the request's AWS agent ID and alias ID.
+	 *
+	 * @param type    BASELINE or CUSTOM.
+	 * @param request Must include both the AWS agent ID and the AWS alias ID.
+	 * @return The new registration, or the existing one with the same AWS IDs.
+	 */
 	AgentRegistration createOrGetRegistration(AgentType type, AgentRegistrationRequest request);
+
+	/**
+	 * Create a SUPERVISOR registration for the given definition, or get the existing registration whose
+	 * definition is identical. Definitions are compared by {@link SupervisorAgentDefinitionHash}.
+	 *
+	 * @param registeredBy The ID of the user registering the agent. When the definition is already registered,
+	 *                     the existing registration is returned unchanged, including its original registeredBy.
+	 * @param definition   The validated definition, with all defaults applied.
+	 * @return The new or existing SUPERVISOR registration.
+	 */
+	AgentRegistration createOrGetSupervisorRegistration(Long registeredBy, SupervisorAgentDefinition definition);
 
 	/**
 	 * Create or update the ACT-managed settings for an agent registration.

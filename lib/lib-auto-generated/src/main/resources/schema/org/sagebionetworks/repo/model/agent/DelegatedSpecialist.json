@@ -1,0 +1,9 @@
+{
+	"description": "Names a specialist that a supervisor agent is allowed to delegate to.",
+	"properties": {
+		"specialistType": {
+			"$ref": "org.sagebionetworks.repo.model.agent.SpecialistType",
+			"description": "Required. The specialist to allow."
+		}
+	}
+}

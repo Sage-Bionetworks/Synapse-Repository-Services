@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.model.dbo.agent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,7 @@ import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.ConflictingUpdateException;
 import org.sagebionetworks.repo.model.agent.AgentAccessLevel;
+import org.sagebionetworks.repo.model.agent.AgentModel;
 import org.sagebionetworks.repo.model.agent.AgentChatRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistration;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettings;
@@ -28,9 +30,13 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsBundle;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.AgentType;
+import org.sagebionetworks.repo.model.agent.DelegatedSpecialist;
 import org.sagebionetworks.repo.model.agent.GridAgentSessionContext;
+import org.sagebionetworks.repo.model.agent.KnowledgeBaseReference;
 import org.sagebionetworks.repo.model.agent.SessionContext;
+import org.sagebionetworks.repo.model.agent.SpecialistType;
 import org.sagebionetworks.repo.model.agent.TraceEvent;
+import org.sagebionetworks.repo.model.agent.internal.SupervisorAgentDefinition;
 import org.sagebionetworks.repo.model.asynch.AsynchronousJobStatus;
 import org.sagebionetworks.repo.model.auth.CallersContext;
 import org.sagebionetworks.repo.model.dao.asynch.AsynchronousJobStatusDAO;
@@ -349,7 +355,7 @@ public class AgentDaoImplTest {
 
 
 	@ParameterizedTest
-	@EnumSource(AgentType.class)
+	@EnumSource(value = AgentType.class, names = { "BASELINE", "CUSTOM" })
 	public void testCreateOrGetRegistration(AgentType type) {
 		registrationRequest.setAwsAgentId("agentId" + type.ordinal());
 
@@ -411,6 +417,141 @@ public class AgentDaoImplTest {
 			agentDao.createOrGetRegistration(type, registrationRequest);
 		}).getMessage();
 		assertEquals("type is required.", message);
+	}
+
+	@Test
+	public void testCreateOrGetRegistrationWithSupervisorType() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			agentDao.createOrGetRegistration(AgentType.SUPERVISOR, registrationRequest);
+		}).getMessage();
+		assertEquals("Use createOrGetSupervisorRegistration() for a SUPERVISOR registration.", message);
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistration() {
+		SupervisorAgentDefinition definition = createSupervisorDefinition("Portal assistant");
+
+		// call under test
+		AgentRegistration resp = agentDao.createOrGetSupervisorRegistration(adminUserId, definition);
+
+		AgentRegistration expected = new AgentRegistration().setAgentRegistrationId(resp.getAgentRegistrationId())
+				.setType(AgentType.SUPERVISOR).setRegisteredOn(resp.getRegisteredOn()).setRegisteredBy(adminUserId)
+				.setName(definition.getName()).setDescription(definition.getDescription())
+				.setInstructions(definition.getInstructions()).setModel(definition.getModel())
+				.setDelegatedSpecialists(definition.getDelegatedSpecialists())
+				.setKnowledgeBases(definition.getKnowledgeBases())
+				.setResponseMetadataSchemaId(definition.getResponseMetadataSchemaId());
+		assertNotNull(resp.getAgentRegistrationId());
+		assertNotNull(resp.getRegisteredOn());
+		assertEquals(expected, resp);
+		assertEquals(Optional.of(expected), agentDao.getRegeistration(resp.getAgentRegistrationId()));
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistrationWithIdenticalDefinition() {
+		AgentRegistration first = agentDao.createOrGetSupervisorRegistration(adminUserId,
+				createSupervisorDefinition("Portal assistant"));
+
+		// call under test
+		AgentRegistration second = agentDao.createOrGetSupervisorRegistration(adminUserId,
+				createSupervisorDefinition("Portal assistant"));
+
+		assertEquals(first, second);
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistrationWithIdenticalDefinitionFromAnotherUser() {
+		AgentRegistration first = agentDao.createOrGetSupervisorRegistration(adminUserId,
+				createSupervisorDefinition("Portal assistant"));
+		Long otherUserId = BOOTSTRAP_PRINCIPAL.ANONYMOUS_USER.getPrincipalId();
+
+		// call under test
+		AgentRegistration second = agentDao.createOrGetSupervisorRegistration(otherUserId,
+				createSupervisorDefinition("Portal assistant"));
+
+		assertEquals(first, second);
+		assertEquals(adminUserId, second.getRegisteredBy());
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistrationWithDifferentDefinitions() {
+		SupervisorAgentDefinition one = createSupervisorDefinition("Portal assistant");
+		SupervisorAgentDefinition two = createSupervisorDefinition("Portal assistant");
+		two.setInstructions(one.getInstructions() + "!");
+
+		// call under test
+		AgentRegistration regOne = agentDao.createOrGetSupervisorRegistration(adminUserId, one);
+		AgentRegistration regTwo = agentDao.createOrGetSupervisorRegistration(adminUserId, two);
+
+		assertNotEquals(regOne.getAgentRegistrationId(), regTwo.getAgentRegistrationId());
+		assertEquals(one.getInstructions(),
+				agentDao.getRegeistration(regOne.getAgentRegistrationId()).get().getInstructions());
+		assertEquals(two.getInstructions(),
+				agentDao.getRegeistration(regTwo.getAgentRegistrationId()).get().getInstructions());
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistrationWithLegacyRegistration() {
+		AgentRegistration legacy = agentDao.createOrGetRegistration(AgentType.CUSTOM, registrationRequest);
+
+		// call under test
+		AgentRegistration supervisor = agentDao.createOrGetSupervisorRegistration(adminUserId,
+				createSupervisorDefinition("Portal assistant"));
+
+		assertNotEquals(legacy.getAgentRegistrationId(), supervisor.getAgentRegistrationId());
+		AgentRegistration legacyAfter = agentDao.getRegeistration(legacy.getAgentRegistrationId()).get();
+		assertEquals(legacy, legacyAfter);
+		assertNull(legacyAfter.getRegisteredBy());
+		assertNull(legacyAfter.getInstructions());
+		assertNull(supervisor.getAwsAgentId());
+		assertNull(supervisor.getAwsAliasId());
+	}
+
+	@Test
+	public void testGetDboSupervisorRegistration() {
+		SupervisorAgentDefinition definition = createSupervisorDefinition("Portal assistant");
+		AgentRegistration resp = agentDao.createOrGetSupervisorRegistration(adminUserId, definition);
+
+		// call under test
+		DBOAgentRegistration dbo = basicDao.getObjectByPrimaryKey(DBOAgentRegistration.class,
+				new SinglePrimaryKeySqlParameterSource(resp.getAgentRegistrationId())).get();
+
+		assertEquals(AgentType.SUPERVISOR.name(), dbo.getType());
+		assertEquals(SupervisorAgentDefinitionHash.compute(definition), dbo.getDefinitionHash());
+		assertEquals(adminUserId, dbo.getRegisteredBy());
+		assertNotNull(dbo.getDefinition());
+		assertNull(dbo.getAwsAgentId());
+		assertNull(dbo.getAwsAliasId());
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistrationWithNullRegisteredBy() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			agentDao.createOrGetSupervisorRegistration(null, createSupervisorDefinition("Portal assistant"));
+		}).getMessage();
+		assertEquals("registeredBy is required.", message);
+	}
+
+	@Test
+	public void testCreateOrGetSupervisorRegistrationWithNullDefinition() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			agentDao.createOrGetSupervisorRegistration(adminUserId, null);
+		}).getMessage();
+		assertEquals("definition is required.", message);
+	}
+
+	private static SupervisorAgentDefinition createSupervisorDefinition(String name) {
+		return new SupervisorAgentDefinition().setName(name).setDescription("Answers questions about the portal.")
+				.setInstructions("You help portal users find and understand data. Use the table specialist for counts.")
+				.setModel(AgentModel.CLAUDE_HAIKU)
+				.setDelegatedSpecialists(List.of(new DelegatedSpecialist().setSpecialistType(SpecialistType.TABLE_QUERY),
+						new DelegatedSpecialist().setSpecialistType(SpecialistType.ENTITY_METADATA)))
+				.setKnowledgeBases(List.of(new KnowledgeBaseReference().setKnowledgeBaseId("ABCDE12345")
+						.setName("portal_docs").setDescription("Portal documentation.").setNumberOfResults(7L)))
+				.setResponseMetadataSchemaId("myorg.portal-chatResponse-1.0.0");
 	}
 
 	@Test

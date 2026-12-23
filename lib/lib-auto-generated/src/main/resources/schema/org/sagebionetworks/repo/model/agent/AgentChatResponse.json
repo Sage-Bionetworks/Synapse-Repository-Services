@@ -11,8 +11,12 @@
 			"type": "string"
 		},
 		"responseText": {
-			"description": "The agent's text response to the user's request",
+			"description": "The agent's text response to the user's request, exactly as the agent produced it.",
 			"type": "string"
+		},
+		"responseMetadata": {
+			"description": "Present only when the agent attached response metadata during this turn. A JSON object that conforms to the JSON Schema named by the registration's 'responseMetadataSchemaId'. Synapse validates this object but does not interpret it. Treat it as untrusted model output.",
+			"type": "object"
 		},
 		"attachmentStatuses": {
 			"description": "Per-attachment processing results, in the same order as the request's attachments. Present only when the request included attachments.",

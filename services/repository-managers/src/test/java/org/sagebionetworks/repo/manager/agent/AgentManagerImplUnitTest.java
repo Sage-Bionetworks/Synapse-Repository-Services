@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -49,12 +50,18 @@ import org.sagebionetworks.repo.manager.agent.handler.ReturnControlEvent;
 import org.sagebionetworks.repo.manager.agent.handler.ReturnControlHandler;
 import org.sagebionetworks.repo.manager.agent.handler.ReturnControlHandlerProvider;
 import org.sagebionetworks.repo.manager.agent.parameter.Parameter;
+import org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalog;
+import org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalogEntry;
+import org.sagebionetworks.repo.manager.agent.specialist.entitymetadata.EntityMetadataSpecialistFactory;
+import org.sagebionetworks.repo.manager.agent.specialist.tablequery.TableQuerySpecialistFactory;
 import org.sagebionetworks.repo.manager.agent.supervisor.CurieSupervisorFactory;
+import org.sagebionetworks.repo.manager.agent.supervisor.SupervisorTools;
 import org.sagebionetworks.repo.manager.agent.tool.AgentTraceCallback;
 import org.sagebionetworks.repo.manager.config.AgentSuffix;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.AuthorizationConstants.BOOTSTRAP_PRINCIPAL;
+import org.sagebionetworks.repo.model.NextPageToken;
 import org.sagebionetworks.repo.model.TeamConstants;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
@@ -71,8 +78,13 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.AgentType;
+import org.sagebionetworks.repo.model.agent.internal.SupervisorAgentDefinition;
+import org.sagebionetworks.repo.model.agent.SpecialistType;
+import org.sagebionetworks.repo.model.agent.DelegatedSpecialist;
+import org.sagebionetworks.repo.model.agent.AgentModel;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
 import org.sagebionetworks.repo.model.agent.GridAgentSessionContext;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
 import org.sagebionetworks.repo.model.agent.SessionContext;
 import org.sagebionetworks.repo.model.agent.TraceEvent;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
@@ -180,6 +192,12 @@ public class AgentManagerImplUnitTest {
 	@Mock
 	private AgentChatAttachmentStager mockAttachmentStager;
 
+	@Mock
+	private SupervisorRegistrationValidator mockSupervisorRegistrationValidator;
+
+	@Mock
+	private SpecialistCatalog mockSpecialistCatalog;
+
 	private AgentManagerImpl manager;
 
 	private String stackBedrockAgentId;
@@ -248,7 +266,8 @@ public class AgentManagerImplUnitTest {
 				stackBedrockGridAgentId);
 
 		manager = Mockito.spy(new AgentManagerImpl(mockAgentDao, mockAgentClientProvider, idMap,
-				mockReturnControlHandlerProvider, mockClock, mockStatusDao, mockFeatureManager, mockContextValidator, mockCloudwatchConsumer, mockUserManager, mockCurieSupervisorFactory, mockAttachmentStager));
+				mockReturnControlHandlerProvider, mockClock, mockStatusDao, mockFeatureManager, mockContextValidator, mockCloudwatchConsumer, mockUserManager, mockCurieSupervisorFactory, mockAttachmentStager,
+				mockSupervisorRegistrationValidator, mockSpecialistCatalog));
 
 		when(mockLoggerProvider.getLogger(AgentManagerImpl.class.getName())).thenReturn(mockLogger);
 		manager.setLoggerProvider(mockLoggerProvider);
@@ -495,6 +514,43 @@ public class AgentManagerImplUnitTest {
 		// The anonymous session's access level was forced to public.
 		verify(mockAgentDao).createSession(anonymous.getId(), AgentAccessLevel.PUBLICLY_ACCESSIBLE,
 				agentRegistration.getAgentRegistrationId(), null);
+	}
+
+	@Test
+	public void testCreateSessionWithSupervisorRegistration() {
+		agentRegistration.setType(AgentType.SUPERVISOR).setAwsAgentId(null).setAwsAliasId(null)
+				.setDelegatedSpecialists(List.of(new DelegatedSpecialist().setSpecialistType(SpecialistType.ENTITY_METADATA),
+						new DelegatedSpecialist().setSpecialistType(SpecialistType.TABLE_QUERY)));
+		when(mockAgentDao.getRegeistration(agentRegistration.getAgentRegistrationId()))
+				.thenReturn(Optional.of(agentRegistration));
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createSession(sageUser, createRequest);
+		}).getMessage();
+		assertEquals("Sessions for SUPERVISOR agents are not supported yet.", message);
+		verify(mockSpecialistCatalog).validateNotRetired(SpecialistType.ENTITY_METADATA);
+		verify(mockSpecialistCatalog).validateNotRetired(SpecialistType.TABLE_QUERY);
+		verify(mockAgentDao, never()).createSession(any(), any(), any(), any());
+	}
+
+	@Test
+	public void testCreateSessionWithRetiredSpecialist() {
+		agentRegistration.setType(AgentType.SUPERVISOR).setAwsAgentId(null).setAwsAliasId(null)
+				.setDelegatedSpecialists(List.of(new DelegatedSpecialist().setSpecialistType(SpecialistType.ENTITY_METADATA),
+						new DelegatedSpecialist().setSpecialistType(SpecialistType.TABLE_QUERY)));
+		when(mockAgentDao.getRegeistration(agentRegistration.getAgentRegistrationId()))
+				.thenReturn(Optional.of(agentRegistration));
+		doThrow(new IllegalArgumentException("The specialist ENTITY_METADATA is retired. Use TABLE_QUERY instead."))
+				.when(mockSpecialistCatalog).validateNotRetired(SpecialistType.ENTITY_METADATA);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createSession(sageUser, createRequest);
+		}).getMessage();
+		assertEquals("The specialist ENTITY_METADATA is retired. Use TABLE_QUERY instead.", message);
+		verify(mockSpecialistCatalog, never()).validateNotRetired(SpecialistType.TABLE_QUERY);
+		verify(mockAgentDao, never()).createSession(any(), any(), any(), any());
 	}
 
 	@Test
@@ -1575,6 +1631,71 @@ public class AgentManagerImplUnitTest {
 	}
 
 	@Test
+	public void testRegisterAgentWithExplicitCustomType() {
+		agentRegistrationRequest.setAgentType(AgentType.CUSTOM);
+		when(mockAgentDao.createOrGetRegistration(AgentType.CUSTOM, agentRegistrationRequest))
+				.thenReturn(agentRegistration);
+		// call under test
+		var r = manager.createOrGetAgentRegistration(sageUser, agentRegistrationRequest);
+		assertEquals(agentRegistration, r);
+		verifyNoInteractions(mockSupervisorRegistrationValidator);
+	}
+
+	@Test
+	public void testRegisterAgentWithSupervisorType() {
+		AgentRegistrationRequest request = new AgentRegistrationRequest().setAgentType(AgentType.SUPERVISOR)
+				.setName("Portal assistant").setInstructions("Help portal users.")
+				.setDelegatedSpecialists(List.of(new DelegatedSpecialist().setSpecialistType(SpecialistType.TABLE_QUERY)));
+		SupervisorAgentDefinition definition = new SupervisorAgentDefinition().setName("Portal assistant")
+				.setInstructions("Help portal users.").setModel(AgentModel.CLAUDE_SONNET)
+				.setDelegatedSpecialists(request.getDelegatedSpecialists());
+		AgentRegistration supervisorRegistration = new AgentRegistration().setAgentRegistrationId("7")
+				.setType(AgentType.SUPERVISOR).setRegisteredBy(sageUser.getId()).setName("Portal assistant");
+		when(mockSupervisorRegistrationValidator.toValidDefinition(request)).thenReturn(definition);
+		when(mockAgentDao.createOrGetSupervisorRegistration(sageUser.getId(), definition))
+				.thenReturn(supervisorRegistration);
+		// call under test
+		var r = manager.createOrGetAgentRegistration(sageUser, request);
+		assertEquals(supervisorRegistration, r);
+		verify(mockAgentDao, never()).createOrGetRegistration(any(), any());
+	}
+
+	@Test
+	public void testRegisterAgentWithSupervisorTypeAndInvalidDefinition() {
+		AgentRegistrationRequest request = new AgentRegistrationRequest().setAgentType(AgentType.SUPERVISOR);
+		when(mockSupervisorRegistrationValidator.toValidDefinition(request))
+				.thenThrow(new IllegalArgumentException("name is required."));
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createOrGetAgentRegistration(sageUser, request);
+		}).getMessage();
+		assertEquals("name is required.", message);
+		verifyNoInteractions(mockAgentDao);
+	}
+
+	@Test
+	public void testRegisterAgentWithBaselineType() {
+		agentRegistrationRequest.setAgentType(AgentType.BASELINE);
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createOrGetAgentRegistration(sageUser, agentRegistrationRequest);
+		}).getMessage();
+		assertEquals("BASELINE agents cannot be registered.", message);
+		verifyNoInteractions(mockAgentDao, mockSupervisorRegistrationValidator);
+	}
+
+	@Test
+	public void testRegisterAgentWithSupervisorTypeAndNonSager() {
+		AgentRegistrationRequest request = new AgentRegistrationRequest().setAgentType(AgentType.SUPERVISOR);
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createOrGetAgentRegistration(nonSageNonAdmin, request);
+		}).getMessage();
+		assertEquals("Currently, only internal users can register agents.", message);
+		verifyNoInteractions(mockAgentDao, mockSupervisorRegistrationValidator);
+	}
+
+	@Test
 	public void testRegisterAgentWithNonSager() {
 		String message = assertThrows(UnauthorizedException.class, () -> {
 			// call under test
@@ -1608,6 +1729,70 @@ public class AgentManagerImplUnitTest {
 			manager.createOrGetAgentRegistration(sageUser, null);
 		}).getMessage();
 		assertEquals("request is required.", message);
+	}
+
+	@Test
+	public void testListSpecialistsWithFirstPage() {
+		when(mockSpecialistCatalog.getEntries()).thenReturn(specialistEntries());
+
+		// call under test
+		ListSpecialistsResponse response = manager.listSpecialists(null);
+
+		assertEquals(new ListSpecialistsResponse()
+				.setPage(List.of(EntityMetadataSpecialistFactory.card(), TableQuerySpecialistFactory.card()))
+				.setNextPageToken(null), response);
+	}
+
+	@Test
+	public void testListSpecialistsWithPages() {
+		when(mockSpecialistCatalog.getEntries()).thenReturn(specialistEntries());
+
+		// call under test
+		ListSpecialistsResponse first = manager.listSpecialists(new NextPageToken(1, 0).toToken());
+		assertEquals(new ListSpecialistsResponse().setPage(List.of(EntityMetadataSpecialistFactory.card()))
+				.setNextPageToken(new NextPageToken(1, 1).toToken()), first);
+
+		// call under test
+		ListSpecialistsResponse second = manager.listSpecialists(first.getNextPageToken());
+		assertEquals(new ListSpecialistsResponse().setPage(List.of(TableQuerySpecialistFactory.card()))
+				.setNextPageToken(null), second);
+	}
+
+	@Test
+	public void testListSpecialistsWithOffsetPastEnd() {
+		when(mockSpecialistCatalog.getEntries()).thenReturn(specialistEntries());
+
+		// call under test
+		ListSpecialistsResponse response = manager.listSpecialists(new NextPageToken(10, 5).toToken());
+
+		assertEquals(new ListSpecialistsResponse().setPage(List.of()).setNextPageToken(null), response);
+	}
+
+	@Test
+	public void testListSpecialistsWithInvalidToken() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listSpecialists("notAToken");
+		}).getMessage();
+		assertEquals("Unknow token format: notAToken", message);
+		verifyNoInteractions(mockSpecialistCatalog);
+	}
+
+	@Test
+	public void testListSpecialistsWithLimitTooLarge() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.listSpecialists(new NextPageToken(NextPageToken.MAX_LIMIT + 1, 0).toToken());
+		}).getMessage();
+		assertEquals("Limit must not exceed: " + NextPageToken.MAX_LIMIT, message);
+		verifyNoInteractions(mockSpecialistCatalog);
+	}
+
+	private static List<SpecialistCatalogEntry> specialistEntries() {
+		return List.of(
+				new SpecialistCatalogEntry(EntityMetadataSpecialistFactory::card, SupervisorTools.TOOL_ENTITY_METADATA,
+						false),
+				new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY, false));
 	}
 
 	@Test
