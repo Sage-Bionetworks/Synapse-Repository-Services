@@ -497,6 +497,8 @@ public class UserManagerImplUnitTest {
 	public void testBindOauthProviderAlias() {
 		
 		when(mockPrincipalOidcDao.findBindingForSubject(any(), any())).thenReturn(Optional.of(new PrincipalOidcBinding()));
+		when(mockUserGroupDAO.get(123L)).thenReturn(new UserGroup().setId("123").setIsIndividual(true).setRealmId(DEFAULT_REALM_ID));
+		when(mockRealmDao.getRealmIdForIdentityProvider(new OAuthIdentityProvider().setProvider(OAuthProvider.GOOGLE_OAUTH_2_0))).thenReturn(Optional.of(DEFAULT_REALM_ID));
 		
 		PrincipalAlias alias = new PrincipalAlias().setPrincipalId(123L).setAliasId(456L);
 		
@@ -504,9 +506,44 @@ public class UserManagerImplUnitTest {
 		userManager.bindUserToOidcSubject(alias, OAuthProvider.GOOGLE_OAUTH_2_0, "subject");
 		
 		verify(mockPrincipalOidcDao).bindPrincipalToSubject(123L, 456L, OAuthProvider.GOOGLE_OAUTH_2_0, "subject");
-		
+
 	}
-	
+
+	@Test
+	public void testBindUserToOidcSubjectWithRealmMismatch() {
+		String arcusRealmId = "5";
+		when(mockUserGroupDAO.get(123L)).thenReturn(new UserGroup().setId("123").setIsIndividual(true).setRealmId(DEFAULT_REALM_ID));
+		when(mockRealmDao.getRealmIdForIdentityProvider(new OAuthIdentityProvider().setProvider(OAuthProvider.ARCUS_BIOSCIENCES))).thenReturn(Optional.of(arcusRealmId));
+
+		PrincipalAlias alias = new PrincipalAlias().setPrincipalId(123L).setAliasId(456L);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// Call under test
+			userManager.bindUserToOidcSubject(alias, OAuthProvider.ARCUS_BIOSCIENCES, "subject");
+		}).getMessage();
+
+		assertEquals("Cannot bind user 123 to OAuth provider ARCUS_BIOSCIENCES since they are associated with different security realms.", message);
+
+		verifyNoMoreInteractions(mockPrincipalOidcDao);
+	}
+
+	@Test
+	public void testBindUserToOidcSubjectWithNoRealmForProvider() {
+		when(mockUserGroupDAO.get(123L)).thenReturn(new UserGroup().setId("123").setIsIndividual(true).setRealmId(DEFAULT_REALM_ID));
+		when(mockRealmDao.getRealmIdForIdentityProvider(new OAuthIdentityProvider().setProvider(OAuthProvider.ARCUS_BIOSCIENCES))).thenReturn(Optional.empty());
+
+		PrincipalAlias alias = new PrincipalAlias().setPrincipalId(123L).setAliasId(456L);
+
+		String message = assertThrows(IllegalStateException.class, () -> {
+			// Call under test
+			userManager.bindUserToOidcSubject(alias, OAuthProvider.ARCUS_BIOSCIENCES, "subject");
+		}).getMessage();
+
+		assertEquals("There is no security realm associated with ARCUS_BIOSCIENCES", message);
+
+		verifyNoMoreInteractions(mockPrincipalOidcDao);
+	}
+
 	@Test
 	public void testBindOauthProviderAliasWithNoProvider() {
 		PrincipalAlias alias = new PrincipalAlias().setPrincipalId(123L).setAliasId(456L);
@@ -691,6 +728,7 @@ public class UserManagerImplUnitTest {
 		when(mockPrincipalOidcDao.findBindingForSubject(any(), any())).thenReturn(Optional.empty(), Optional.of(new PrincipalOidcBinding()));
 		IdentityProvider identityProvider = new OAuthIdentityProvider().setProvider(OAuthProvider.GOOGLE_OAUTH_2_0);
 		when(mockRealmDao.getRealmIdForIdentityProvider(identityProvider)).thenReturn(Optional.of(realmId));
+		when(mockUserGroupDAO.get(principalAlias.getPrincipalId())).thenReturn(new UserGroup().setId(userId.toString()).setIsIndividual(true).setRealmId(realmId));
 				
 		NewUser user = new NewUser()
 			.setUserName(UUID.randomUUID().toString())

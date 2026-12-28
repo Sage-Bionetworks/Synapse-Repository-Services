@@ -340,10 +340,23 @@ public class UserManagerImpl implements UserManager {
 		ValidateArgument.required(principalAlias, "The principalAlias");
 		ValidateArgument.required(provider, "The provider");
 		ValidateArgument.requiredNotBlank(subject, "The subject");
-		
+
+		validateUserRealmAllowsProvider(principalAlias.getPrincipalId(), provider);
+
 		principalOidcBindingDao.bindPrincipalToSubject(principalAlias.getPrincipalId(), principalAlias.getAliasId(), provider, subject);
 		
 		return principalOidcBindingDao.findBindingForSubject(provider, subject).orElseThrow( () -> new IllegalStateException("Failed to bind principal to provider subject."));
+	}
+
+	private void validateUserRealmAllowsProvider(Long principalId, OAuthProvider provider) {
+		String userRealmId = userGroupDAO.get(principalId).getRealmId();
+		IdentityProvider identityProvider = new OAuthIdentityProvider().setProvider(provider);
+		String providerRealmId = realmDao.getRealmIdForIdentityProvider(identityProvider)
+			.orElseThrow(() -> new IllegalStateException("There is no security realm associated with " + provider.name()));
+		if (!providerRealmId.equals(userRealmId)) {
+			throw new IllegalArgumentException("Cannot bind user " + principalId + " to OAuth provider " + provider.name()
+				+ " since they are associated with different security realms.");
+		}
 	}
 	
 	@Override
