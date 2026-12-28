@@ -87,5 +87,8 @@ public class CurieSupervisorFactoryTest {
 		assertTrue(prompt.contains(SupervisorTools.TOOL_FILE_SUMMARY));
 		assertTrue(prompt.contains("PREVIEW"));
 		assertTrue(prompt.contains("Confirm before committing"));
+		// Curie must never create, change, or derive identifier values on its own (e.g. from filenames).
+		assertTrue(prompt.contains("Protect identifiers"));
+		assertTrue(prompt.contains("Never create, fill in, change, reformat, or derive identifier values on your own"));
 	}
 }
