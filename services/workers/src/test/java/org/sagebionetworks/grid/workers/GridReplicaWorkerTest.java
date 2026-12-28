@@ -107,4 +107,20 @@ public class GridReplicaWorkerTest {
 		worker.run(mockCallback, message);
 	}
 
+
+	@Test
+	public void testRedactUrlQueries() {
+		String body = "[4,7,{\"type\":\"patch-urls\",\"body\":[{\"id\":[3,4],\"url\":\"https://bucket.s3.amazonaws.com/a.json?X-Amz-Signature=secret&X-Amz-Credential=key\"},"
+				+ "{\"id\":[3,5],\"url\":\"https://bucket.s3.amazonaws.com/b.json?X-Amz-Signature=other\"}]}]";
+		// call under test
+		String redacted = GridReplicaWorker.redactUrlQueries(body);
+		assertEquals("[4,7,{\"type\":\"patch-urls\",\"body\":[{\"id\":[3,4],\"url\":\"https://bucket.s3.amazonaws.com/a.json?<redacted>\"},"
+				+ "{\"id\":[3,5],\"url\":\"https://bucket.s3.amazonaws.com/b.json?<redacted>\"}]}]", redacted);
+	}
+
+	@Test
+	public void testRedactUrlQueriesWithNoUrl() {
+		// call under test
+		assertEquals("[8,\"new-patch\"]", GridReplicaWorker.redactUrlQueries("[8,\"new-patch\"]"));
+	}
 }
