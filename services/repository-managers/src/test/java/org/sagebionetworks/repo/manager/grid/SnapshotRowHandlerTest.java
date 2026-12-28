@@ -341,6 +341,34 @@ public class SnapshotRowHandlerTest {
 		handler.close();
 	}
 
+	/**
+	 * PLFM-10144: cells that do not fit their column's type (e.g. a column re-typed by
+	 * the bound JSON Schema) used to fail the whole grid creation.
+	 */
+	@Test
+	public void testGetRowDataWithValuesThatDoNotFitTheColumnType() throws IOException {
+		schema = List.of(new ColumnModel().setColumnType(ColumnType.INTEGER).setName("blankInt"),
+				new ColumnModel().setColumnType(ColumnType.DOUBLE).setName("blankRequiredDouble"),
+				new ColumnModel().setColumnType(ColumnType.STRING_LIST).setName("malformedList"),
+				new ColumnModel().setColumnType(ColumnType.INTEGER).setName("textInt"),
+				new ColumnModel().setColumnType(ColumnType.INTEGER).setName("validInt"));
+		requiredColumnIndices = List.of(1);
+		SnapshotRowHandler handler = buildHandler();
+
+		String malformedList = "[\"a\\q\"]";
+		Row row = new Row().setValues(Arrays.asList("", "", malformedList, "abc", "42"));
+
+		// call under test
+		VectorNode result = handler.getRowData(row, node -> {});
+
+		List<ConValue> expected = List.of(new ConValue(ConType.UNDEFINED, null), new ConValue(ConType.NULL, null),
+				new ConValue(ConType.STRING, malformedList), new ConValue(ConType.STRING, "abc"),
+				new ConValue(ConType.LONG, 42L));
+		assertEquals(expected, result.getValues().values().stream().map(ConstantNode::getConValue).toList());
+
+		handler.close();
+	}
+
 	@Test
 	public void testGetRowMetadataWithNoMetadata() throws IOException {
 		SnapshotRowHandler handler = buildHandler();
