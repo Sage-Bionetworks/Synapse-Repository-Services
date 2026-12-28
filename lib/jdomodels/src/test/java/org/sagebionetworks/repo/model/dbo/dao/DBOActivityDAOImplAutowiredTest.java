@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -60,7 +61,7 @@ public class DBOActivityDAOImplAutowiredTest {
 	@Autowired
 	private NodeDAO nodeDao;
 	
-	// the activity ids that must be deleted at the end of each test.
+	// the activity ids that must be deleted at the end of each test. testMultipleCreate adds to it from several threads.
 	private List<String> toDelete;
 	private List<String> nodesToDelete;
 	
@@ -69,7 +70,7 @@ public class DBOActivityDAOImplAutowiredTest {
 	
 	@Before
 	public void before() throws Exception {
-		toDelete = new ArrayList<String>();
+		toDelete = new CopyOnWriteArrayList<String>();
 		nodesToDelete = new ArrayList<String>();
 		
 		creatorUserGroupId = BOOTSTRAP_PRINCIPAL.THE_ADMIN_USER.getPrincipalId();
@@ -79,7 +80,6 @@ public class DBOActivityDAOImplAutowiredTest {
 		assertNotNull(altUserGroupId);
 		
 		assertNotNull(activityDao);
-		toDelete = new ArrayList<String>();
 	}
 	
 	@After
@@ -163,13 +163,18 @@ public class DBOActivityDAOImplAutowiredTest {
 			});
 			futures.add(future);
 		}
-		Thread.sleep(5 * 1000);
-		done = true;
-		for (Future<Void> future : futures) {
-			future.get();
+		try {
+			Thread.sleep(5 * 1000);
+			done = true;
+			for (Future<Void> future : futures) {
+				future.get();
+			}
+		} finally {
+			// Stop every thread before after() deletes the activities they created.
+			done = true;
+			executor.shutdownNow();
+			executor.awaitTermination(20, TimeUnit.SECONDS);
 		}
-		executor.shutdownNow();
-		executor.awaitTermination(20, TimeUnit.SECONDS);
 	}
 
 	@Test(expected=IllegalArgumentException.class)
