@@ -217,6 +217,7 @@ Uses **AWS API Gateway WebSocket** (NOT Spring STOMP/SockJS) with a custom messa
 - Message format: `[type, sequence, method, payload]` — e.g., `[1, 42, "patch", <data>]`
 - Methods: `"patch"` (send CRDT patch), `"synchronize-clock"` (replica sends version vector to hub)
 - Notifications: `"new-patch"`, `"ping"`/`"pong"`
+- The hub answers `"synchronize-clock"` with what the replica is missing: a snapshot URL for an empty clock, otherwise its missing patches in order, with large patches sent as presigned URLs instead of inline
 - Connection via **pre-signed URL** (15 min expiry) from `POST /grid/{sessionId}/presigned/url`
 
 ### CRDT Document Model

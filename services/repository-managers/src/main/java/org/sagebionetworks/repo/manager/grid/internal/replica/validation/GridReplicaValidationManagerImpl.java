@@ -14,7 +14,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONObject;
 import org.sagebionetworks.grid.db.GridTransaction;
-import org.sagebionetworks.repo.manager.grid.PatchUtils;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangePublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
@@ -176,8 +175,7 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(
 				validationConnection,
 				header.getClockSequenceMaximum(),
-				patchBuilderPublisher,
-				PatchUtils.MAX_CHANGE_SET_SIZE)) {
+				patchBuilderPublisher)) {
 
 			Iterators.partition(rowViewIterator, 1000).forEachRemaining(batch -> {
 				List<RowView> rowsToValidate = batch.stream().filter(shouldValidate).collect(Collectors.toList());
@@ -243,8 +241,7 @@ public class GridReplicaValidationManagerImpl implements GridReplicaValidationMa
 		try (IntendedChangePublisher publisher = new IntendedChangePublisher(
 				validationConnectionOpt.get(),
 				header.get().getClockSequenceMaximum(),
-				patchBuilderPublisher,
-				PatchUtils.MAX_CHANGE_SET_SIZE)) {
+				patchBuilderPublisher)) {
 
 			for (IntendedChange change : intendedChanges) {
 				publisher.publish(change);

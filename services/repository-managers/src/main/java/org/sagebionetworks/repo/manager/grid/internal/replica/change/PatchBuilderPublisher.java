@@ -1,12 +1,22 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica.change;
 
+import java.nio.file.Path;
+
+import org.sagebionetworks.repo.model.grid.GridConnectionInfo;
+
 public interface PatchBuilderPublisher {
 
 	/**
-	 * Send a set of intended changes to the patch builder.
+	 * Send a change set file to the patch builder. The file is uploaded before
+	 * this returns, so the caller may delete it afterwards.
 	 * 
-	 * @param changeSet
+	 * @param connection           the connection of the replica that makes the
+	 *                             changes
+	 * @param clockSequenceMaximum the maximum clock sequence the writer has
+	 *                             observed
+	 * @param changeSetFile        one change per line, as written by
+	 *                             {@link IntendedChangeSerializable#serialize(IntendedChange)}
 	 */
-	void sendChangesToPatchBuilder(IntendedChangeSet changeSet);
+	void sendChangesToPatchBuilder(GridConnectionInfo connection, Long clockSequenceMaximum, Path changeSetFile);
 
 }

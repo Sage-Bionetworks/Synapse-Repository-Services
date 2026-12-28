@@ -1,14 +1,17 @@
 package org.sagebionetworks.repo.manager.grid.internal.replica.change;
 
-import java.util.List;
 import java.util.Objects;
 
+/**
+ * A message to the patch builder: the changes a replica intends, stored as a
+ * change set file in S3.
+ */
 public class IntendedChangeSet {
 
 	private String sessionId;
 	private Long replicaId;
 	private String connectionId;
-	private List<IntendedChange> changes;
+	private String changesKey;
 	private Long clockSequenceMaximum;
 
 	public String getSessionId() {
@@ -38,12 +41,18 @@ public class IntendedChangeSet {
 		return this;
 	}
 
-	public List<IntendedChange> getChanges() {
-		return changes;
+	/**
+	 * The S3 key of the change set file, which holds one change per line as
+	 * written by {@link IntendedChangeSerializable#serialize(IntendedChange)}.
+	 * 
+	 * @return
+	 */
+	public String getChangesKey() {
+		return changesKey;
 	}
 
-	public IntendedChangeSet setChanges(List<IntendedChange> changes) {
-		this.changes = changes;
+	public IntendedChangeSet setChangesKey(String changesKey) {
+		this.changesKey = changesKey;
 		return this;
 	}
 
@@ -58,7 +67,7 @@ public class IntendedChangeSet {
 
 	@Override
 	public int hashCode() {
-		return Objects.hash(changes, connectionId, replicaId, sessionId);
+		return Objects.hash(changesKey, clockSequenceMaximum, connectionId, replicaId, sessionId);
 	}
 
 	@Override
@@ -70,14 +79,17 @@ public class IntendedChangeSet {
 		if (getClass() != obj.getClass())
 			return false;
 		IntendedChangeSet other = (IntendedChangeSet) obj;
-		return Objects.equals(changes, other.changes) && Objects.equals(connectionId, other.connectionId)
-				&& Objects.equals(replicaId, other.replicaId) && Objects.equals(sessionId, other.sessionId);
+		return Objects.equals(changesKey, other.changesKey)
+				&& Objects.equals(clockSequenceMaximum, other.clockSequenceMaximum)
+				&& Objects.equals(connectionId, other.connectionId) && Objects.equals(replicaId, other.replicaId)
+				&& Objects.equals(sessionId, other.sessionId);
 	}
 
 	@Override
 	public String toString() {
 		return "IntendedChangeSet [sessionId=" + sessionId + ", replicaId=" + replicaId + ", connectionId="
-				+ connectionId + ", changes=" + changes + "]";
+				+ connectionId + ", changesKey=" + changesKey + ", clockSequenceMaximum=" + clockSequenceMaximum
+				+ "]";
 	}
 
 }

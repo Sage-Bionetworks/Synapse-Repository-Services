@@ -203,13 +203,15 @@ public interface GridIndexDao {
 	void createArrayBatch(String sessionIdString, Long replicaId, List<LogicalTimestamp> arrayIds);
 
 	/**
-	 * Insert an {@link RGANode} into an array.
+	 * Insert a chain of {@link RGANode}s into an array, directly after the first
+	 * node's reference. Each later node must reference the node before it; the
+	 * node that followed the reference then follows the last node of the chain.
 	 * 
 	 * @param sessionIdString
 	 * @param replicaId
-	 * @param toInsert
+	 * @param chain
 	 */
-	void insertIntoRepeatedGrowableArray(String sessionIdString, Long replicaId, RGANode toInsert);
+	void insertIntoRepeatedGrowableArray(String sessionIdString, Long replicaId, List<RGANode> chain);
 
 	/**
 	 * Batch insert RGA nodes directly without conflict resolution.

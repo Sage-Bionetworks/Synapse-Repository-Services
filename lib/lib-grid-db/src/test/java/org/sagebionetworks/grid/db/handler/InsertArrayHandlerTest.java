@@ -87,10 +87,19 @@ public class InsertArrayHandlerTest {
 
 	}
 
+	private static LogicalTimestamp ts(long replicaId, long sequenceNumber) {
+		return new LogicalTimestamp().setReplicaId(replicaId).setSequenceNumber(sequenceNumber);
+	}
+
+	private static RGANode node(long nodeSeq, LogicalTimestamp reference, long dataSeq) {
+		return new RGANode().setNodeId(ts(5L, nodeSeq)).setContainerId(ts(1L, 1L)).setReferenceNodeId(reference)
+				.setDataId(ts(5L, dataSeq));
+	}
+
 	@Test
 	public void testHandleBatch() {
-		RGANode one = new RGANode().setNodeId(ids.get(0));
-		RGANode two = new RGANode().setNodeId(ids.get(1));
+		RGANode one = node(10L, ts(1L, 2L), 11L);
+		RGANode two = node(20L, ts(1L, 3L), 21L);
 		List<RGANode> expanded = List.of(one, two);
 
 		doReturn(expanded).when(handler).expandInsertArrays(batch);
@@ -101,8 +110,66 @@ public class InsertArrayHandlerTest {
 		Set<LogicalTimestamp> changes = handler.handleBatch(sessionId, replicaId, batch);
 		assertEquals(Set.of(two.getId()), changes);
 
-		verify(mockDao).insertIntoRepeatedGrowableArray(sessionId, replicaId, two);
+		verify(mockDao).insertIntoRepeatedGrowableArray(sessionId, replicaId, List.of(two));
 		assertEquals(ids.get(2), two.getReferenceNodeId());
 		verifyNoMoreInteractions(mockDao);
+	}
+
+	@Test
+	public void testHandleBatchWithSiblingsAfterReference() {
+		LogicalTimestamp reference = ts(1L, 2L);
+		RGANode one = node(10L, reference, 11L);
+		RGANode two = node(20L, reference, 21L);
+		RGANode three = node(30L, reference, 31L);
+		doReturn(List.of(one, two, three)).when(handler).expandInsertArrays(batch);
+		when(mockDao.findRgaInsertLocation(sessionId, replicaId, one)).thenReturn(Optional.of(reference));
+
+		// call under test
+		Set<LogicalTimestamp> changes = handler.handleBatch(sessionId, replicaId, batch);
+
+		assertEquals(Set.of(one.getId(), two.getId(), three.getId()), changes);
+		// each later sibling goes directly after the reference, so the run is written in reverse as one chain
+		verify(mockDao).insertIntoRepeatedGrowableArray(sessionId, replicaId, List.of(three, two, one));
+		assertEquals(reference, three.getReferenceNodeId());
+		assertEquals(three.getNodeId(), two.getReferenceNodeId());
+		assertEquals(two.getNodeId(), one.getReferenceNodeId());
+		verifyNoMoreInteractions(mockDao);
+	}
+
+	@Test
+	public void testHandleBatchWithSiblingsNotAfterReference() {
+		LogicalTimestamp reference = ts(1L, 2L);
+		RGANode one = node(10L, reference, 11L);
+		RGANode two = node(20L, reference, 21L);
+		doReturn(List.of(one, two)).when(handler).expandInsertArrays(batch);
+		// a newer node already follows the reference, so the first sibling goes after it
+		when(mockDao.findRgaInsertLocation(sessionId, replicaId, one)).thenReturn(Optional.of(ts(9L, 99L)));
+		when(mockDao.findRgaInsertLocation(sessionId, replicaId, two)).thenReturn(Optional.of(ts(9L, 98L)));
+
+		// call under test
+		Set<LogicalTimestamp> changes = handler.handleBatch(sessionId, replicaId, batch);
+
+		assertEquals(Set.of(one.getId(), two.getId()), changes);
+		verify(mockDao).insertIntoRepeatedGrowableArray(sessionId, replicaId, List.of(one));
+		verify(mockDao).insertIntoRepeatedGrowableArray(sessionId, replicaId, List.of(two));
+		assertEquals(ts(9L, 99L), one.getReferenceNodeId());
+		assertEquals(ts(9L, 98L), two.getReferenceNodeId());
+	}
+
+	@Test
+	public void testSplitIntoSiblingRuns() {
+		LogicalTimestamp reference = ts(1L, 2L);
+		RGANode one = node(10L, reference, 11L);
+		RGANode two = node(20L, reference, 21L);
+		// data not greater than the node before
+		RGANode three = node(30L, reference, 21L);
+		// another reference
+		RGANode four = node(40L, ts(1L, 3L), 41L);
+		RGANode five = node(50L, ts(1L, 3L), 51L).setContainerId(ts(1L, 7L));
+
+		// call under test
+		List<List<RGANode>> runs = InsertArrayHandler.splitIntoSiblingRuns(List.of(one, two, three, four, five));
+
+		assertEquals(List.of(List.of(one, two), List.of(three), List.of(four), List.of(five)), runs);
 	}
 }

@@ -27,7 +27,8 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
-import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangeSet;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture.ChangeSet;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateMetadataChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
@@ -122,12 +123,12 @@ public class GridReplicaValidationManagerImplTest {
 				.setRowMetadataId(new LogicalTimestamp().setReplicaId(7L).setSequenceNumber(8L)));
 		doReturn(changes).when(manager).validateRows(gridHeader, schemaId, rows);
 
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		// call under test
 		manager.validateChanges(sessionId, replicaId, changedVectorIds);
 
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(
-				new IntendedChangeSet().setConnectionId(validationConnection.getConnectionId()).setChanges(changes)
-						.setReplicaId(replicaId).setSessionId(sessionId));
+		assertEquals(List.of(new ChangeSet(validationConnection, gridHeader.getClockSequenceMaximum(), changes)),
+				capture.getChangeSets());
 	}
 	
 	@Test
@@ -234,12 +235,12 @@ public class GridReplicaValidationManagerImplTest {
 				.setRowMetadataId(new LogicalTimestamp().setReplicaId(7L).setSequenceNumber(8L)));
 		doReturn(changes).when(manager).validateRows(eq(gridHeader), eq(schemaId), any());
 
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		// call under test
 		manager.validateAllRows(sessionId, replicaId);
 
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(
-				new IntendedChangeSet().setConnectionId(validationConnection.getConnectionId()).setChanges(changes)
-						.setReplicaId(replicaId).setSessionId(sessionId));
+		assertEquals(List.of(new ChangeSet(validationConnection, gridHeader.getClockSequenceMaximum(), changes)),
+				capture.getChangeSets());
 	}
 
 	@Test
@@ -320,12 +321,12 @@ public class GridReplicaValidationManagerImplTest {
 				.setRowMetadataId(newerRow.getArrNodeId()));
 		doReturn(changes).when(manager).validateRows(eq(gridHeader), eq(schemaId), eq(List.of(newerRow)));
 
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		// call under test
 		manager.validateAllRows(sessionId, replicaId);
 
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(
-				new IntendedChangeSet().setConnectionId(validationConnection.getConnectionId()).setChanges(changes)
-						.setReplicaId(replicaId).setSessionId(sessionId));
+		assertEquals(List.of(new ChangeSet(validationConnection, gridHeader.getClockSequenceMaximum(), changes)),
+				capture.getChangeSets());
 	}
 
 	@Test
@@ -702,11 +703,11 @@ public class GridReplicaValidationManagerImplTest {
 				.of(new UpdateMetadataChange().setRowMetadataId(new LogicalTimestamp().setReplicaId(7L).setSequenceNumber(8L)));
 		doReturn(changes).when(manager).validateRows(eq(gridHeader), eq(schemaId), eq(List.of(notStaleRow)));
 
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
 		// call under test
 		manager.validateAfterSchemaChange(sessionId);
 
-		verify(mockPatchBuilderPublisher).sendChangesToPatchBuilder(
-				new IntendedChangeSet().setConnectionId(validationConnection.getConnectionId()).setChanges(changes)
-						.setReplicaId(validationConnection.getReplicaId()).setSessionId(sessionId));
+		assertEquals(List.of(new ChangeSet(validationConnection, gridHeader.getClockSequenceMaximum(), changes)),
+				capture.getChangeSets());
 	}
 }

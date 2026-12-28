@@ -24,7 +24,12 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.manager.grid.GridManager;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.ChangeSetCapture.ChangeSet;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChange;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.IntendedChangePublisher;
+import org.sagebionetworks.repo.manager.grid.internal.replica.change.UpdateMetadataChange;
+import org.sagebionetworks.repo.model.grid.patch.LogicalTimestamp;
 import org.sagebionetworks.repo.manager.grid.internal.replica.change.PatchBuilderPublisher;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.Column;
 import org.sagebionetworks.repo.manager.grid.internal.replica.model.GridHeader;
@@ -291,12 +296,19 @@ public class GridSynchronizationManagerImplTest {
 	}
 
 	@Test
-	public void testNewIntendedChangePublisher() {
+	public void testNewIntendedChangePublisher() throws Exception {
 		when(mockCopyHandler.getHeader()).thenReturn(mockHeader);
 		when(mockCopyHandler.getConnectionInfo()).thenReturn(mockConnection);
+		when(mockHeader.getClockSequenceMaximum()).thenReturn(77L);
+		ChangeSetCapture capture = ChangeSetCapture.capture(mockPatchBuilderPublisher);
+		IntendedChange change = new UpdateMetadataChange()
+				.setRowMetadataId(new LogicalTimestamp().setReplicaId(1L).setSequenceNumber(2L));
 		// call under test
-		IntendedChangePublisher icp = manager.newIntendedChangePublisher(mockCopyHandler);
-		assertNotNull(icp);
+		try (IntendedChangePublisher icp = manager.newIntendedChangePublisher(mockCopyHandler)) {
+			icp.publish(change);
+		}
+		// the changes are published for the copy's connection, after its observed clock
+		assertEquals(List.of(new ChangeSet(mockConnection, 77L, List.of(change))), capture.getChangeSets());
 	}
 
 }
