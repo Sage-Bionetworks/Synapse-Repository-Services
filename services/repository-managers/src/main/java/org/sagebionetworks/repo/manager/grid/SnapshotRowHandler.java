@@ -382,7 +382,9 @@ public class SnapshotRowHandler implements RowHandler {
         Map<Integer, ConstantNode> cellValues = new LinkedHashMap<>();
         for (int i = 0; i < row.getValues().size(); i++) {
             String cellValue = row.getValues().get(i);
-            ConstantNode valueConstantNode = new ConstantNode().setId(nextTimestamp()).setValue(translators[i].translateNullable(cellValue, requiredColumnIndices.contains(i)));
+            // Column types can come from the bound JSON Schema rather than the data, so a cell may not fit
+            // its column's type. Keep it as text for row validation to flag instead of failing the whole grid.
+            ConstantNode valueConstantNode = new ConstantNode().setId(nextTimestamp()).setValue(translators[i].translateLeniently(cellValue, requiredColumnIndices.contains(i)));
             nodeConsumer.accept(valueConstantNode);
             cellValues.put(i, valueConstantNode);
         }
