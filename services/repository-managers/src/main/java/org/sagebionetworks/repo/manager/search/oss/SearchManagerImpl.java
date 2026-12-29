@@ -40,6 +40,7 @@ import org.sagebionetworks.repo.web.TemporarilyUnavailableException;
 import org.sagebionetworks.repo.manager.search.SearchConstants;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 
@@ -173,6 +174,13 @@ public class SearchManagerImpl implements SearchManager {
         } catch (IOException exception) {
             log.error(exception);
             throw new TemporarilyUnavailableException(exception.getMessage());
+        } catch (OpenSearchException exception) {
+            // OpenSearch throttling is transient, so the caller should retry rather than see a server error.
+            if (exception.status() == HttpStatus.TOO_MANY_REQUESTS.value()) {
+                log.error(exception);
+                throw new TemporarilyUnavailableException(exception.getMessage());
+            }
+            throw exception;
         }
     }
 

@@ -328,6 +328,8 @@ public class OssUtil {
 
         if (!CollectionUtils.isEmpty(booleanQueries)) {
             booleanQueries.forEach(query -> {
+                ValidateArgument.required(query.getKey(), "booleanQuery key");
+                ValidateArgument.required(query.getValue(), "booleanQuery value");
                 Query termQuery = Query.of(q -> q.term(t -> t
                         .field(query.getKey())
                         .value(FieldValue.of(query.getValue()))

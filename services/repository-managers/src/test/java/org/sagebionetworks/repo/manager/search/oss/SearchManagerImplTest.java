@@ -47,6 +47,7 @@ import org.sagebionetworks.repo.model.search.query.SearchQuery;
 import org.sagebionetworks.repo.model.search.query.SuggestionQuery;
 import org.sagebionetworks.repo.model.search.query.SuggestionResults;
 import org.sagebionetworks.repo.web.NotFoundException;
+import org.sagebionetworks.repo.web.TemporarilyUnavailableException;
 import org.sagebionetworks.repo.manager.search.SearchConstants;
 import org.sagebionetworks.workers.util.aws.message.RecoverableMessageException;
 
@@ -66,6 +67,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -385,6 +387,38 @@ public class SearchManagerImplTest {
         SearchResults results = mockSearchManager.search(new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID), query);
         assertEquals(0, results.getHits().size());
 
+    }
+
+    @Test
+    public void testSearchWithOpenSearchThrottling() throws IOException {
+        SearchQuery query = new SearchQuery().setQueryTerm(List.of("hello world"));
+        OpenSearchException exception = new OpenSearchException(ErrorResponse.of(er -> er.status(429)
+                .error(ErrorCause.of(ec -> ec.reason("too many requests").type("http_exception")))));
+        when(mockSearchClient.search(any(SearchRequest.class), any())).thenThrow(exception);
+
+        assertThrows(TemporarilyUnavailableException.class, () -> {
+            //call under test
+            mockSearchManager.search(new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID), query);
+        });
+
+        verify(mockLog).error(exception);
+        verifyNoInteractions(mockSearchDocumentDriver);
+    }
+
+    @Test
+    public void testSearchWithOpenSearchServerError() throws IOException {
+        SearchQuery query = new SearchQuery().setQueryTerm(List.of("hello world"));
+        OpenSearchException exception = new OpenSearchException(ErrorResponse.of(er -> er.status(500)
+                .error(ErrorCause.of(ec -> ec.reason("server returned 500").type("http_exception")))));
+        when(mockSearchClient.search(any(SearchRequest.class), any())).thenThrow(exception);
+
+        OpenSearchException thrown = assertThrows(OpenSearchException.class, () -> {
+            //call under test
+            mockSearchManager.search(new UserInfo(true, 1L, AuthorizationConstants.DEFAULT_REALM_ID), query);
+        });
+
+        assertEquals(exception, thrown);
+        verifyNoInteractions(mockSearchDocumentDriver);
     }
 
     @Test
