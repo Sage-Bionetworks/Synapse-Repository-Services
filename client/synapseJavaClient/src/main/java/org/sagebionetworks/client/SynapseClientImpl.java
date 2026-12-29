@@ -110,6 +110,7 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationActSettingsRequest;
 import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
 import org.sagebionetworks.repo.model.agent.TraceEventsResponse;
 import org.sagebionetworks.repo.model.agent.UpdateAgentSessionRequest;
@@ -6696,6 +6697,15 @@ public class SynapseClientImpl extends BaseClientImpl implements SynapseClient {
 		ValidateArgument.required(registrationId, "registrationId");
 		return getJSONEntity(getRepoEndpoint(), "/agent/registration/" + registrationId + "/actSettings",
 				AgentRegistrationActSettingsBundle.class);
+	}
+
+	@Override
+	public ListSpecialistsResponse listSpecialists(String nextPageToken) throws SynapseException {
+		String uri = "/agent/specialists";
+		if (nextPageToken != null) {
+			uri += "?" + NEXT_PAGE_TOKEN_PARAM + nextPageToken;
+		}
+		return getJSONEntity(getRepoEndpoint(), uri, ListSpecialistsResponse.class);
 	}
 
 	@Override

@@ -1,26 +1,64 @@
 {
-	"description": "The registration of a custom AWS agent.",
+	"description": "The registration of a custom agent.",
 	"properties": {
 		"agentRegistrationId": {
 			"type": "string",
-			"description": "The unique ID issued by Synapse when this agent was registered. Provide this ID when starting a session to use the registered agent for a session."
+			"description": "The unique ID issued by Synapse when this agent was registered. Provide this ID when starting a session to use the registered agent."
 		},
-		"awsAgentId": {
-			"type": "string",
-			"description": "The AWS issued agent ID of the agent."
-		},
-		"awsAliasId": {
-			"type": "string",
-			"description": "The AWS issued agent alias ID. If an alias ID was not provided, a default value of 'TSTALIASID' will be used."
+		"type": {
+			"$ref": "org.sagebionetworks.repo.model.agent.AgentType",
+			"description": "The agent's type."
 		},
 		"registeredOn": {
 			"type": "string",
 			"format": "date-time",
 			"description": "The date this agent was registered."
 		},
-		"type": {
-			"description": "The agent's type.",
-			"$ref": "org.sagebionetworks.repo.model.agent.AgentType"
+		"registeredBy": {
+			"type": "integer",
+			"description": "SUPERVISOR only. The ID of the user who first registered this agent. Registering an identical definition returns this registration unchanged, whoever registers it."
+		},
+		"name": {
+			"type": "string",
+			"description": "SUPERVISOR only. The agent's name."
+		},
+		"description": {
+			"type": "string",
+			"description": "SUPERVISOR only. The agent's description."
+		},
+		"instructions": {
+			"type": "string",
+			"description": "SUPERVISOR only. The agent's instructions."
+		},
+		"model": {
+			"$ref": "org.sagebionetworks.repo.model.agent.AgentModel",
+			"description": "SUPERVISOR only. The model family the agent runs on."
+		},
+		"delegatedSpecialists": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.DelegatedSpecialist"
+			},
+			"description": "SUPERVISOR only. The specialists this agent may delegate to, sorted by specialist type."
+		},
+		"knowledgeBases": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.KnowledgeBaseReference"
+			},
+			"description": "SUPERVISOR only. The knowledge bases this agent may search, sorted by name."
+		},
+		"responseMetadataSchemaId": {
+			"type": "string",
+			"description": "SUPERVISOR only. The $id of the JSON Schema that this agent's response metadata conforms to: unversioned to follow the latest published version, or versioned to pin one. Absent when the agent cannot attach response metadata."
+		},
+		"awsAgentId": {
+			"type": "string",
+			"description": "CUSTOM and BASELINE only. Deprecated. The AWS issued agent ID."
+		},
+		"awsAliasId": {
+			"type": "string",
+			"description": "CUSTOM and BASELINE only. Deprecated. The AWS issued agent alias ID."
 		}
 	}
 }

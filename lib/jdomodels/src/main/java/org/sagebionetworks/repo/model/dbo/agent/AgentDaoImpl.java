@@ -8,6 +8,8 @@ import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_RE
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_AWS_AGENT_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_AWS_ALIAS_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_CREATED_ON;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_DEFINITION;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_REGISTERED_BY;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_REGISTRATION_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_TYPE;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_SESSION_ACCESS_LEVEL;
@@ -39,7 +41,9 @@ import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.AgentType;
 import org.sagebionetworks.repo.model.agent.SessionContext;
 import org.sagebionetworks.repo.model.agent.TraceEvent;
+import org.sagebionetworks.repo.model.agent.internal.SupervisorAgentDefinition;
 import org.sagebionetworks.repo.model.dbo.DBOBasicDao;
+import org.sagebionetworks.repo.model.jdo.JDOSecondaryPropertyUtils;
 import org.sagebionetworks.repo.transactions.NewWriteTransaction;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.util.JsonEntityUtils;
@@ -69,11 +73,23 @@ public class AgentDaoImpl implements AgentDao {
 	};
 
 	private final RowMapper<AgentRegistration> REGISTATION_MAPPER = (ResultSet rs, int rowNum) -> {
-		return new AgentRegistration().setAgentRegistrationId(rs.getString(COL_AGENT_REG_REGISTRATION_ID))
+		AgentRegistration registration = new AgentRegistration()
+				.setAgentRegistrationId(rs.getString(COL_AGENT_REG_REGISTRATION_ID))
 				.setAwsAgentId(rs.getString(COL_AGENT_REG_AWS_AGENT_ID))
 				.setAwsAliasId(rs.getString(COL_AGENT_REG_AWS_ALIAS_ID))
 				.setRegisteredOn(rs.getTimestamp(COL_AGENT_REG_CREATED_ON))
-				.setType(AgentType.valueOf(rs.getString(COL_AGENT_REG_TYPE)));
+				.setType(AgentType.valueOf(rs.getString(COL_AGENT_REG_TYPE)))
+				.setRegisteredBy(rs.getObject(COL_AGENT_REG_REGISTERED_BY, Long.class));
+		SupervisorAgentDefinition definition = JDOSecondaryPropertyUtils
+				.createObjectFromJSON(SupervisorAgentDefinition.class, rs.getString(COL_AGENT_REG_DEFINITION));
+		if (definition != null) {
+			registration.setName(definition.getName()).setDescription(definition.getDescription())
+					.setInstructions(definition.getInstructions()).setModel(definition.getModel())
+					.setDelegatedSpecialists(definition.getDelegatedSpecialists())
+					.setKnowledgeBases(definition.getKnowledgeBases())
+					.setResponseMetadataSchemaId(definition.getResponseMetadataSchemaId());
+		}
+		return registration;
 	};
 
 	private final RowMapper<AgentRegistrationActSettingsBundle> ACT_SETTINGS_MAPPER = (ResultSet rs, int rowNum) -> {
@@ -224,6 +240,8 @@ public class AgentDaoImpl implements AgentDao {
 	@Override
 	public AgentRegistration createOrGetRegistration(AgentType type, AgentRegistrationRequest request) {
 		ValidateArgument.required(type, "type");
+		ValidateArgument.requirement(!AgentType.SUPERVISOR.equals(type),
+				"Use createOrGetSupervisorRegistration() for a SUPERVISOR registration.");
 		return getRegistration(request).orElseGet(() -> {
 			long regId = idGenerator.generateNewId(IdType.AGENT_REGISTRATION_ID);
 			jdbcTemplate.update(
@@ -231,6 +249,35 @@ public class AgentDaoImpl implements AgentDao {
 					regId, request.getAwsAgentId(), request.getAwsAliasId(), type.name(), new Timestamp(System.currentTimeMillis()));
 			return getRegistration(request).get();
 		});
+	}
+
+	@WriteTransaction
+	@Override
+	public AgentRegistration createOrGetSupervisorRegistration(Long registeredBy, SupervisorAgentDefinition definition) {
+		ValidateArgument.required(registeredBy, "registeredBy");
+		ValidateArgument.required(definition, "definition");
+		// An agent is defined by its content alone, so registeredBy is not part of the hash: identical definitions
+		// from different users share one registration.
+		String definitionHash = SupervisorAgentDefinitionHash.compute(definition);
+		return getRegistrationByDefinitionHash(definitionHash).orElseGet(() -> {
+			long regId = idGenerator.generateNewId(IdType.AGENT_REGISTRATION_ID);
+			// INSERT IGNORE so a concurrent registration of the same definition loses the race on the unique hash
+			// key and both callers read back the same row.
+			jdbcTemplate.update(
+					"INSERT IGNORE INTO AGENT_REGISTRATION (REGISTRATION_ID, AGENT_TYPE, CREATED_ON, DEFINITION, DEFINITION_HASH, REGISTERED_BY) VALUES (?,?,NOW(3),?,?,?)",
+					regId, AgentType.SUPERVISOR.name(), JDOSecondaryPropertyUtils.createJSONFromObject(definition),
+					definitionHash, registeredBy);
+			return getRegistrationByDefinitionHash(definitionHash).get();
+		});
+	}
+
+	Optional<AgentRegistration> getRegistrationByDefinitionHash(String definitionHash) {
+		try {
+			return Optional.of(jdbcTemplate.queryForObject("SELECT * FROM AGENT_REGISTRATION WHERE DEFINITION_HASH = ?",
+					REGISTATION_MAPPER, definitionHash));
+		} catch (EmptyResultDataAccessException e) {
+			return Optional.empty();
+		}
 	}
 
 	Optional<AgentRegistration> getRegistration(AgentRegistrationRequest request) {

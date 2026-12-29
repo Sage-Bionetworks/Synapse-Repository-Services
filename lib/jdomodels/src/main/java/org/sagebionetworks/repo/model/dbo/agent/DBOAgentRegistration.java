@@ -3,6 +3,9 @@ package org.sagebionetworks.repo.model.dbo.agent;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_AWS_AGENT_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_AWS_ALIAS_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_CREATED_ON;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_DEFINITION;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_DEFINITION_HASH;
+import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_REGISTERED_BY;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_REGISTRATION_ID;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.COL_AGENT_REG_TYPE;
 import static org.sagebionetworks.repo.model.query.jdo.SqlConstants.DDL_AGENT_REGISTRATION;
@@ -28,6 +31,9 @@ public class DBOAgentRegistration implements MigratableDatabaseObject<DBOAgentRe
 	private String awsAliasId;
 	private Timestamp createdOn;
 	private String type;
+	private String definition;
+	private String definitionHash;
+	private Long registeredBy;
 
 	private static FieldColumn[] FIELDS = new FieldColumn[] {
 			new FieldColumn("registrationId", COL_AGENT_REG_REGISTRATION_ID).withIsPrimaryKey(true)
@@ -35,7 +41,10 @@ public class DBOAgentRegistration implements MigratableDatabaseObject<DBOAgentRe
 			new FieldColumn("awsAgentId", COL_AGENT_REG_AWS_AGENT_ID),
 			new FieldColumn("awsAliasId", COL_AGENT_REG_AWS_ALIAS_ID),
 			new FieldColumn("createdOn", COL_AGENT_REG_CREATED_ON),
-			new FieldColumn("type", COL_AGENT_REG_TYPE), };
+			new FieldColumn("type", COL_AGENT_REG_TYPE),
+			new FieldColumn("definition", COL_AGENT_REG_DEFINITION),
+			new FieldColumn("definitionHash", COL_AGENT_REG_DEFINITION_HASH),
+			new FieldColumn("registeredBy", COL_AGENT_REG_REGISTERED_BY), };
 
 	@Override
 	public TableMapping<DBOAgentRegistration> getTableMapping() {
@@ -43,11 +52,16 @@ public class DBOAgentRegistration implements MigratableDatabaseObject<DBOAgentRe
 
 			@Override
 			public DBOAgentRegistration mapRow(ResultSet rs, int rowNum) throws SQLException {
+				Long registeredBy = rs.getLong(COL_AGENT_REG_REGISTERED_BY);
+				registeredBy = rs.wasNull() ? null : registeredBy;
 				return new DBOAgentRegistration().setRegistrationId(rs.getLong(COL_AGENT_REG_REGISTRATION_ID))
 						.setAwsAgentId(rs.getString(COL_AGENT_REG_AWS_AGENT_ID))
 						.setAwsAliasId(rs.getString(COL_AGENT_REG_AWS_ALIAS_ID))
 						.setCreatedOn(rs.getTimestamp(COL_AGENT_REG_CREATED_ON))
-						.setType(rs.getString(COL_AGENT_REG_TYPE));
+						.setType(rs.getString(COL_AGENT_REG_TYPE))
+						.setDefinition(rs.getString(COL_AGENT_REG_DEFINITION))
+						.setDefinitionHash(rs.getString(COL_AGENT_REG_DEFINITION_HASH))
+						.setRegisteredBy(registeredBy);
 			}
 
 			@Override
@@ -142,9 +156,37 @@ public class DBOAgentRegistration implements MigratableDatabaseObject<DBOAgentRe
 		return this;
 	}
 
+	public String getDefinition() {
+		return definition;
+	}
+
+	public DBOAgentRegistration setDefinition(String definition) {
+		this.definition = definition;
+		return this;
+	}
+
+	public String getDefinitionHash() {
+		return definitionHash;
+	}
+
+	public DBOAgentRegistration setDefinitionHash(String definitionHash) {
+		this.definitionHash = definitionHash;
+		return this;
+	}
+
+	public Long getRegisteredBy() {
+		return registeredBy;
+	}
+
+	public DBOAgentRegistration setRegisteredBy(Long registeredBy) {
+		this.registeredBy = registeredBy;
+		return this;
+	}
+
 	@Override
 	public int hashCode() {
-		return Objects.hash(awsAgentId, awsAliasId, createdOn, registrationId, type);
+		return Objects.hash(awsAgentId, awsAliasId, createdOn, definition, definitionHash, registeredBy,
+				registrationId, type);
 	}
 
 	@Override
@@ -157,14 +199,17 @@ public class DBOAgentRegistration implements MigratableDatabaseObject<DBOAgentRe
 			return false;
 		DBOAgentRegistration other = (DBOAgentRegistration) obj;
 		return Objects.equals(awsAgentId, other.awsAgentId) && Objects.equals(awsAliasId, other.awsAliasId)
-				&& Objects.equals(createdOn, other.createdOn) && Objects.equals(registrationId, other.registrationId)
-				&& Objects.equals(type, other.type);
+				&& Objects.equals(createdOn, other.createdOn) && Objects.equals(definition, other.definition)
+				&& Objects.equals(definitionHash, other.definitionHash)
+				&& Objects.equals(registeredBy, other.registeredBy)
+				&& Objects.equals(registrationId, other.registrationId) && Objects.equals(type, other.type);
 	}
 
 	@Override
 	public String toString() {
 		return "DBOAgentRegistration [registrationId=" + registrationId + ", awsAgentId=" + awsAgentId + ", awsAliasId="
-				+ awsAliasId + ", createdOn=" + createdOn + ", type=" + type + "]";
+				+ awsAliasId + ", createdOn=" + createdOn + ", type=" + type + ", definition=" + definition
+				+ ", definitionHash=" + definitionHash + ", registeredBy=" + registeredBy + "]";
 	}
 
 }

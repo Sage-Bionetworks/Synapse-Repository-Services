@@ -1,0 +1,15 @@
+{
+	"description": "The model family a supervisor agent runs on. Synapse maps each value to a current model version and moves to newer versions as models are retired, so registrations do not need to change.",
+	"name": "AgentModel",
+	"type": "string",
+	"enum": [
+		{
+			"name": "CLAUDE_SONNET",
+			"description": "Stronger reasoning and planning. Recommended for supervisors that coordinate several specialists. The default."
+		},
+		{
+			"name": "CLAUDE_HAIKU",
+			"description": "Faster and lower cost. Suitable for simple supervisors that mostly route to one specialist."
+		}
+	]
+}

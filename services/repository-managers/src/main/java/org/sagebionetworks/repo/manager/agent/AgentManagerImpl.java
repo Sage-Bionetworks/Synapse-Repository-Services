@@ -21,11 +21,14 @@ import org.sagebionetworks.repo.manager.agent.handler.ReturnControlEvent;
 import org.sagebionetworks.repo.manager.agent.handler.ReturnControlHandler;
 import org.sagebionetworks.repo.manager.agent.handler.ReturnControlHandlerProvider;
 import org.sagebionetworks.repo.manager.agent.parameter.Parameter;
+import org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalog;
+import org.sagebionetworks.repo.manager.agent.specialist.SpecialistCatalogEntry;
 import org.sagebionetworks.repo.manager.agent.supervisor.CurieSupervisorFactory;
 import org.sagebionetworks.repo.manager.agent.tool.AgentTraceCallback;
 import org.sagebionetworks.repo.manager.config.AgentSuffix;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.model.AuthorizationUtils;
+import org.sagebionetworks.repo.model.NextPageToken;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.agent.AgentAccessLevel;
@@ -41,8 +44,11 @@ import org.sagebionetworks.repo.model.agent.AgentRegistrationRequest;
 import org.sagebionetworks.repo.model.agent.AgentSession;
 import org.sagebionetworks.repo.model.agent.AgentType;
 import org.sagebionetworks.repo.model.agent.CreateAgentSessionRequest;
+import org.sagebionetworks.repo.model.agent.DelegatedSpecialist;
 import org.sagebionetworks.repo.model.agent.GridAgentSessionContext;
+import org.sagebionetworks.repo.model.agent.ListSpecialistsResponse;
 import org.sagebionetworks.repo.model.agent.SessionContext;
+import org.sagebionetworks.repo.model.agent.SpecialistCard;
 import org.sagebionetworks.repo.model.agent.TraceEventsRequest;
 import org.sagebionetworks.repo.model.agent.TraceEventsResponse;
 import org.sagebionetworks.repo.model.agent.UpdateAgentSessionRequest;
@@ -99,13 +105,16 @@ public class AgentManagerImpl implements AgentManager {
 	private final UserManager userManager;
 	private final CurieSupervisorFactory curieSupervisorFactory;
 	private final AgentChatAttachmentStager attachmentStager;
+	private final SupervisorRegistrationValidator supervisorRegistrationValidator;
+	private final SpecialistCatalog specialistCatalog;
 
 	@Autowired
 	public AgentManagerImpl(AgentDao agentDao, AgentClientProvider agentClientProvider,
 			Map<AgentSuffix, String> stackBedrockAgentIds, ReturnControlHandlerProvider handlerProvider, Clock clock,
 			AsynchronousJobStatusDAO statusDao, FeatureManager featureManager, AgentContextValidator contextValidator,
 			Consumer consumer, UserManager userManager, CurieSupervisorFactory curieSupervisorFactory,
-			AgentChatAttachmentStager attachmentStager) {
+			AgentChatAttachmentStager attachmentStager, SupervisorRegistrationValidator supervisorRegistrationValidator,
+			SpecialistCatalog specialistCatalog) {
 		super();
 		this.agentDao = agentDao;
 		this.agentClientProvider = agentClientProvider;
@@ -126,6 +135,8 @@ public class AgentManagerImpl implements AgentManager {
 		this.userManager = userManager;
 		this.curieSupervisorFactory = curieSupervisorFactory;
 		this.attachmentStager = attachmentStager;
+		this.supervisorRegistrationValidator = supervisorRegistrationValidator;
+		this.specialistCatalog = specialistCatalog;
 	}
 
 	@Autowired
@@ -165,8 +176,27 @@ public class AgentManagerImpl implements AgentManager {
 						? agentDao.createOrGetRegistration(AgentType.BASELINE,
 								new AgentRegistrationRequest().setAwsAgentId(baselineAgentId).setAwsAliasId(TSTALIASID))
 						: getAgentRegistration(request.getAgentRegistrationId());
+		validateNoRetiredSpecialists(registration);
+		// Chat is not routed to SUPERVISOR registrations until PLFM-10208, so a session for one could never chat.
+		ValidateArgument.requirement(!AgentType.SUPERVISOR.equals(registration.getType()),
+				"Sessions for SUPERVISOR agents are not supported yet.");
 		return agentDao.createSession(userInfo.getId(), request.getAgentAccessLevel(),
 				registration.getAgentRegistrationId(), context);
+	}
+
+	/**
+	 * @throws IllegalArgumentException when the registration delegates to a RETIRED specialist. The message names
+	 *                                  the specialist to use instead.
+	 */
+	void validateNoRetiredSpecialists(AgentRegistration registration) {
+		// A specialist can be retired after a registration that names it was created, so the registration-time
+		// check alone does not keep a retired specialist out of a session.
+		if (registration.getDelegatedSpecialists() == null) {
+			return;
+		}
+		for (DelegatedSpecialist specialist : registration.getDelegatedSpecialists()) {
+			specialistCatalog.validateNotRetired(specialist.getSpecialistType());
+		}
 	}
 
 	@WriteTransaction
@@ -564,6 +594,17 @@ public class AgentManagerImpl implements AgentManager {
 		if (!AuthorizationUtils.isSageEmployeeOrAdmin(userInfo)) {
 			throw new UnauthorizedException("Currently, only internal users can register agents.");
 		}
+		// V1 clients do not send agentType, so a missing type means a CUSTOM (AWS Bedrock agent) registration.
+		AgentType agentType = request.getAgentType() == null ? AgentType.CUSTOM : request.getAgentType();
+		return switch (agentType) {
+		case SUPERVISOR -> agentDao.createOrGetSupervisorRegistration(userInfo.getId(),
+				supervisorRegistrationValidator.toValidDefinition(request));
+		case CUSTOM -> createOrGetCustomRegistration(request);
+		case BASELINE -> throw new IllegalArgumentException("BASELINE agents cannot be registered.");
+		};
+	}
+
+	AgentRegistration createOrGetCustomRegistration(AgentRegistrationRequest request) {
 		if (StringUtils.isBlank(request.getAwsAliasId())) {
 			request.setAwsAliasId(TSTALIASID);
 		}
@@ -576,6 +617,16 @@ public class AgentManagerImpl implements AgentManager {
 		ValidateArgument.required(agentRegistrationId, "agentRegistrationId");
 		AuthorizationUtils.disallowAnonymous(userInfo);
 		return getAgentRegistration(agentRegistrationId);
+	}
+
+	@Override
+	public ListSpecialistsResponse listSpecialists(String nextPageToken) {
+		NextPageToken token = new NextPageToken(nextPageToken);
+		List<SpecialistCard> page = specialistCatalog.getEntries().stream().skip(token.getOffset())
+				.limit(token.getLimitForQuery()).map(SpecialistCatalogEntry::newCard)
+				.collect(Collectors.toCollection(ArrayList::new));
+		String next = token.getNextPageTokenForCurrentResults(page);
+		return new ListSpecialistsResponse().setPage(page).setNextPageToken(next);
 	}
 
 	@WriteTransaction

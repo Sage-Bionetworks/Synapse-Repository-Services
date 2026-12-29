@@ -1,0 +1,39 @@
+{
+	"description": "Internal. The definition of a SUPERVISOR agent registration as stored in the AGENT_REGISTRATION.DEFINITION column. Holds only the fields that have no column of their own. Never exposed through the REST API.",
+	"properties": {
+		"name": {
+			"type": "string",
+			"description": "The agent's name."
+		},
+		"description": {
+			"type": "string",
+			"description": "The agent's description."
+		},
+		"instructions": {
+			"type": "string",
+			"description": "The agent's instructions."
+		},
+		"model": {
+			"$ref": "org.sagebionetworks.repo.model.agent.AgentModel",
+			"description": "The model family the agent runs on."
+		},
+		"delegatedSpecialists": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.DelegatedSpecialist"
+			},
+			"description": "The specialists the agent may delegate to."
+		},
+		"knowledgeBases": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.KnowledgeBaseReference"
+			},
+			"description": "The knowledge bases the agent may search."
+		},
+		"responseMetadataSchemaId": {
+			"type": "string",
+			"description": "The $id of the JSON Schema that the agent's response metadata conforms to."
+		}
+	}
+}

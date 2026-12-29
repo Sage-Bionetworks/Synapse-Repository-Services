@@ -1,15 +1,19 @@
 {
-	"description": "...",
+	"description": "The type of a registered agent.",
 	"name": "AgentType",
 	"type": "string",
 	"enum": [
 		{
 			"name": "BASELINE",
-			"description": "Used to identify the baseline agent that is designed for general interactions with Synaspe."
+			"description": "The baseline agent designed for general interactions with Synapse."
 		},
 		{
 			"name": "CUSTOM",
-			"description": "Used to identify a custom agent that was designed for specific use case."
+			"description": "Deprecated. A custom AWS Bedrock agent registered by its AWS agent ID (V1). Supported until classic Bedrock Agents support is removed from Synapse."
+		},
+		{
+			"name": "SUPERVISOR",
+			"description": "A custom agent defined in Synapse and run by Synapse that delegates work to Synapse specialists (V2)."
 		}
 	]
 }

@@ -1,0 +1,21 @@
+{
+	"description": "Identifies an Amazon Bedrock Knowledge Base that a supervisor agent may search. The knowledge base must be in the shared Synapse LLM AWS account.",
+	"properties": {
+		"knowledgeBaseId": {
+			"type": "string",
+			"description": "Required. The Amazon Bedrock Knowledge Base ID, for example 'ABCDE12345' (10 upper-case letters and digits)."
+		},
+		"name": {
+			"type": "string",
+			"description": "Required. A short identifier for this knowledge base, unique within the registration (1-40 letters, digits, or underscores, for example 'cckp_docs'). Your instructions can refer to the knowledge base by this name, and it appears in trace events."
+		},
+		"description": {
+			"type": "string",
+			"description": "Required. Tells the agent what the knowledge base contains and when to search it (1-1,000 characters), for example 'CCKP and Synapse documentation: portal navigation, data access, and downloading data.' This plays the same role as the 'instruction for the agent' on a V1 Bedrock agent's knowledge base."
+		},
+		"numberOfResults": {
+			"type": "integer",
+			"description": "Optional. The maximum number of passages returned per search (1-20). Defaults to 5."
+		}
+	}
+}

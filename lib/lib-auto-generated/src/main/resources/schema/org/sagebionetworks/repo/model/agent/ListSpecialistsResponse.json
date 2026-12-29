@@ -1,0 +1,16 @@
+{
+	"description": "A single page of specialist cards.",
+	"properties": {
+		"page": {
+			"type": "array",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.agent.SpecialistCard"
+			},
+			"description": "The specialist cards on this page."
+		},
+		"nextPageToken": {
+			"type": "string",
+			"description": "Pass this token to get the next page. Absent when there are no more pages."
+		}
+	}
+}

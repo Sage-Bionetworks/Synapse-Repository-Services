@@ -1378,6 +1378,9 @@ public class SqlConstants {
 	public static final String COL_AGENT_REG_AWS_ALIAS_ID = 	"AWS_ALIAS_ID";
 	public static final String COL_AGENT_REG_CREATED_ON = 		"CREATED_ON";
 	public static final String COL_AGENT_REG_TYPE =		 		"AGENT_TYPE";
+	public static final String COL_AGENT_REG_DEFINITION =		"DEFINITION";
+	public static final String COL_AGENT_REG_DEFINITION_HASH =	"DEFINITION_HASH";
+	public static final String COL_AGENT_REG_REGISTERED_BY =		"REGISTERED_BY";
 	public static final String DDL_AGENT_REGISTRATION =			"schema/agent/Agent-Registration-ddl.sql";
 
 	public static final String TABLE_AGENT_REG_ACT_SETTINGS =			"AGENT_REGISTRATION_ACT_SETTINGS";
