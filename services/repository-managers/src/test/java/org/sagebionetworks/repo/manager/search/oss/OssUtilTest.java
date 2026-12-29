@@ -183,6 +183,29 @@ public class OssUtilTest {
         assertEquals("Either one queryTerm or one booleanQuery must be defined.", message);
     }
 
+    // PLFM-10219: a boolean query without a key or value reached the OpenSearch client and returned a 500.
+    @Test
+    public void testGenerateSearchRequestWithBooleanQueryMissingKey() {
+        KeyValue missingKey = new KeyValue().setValue("project");
+        String message = assertThrows(IllegalArgumentException.class, () -> {
+            //call under test
+            OssUtil.generateSearchRequest(userInfo, new SearchQuery().setBooleanQuery(List.of(bq.get(0), missingKey)));
+        }).getMessage();
+
+        assertEquals("booleanQuery key is required.", message);
+    }
+
+    @Test
+    public void testGenerateSearchRequestWithBooleanQueryMissingValue() {
+        KeyValue missingValue = new KeyValue().setKey("node_type");
+        String message = assertThrows(IllegalArgumentException.class, () -> {
+            //call under test
+            OssUtil.generateSearchRequest(userInfo, new SearchQuery().setBooleanQuery(List.of(bq.get(0), missingValue)));
+        }).getMessage();
+
+        assertEquals("booleanQuery value is required.", message);
+    }
+
 
     @Test
     public void testGenerateSearchRequestWithTerm() {
