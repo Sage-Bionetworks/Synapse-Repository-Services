@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * The specialists a SUPERVISOR registration may delegate to. Each {@link SpecialistType} has exactly one entry,
- * holding its public card, its delegation tool in {@link SupervisorTools}, and whether it can write data.
+ * holding its public card and its delegation tool in {@link SupervisorTools}.
  */
 @Service
 public class SpecialistCatalog {
@@ -30,9 +30,8 @@ public class SpecialistCatalog {
 	@Autowired
 	public SpecialistCatalog() {
 		this(List.of(
-				new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY, false),
-				new SpecialistCatalogEntry(EntityMetadataSpecialistFactory::card, SupervisorTools.TOOL_ENTITY_METADATA,
-						false)));
+				new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY),
+				new SpecialistCatalogEntry(EntityMetadataSpecialistFactory::card, SupervisorTools.TOOL_ENTITY_METADATA)));
 	}
 
 	/**

@@ -13,9 +13,8 @@ import org.sagebionetworks.util.ValidateArgument;
  * @param toolName     The name of the delegation tool in
  *                     {@link org.sagebionetworks.repo.manager.agent.supervisor.SupervisorTools} that a supervisor
  *                     calls to consult this specialist.
- * @param writeCapable True when the specialist can change data in Synapse.
  */
-public record SpecialistCatalogEntry(Supplier<SpecialistCard> cardSupplier, String toolName, boolean writeCapable) {
+public record SpecialistCatalogEntry(Supplier<SpecialistCard> cardSupplier, String toolName) {
 
 	public SpecialistCatalogEntry {
 		ValidateArgument.required(cardSupplier, "cardSupplier");

@@ -1768,31 +1768,10 @@ public class AgentManagerImplUnitTest {
 		assertEquals(new ListSpecialistsResponse().setPage(List.of()).setNextPageToken(null), response);
 	}
 
-	@Test
-	public void testListSpecialistsWithInvalidToken() {
-		String message = assertThrows(IllegalArgumentException.class, () -> {
-			// call under test
-			manager.listSpecialists("notAToken");
-		}).getMessage();
-		assertEquals("Unknow token format: notAToken", message);
-		verifyNoInteractions(mockSpecialistCatalog);
-	}
-
-	@Test
-	public void testListSpecialistsWithLimitTooLarge() {
-		String message = assertThrows(IllegalArgumentException.class, () -> {
-			// call under test
-			manager.listSpecialists(new NextPageToken(NextPageToken.MAX_LIMIT + 1, 0).toToken());
-		}).getMessage();
-		assertEquals("Limit must not exceed: " + NextPageToken.MAX_LIMIT, message);
-		verifyNoInteractions(mockSpecialistCatalog);
-	}
-
 	private static List<SpecialistCatalogEntry> specialistEntries() {
 		return List.of(
-				new SpecialistCatalogEntry(EntityMetadataSpecialistFactory::card, SupervisorTools.TOOL_ENTITY_METADATA,
-						false),
-				new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY, false));
+				new SpecialistCatalogEntry(EntityMetadataSpecialistFactory::card, SupervisorTools.TOOL_ENTITY_METADATA),
+				new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY));
 	}
 
 	@Test

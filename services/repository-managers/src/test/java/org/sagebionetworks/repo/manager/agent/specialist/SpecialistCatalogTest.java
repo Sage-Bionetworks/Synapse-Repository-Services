@@ -223,11 +223,11 @@ public class SpecialistCatalogTest {
 	}
 
 	private static SpecialistCatalogEntry tableQueryEntry() {
-		return new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY, false);
+		return new SpecialistCatalogEntry(TableQuerySpecialistFactory::card, SupervisorTools.TOOL_TABLE_QUERY);
 	}
 
 	private static SpecialistCatalogEntry entityMetadataEntry(SpecialistCard card) {
-		return new SpecialistCatalogEntry(() -> card, SupervisorTools.TOOL_ENTITY_METADATA, false);
+		return new SpecialistCatalogEntry(() -> card, SupervisorTools.TOOL_ENTITY_METADATA);
 	}
 
 	private static void assertNotBlank(String value) {
